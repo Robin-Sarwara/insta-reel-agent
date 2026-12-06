@@ -606,7 +606,7 @@ def generate_ranked_candidates(
             else:
                 raw_candidates = [c.model_copy(deep=True) for p in ALL_PILLARS for c in pool[p]][:num_candidates]
         else:
-            if not ctx:
+            if not ctx and settings.enable_google_search_quotes:
                 ctx = _search_google_quotes(
                     settings=settings,
                     pillar=pillar,
@@ -728,13 +728,17 @@ def generate_winning_quote(
             pool = MOCK_CANDIDATES_HI if language == "hi" else MOCK_CANDIDATES
             raw_candidates = [c.model_copy(deep=True) for c in pool[pillar]]
         else:
-            google_quotes_context = _search_google_quotes(
-                settings=settings,
-                pillar=pillar,
-                language=language,
-                trend_brief=trend_brief,
-                past_quotes=past_quotes,
-                prior_feedback=prior_feedback,
+            google_quotes_context = (
+                _search_google_quotes(
+                    settings=settings,
+                    pillar=pillar,
+                    language=language,
+                    trend_brief=trend_brief,
+                    past_quotes=past_quotes,
+                    prior_feedback=prior_feedback,
+                )
+                if settings.enable_google_search_quotes
+                else ""
             )
             raw_candidates = _call_gemini_ideation(
                 settings=settings,
@@ -914,7 +918,7 @@ def _call_gemini_ideation(
         f"\nREAL QUOTES & FEELINGS RETRIEVED FROM GOOGLE SEARCH (draw inspiration or preserve strongest real truths — never generic AI platitudes):\n"
         f"{google_quotes_context}\n"
         if google_quotes_context
-        else f"\nSelect {num_candidates} iconic, authentic, deeply relatable feelings.\n"
+        else f"\nCreate {num_candidates} fresh, original, deeply felt everyday Hinglish quotes directly from human insight (zero blog-copied clichés, zero filler).\n"
     )
     audio_line = (
         f'\nSelected background track: "{audio_track.title}" by {audio_track.artist} (mood tags: {audio_track.mood_tags}).'
