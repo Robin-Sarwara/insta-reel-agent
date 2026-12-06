@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-Pillar = Literal["motivational", "emotional", "heartbreak", "nostalgia", "travel", "love"]
+Pillar = Literal["motivational", "emotional", "heartbreak", "nostalgia", "travel", "love", "betrayal"]
 Language = Literal["en", "hi"]
 AccountKey = Literal["en", "hi"]
 StylePreset = Literal["dark_minimal", "cinematic_film", "midnight_glow"]
@@ -33,6 +33,9 @@ class AudioTrack(BaseModel):
 class AudioLyricAnalysis(BaseModel):
     """Gemini multimodal audio inspection selecting the best vocal lyric chorus."""
 
+    quote_subject: str = ""
+    song_lyric_subject: str = ""
+    subject_match: bool = True
     has_singing_vocals: bool
     is_spoken_monologue: bool
     mood_fit_score: float

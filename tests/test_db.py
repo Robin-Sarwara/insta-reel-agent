@@ -78,7 +78,7 @@ def test_pillar_weights_floor_and_winning_quotes(tmp_path: Path) -> None:
     assert "love" in ALL_PILLARS
     assert "travel" in ALL_PILLARS
     initial_weights = db.get_pillar_weights()
-    assert len(initial_weights) == 6
+    assert len(initial_weights) == 7
     weights = db.update_pillar_weights(
         {
             "motivational": 100.0,
@@ -87,6 +87,7 @@ def test_pillar_weights_floor_and_winning_quotes(tmp_path: Path) -> None:
             "nostalgia": 0.0,
             "love": 0.0,
             "travel": 0.0,
+            "betrayal": 0.0,
         },
         min_floor=0.10,
     )

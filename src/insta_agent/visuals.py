@@ -56,6 +56,7 @@ def generate_mock_background(
         "nostalgia": ((28, 20, 16), (62, 42, 30), (235, 176, 102)),
         "travel": ((10, 24, 34), (22, 62, 74), (242, 178, 92)),
         "love": ((26, 12, 22), (68, 28, 44), (244, 174, 132)),
+        "betrayal": ((12, 12, 18), (34, 24, 42), (186, 94, 118)),
     }
     top_rgb, mid_rgb, glow_rgb = palettes.get(pillar, palettes["emotional"])
 

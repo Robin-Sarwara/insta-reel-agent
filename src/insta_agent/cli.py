@@ -24,7 +24,7 @@ from insta_agent.trends import build_daily_trend_brief
 SLOT_PILLARS: dict[str, tuple[Pillar, ...]] = {
     "morning": ("motivational", "travel"),
     "afternoon": ("love", "nostalgia"),
-    "night": ("emotional", "heartbreak"),
+    "night": ("emotional", "heartbreak", "betrayal"),
 }
 
 console = Console()
@@ -69,7 +69,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_dry.add_argument("--account", choices=["en", "hi"], default="en", help="Target IG account profile")
     p_dry.add_argument(
         "--pillar",
-        choices=["motivational", "emotional", "heartbreak", "nostalgia", "travel", "love"],
+        choices=["motivational", "emotional", "heartbreak", "nostalgia", "travel", "love", "betrayal"],
         default=None,
     )
     p_dry.add_argument("--style", choices=["dark_minimal", "cinematic_film", "midnight_glow"], default=None)
@@ -97,7 +97,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_pub.add_argument("--account", choices=["en", "hi"], default="en", help="Target IG account profile")
     p_pub.add_argument(
         "--pillar",
-        choices=["motivational", "emotional", "heartbreak", "nostalgia", "travel", "love"],
+        choices=["motivational", "emotional", "heartbreak", "nostalgia", "travel", "love", "betrayal"],
         default=None,
     )
     p_pub.add_argument("--style", choices=["dark_minimal", "cinematic_film", "midnight_glow"], default=None)

@@ -42,6 +42,10 @@ BANNED_CLICHES = (
     "protect your energy at all costs",
     "be the reason someone smiles",
     "work hard in silence",
+    "subah ka pehla message",
+    "last seen check",
+    "haste haste hasa deta",
+    "logon ka kaam hai",
 )
 
 ARCHAIC_URDU_WORDS = (
@@ -213,6 +217,20 @@ MOCK_CANDIDATES: dict[Pillar, list[QuoteCandidate]] = {
             style_preset="cinematic_film",
         ),
     ],
+    "betrayal": [
+        QuoteCandidate(
+            pillar="betrayal",
+            hook="The saddest part of growing up is realizing some people you defended never cared at all.",
+            payoff="",
+            visual_prompt="Dark rainy city intersection at midnight with cold neon bokeh, dark center space, zero text",
+            video_search_query="dark rain night street",
+            music_search_query="another love slowed",
+            audio_mood="dark betrayal lofi",
+            caption="Silent realization hits harder than an argument.",
+            hashtags=["betrayal", "fakelove", "realization", "deepquotes"],
+            style_preset="dark_minimal",
+        ),
+    ],
 }
 
 MOCK_CANDIDATES_HI: dict[Pillar, list[QuoteCandidate]] = {
@@ -306,6 +324,20 @@ MOCK_CANDIDATES_HI: dict[Pillar, list[QuoteCandidate]] = {
             style_preset="cinematic_film",
         ),
     ],
+    "betrayal": [
+        QuoteCandidate(
+            pillar="betrayal",
+            hook="Aaj samajh aaya,\nJise apna maana woh kabhi hamare the hi nahi.",
+            payoff="",
+            visual_prompt="Dark rainy city street at midnight with blurred taillights, moody shadowed center space, zero text",
+            video_search_query="dark rain street night",
+            music_search_query="afsos",
+            audio_mood="dark betrayal realization lofi",
+            caption="Kuch logon ki asliyat samajh aane mein waqt lagta hai.\nAgar aapne bhi yeh face kiya hai toh 🖤 drop karo.",
+            hashtags=["betrayal", "hindiquotes", "dilkibaat", "fakelog", "relatablequotes"],
+            style_preset="dark_minimal",
+        ),
+    ],
 }
 
 
@@ -352,6 +384,7 @@ def sanitize_hashtags(tags: Iterable[str], pillar: Pillar, language: Language = 
             "nostalgia": ["nostalgia", "childhoodmemories", "growingup"],
             "travel": ["travel", "wanderlust", "solotravel"],
             "love": ["love", "lovequotes", "romance"],
+            "betrayal": ["betrayal", "realization", "deepquotes"],
         },
         "hi": {
             "motivational": ["hindiquotes", "relatablequotes", "mindset", "lifequotes", "selfgrowth"],
@@ -360,6 +393,7 @@ def sanitize_hashtags(tags: Iterable[str], pillar: Pillar, language: Language = 
             "nostalgia": ["hindiquotes", "bachpan", "yaadein", "oldmemories", "relatablequotes"],
             "travel": ["hindiquotes", "safar", "dost", "travelindia", "relatablequotes"],
             "love": ["hindiquotes", "dilkibaat", "lovequotes", "relatablequotes", "sukoon"],
+            "betrayal": ["hindiquotes", "betrayal", "dilkibaat", "fakelog", "relatablequotes"],
         },
     }
     defaults = defaults_map[language][pillar]
@@ -453,13 +487,14 @@ def _search_google_quotes(
         pillar_focus_map = {
             "love": "short DM-shareable love lines ('tera dikh jana hi kaafi hai', feeling safe & forgetting all stress with one person)",
             "heartbreak": "sharp quiet heartbreak, one-sided effort, realizing someone stopped caring or doesn't miss you",
+            "betrayal": "quiet betrayal & fake loyalty ('jise apna maana woh kabhi hamare the hi nahi', two-faced friends/people, bitter realization)",
             "emotional": "raw overthinking & quiet heaviness ('sab theek hai lekin achha kuch nahi lag raha', pretending to be okay)",
             "motivational": "quiet self-respect, moving in silence, letting results answer doubters",
             "nostalgia": "old friends drifting apart, missing carefree evening talks, school/college memories",
             "travel": "spontaneous road trips with close friends, escaping to mountains for peace",
         }
         theme_line = (
-            "a balanced MIX of viral everyday Hinglish categories (love, heartbreak, emotional, nostalgia, motivational, travel)"
+            "a balanced MIX of viral everyday Hinglish categories (love, heartbreak, betrayal, emotional, nostalgia, motivational, travel)"
             if pillar is None
             else f"'{pillar}' ({pillar_focus_map.get(pillar, PILLAR_CONFIG[pillar]['description'])})"
         )
@@ -807,7 +842,7 @@ def _call_gemini_ideation(
 ) -> list[QuoteCandidate]:
     client = genai.Client(api_key=settings.gemini_api_key)
     pillar_info = PILLAR_CONFIG[pillar] if pillar is not None else {
-        "description": "Balanced MIX across all 6 categories: love, heartbreak, emotional, nostalgia, motivational, and travel.",
+        "description": "Balanced MIX across all 7 categories: love, heartbreak, betrayal, emotional, nostalgia, motivational, and travel.",
         "visual_tone": "moody dawn, rain window at night, warm candlelight, scenic mountain highway, twilight city bokeh",
         "audio_mood": "soulful Hindi/Punjabi/English lofi vocal",
     }
@@ -832,15 +867,17 @@ def _call_gemini_ideation(
             "FORMAT A — ULTRA-SHORT 1-PUNCH HITS (`payoff = \"\"`, 35–95 chars):\n"
             "- emotional: \"Sab theek hai, lekin achha kuch nahi lag raha.\"\n"
             "- love: \"Baat agar sukoon ki karu to tera dikh jana hi kaafi hai.\"\n"
+            "- betrayal: \"Aaj samajh aaya, jise apna maana woh kabhi hamare the hi nahi.\"\n"
             "- love: \"Din bhar ki saari tension khatam ho jaati hai,\\nJab tumse 5 minute baat ho jaati hai.\"\n"
             "- nostalgia: \"Mere paas zyada dost nahi hain,\\nPar jo ek hai, woh poori duniya ke barabar hai.\"\n\n"
             "FORMAT B — 2-PART TIMED REVEAL REELS (`hook` at 0s -> `payoff` fades in at 2.4s):\n"
             "- heartbreak: hook=\"Usse lagta hai mujhe uski yaad nahi aati...\" | payoff=\"Kaise bataun ki din mein ek minute bhi aisa nahi jab woh dimaag mein na ho.\"\n"
+            "- betrayal: hook=\"Bharosa toh sab par kiya tha...\" | payoff=\"Par peeth peeche khanzar hamesha apno ke haath mein dekha.\"\n"
             "- emotional: hook=\"Sabko lagta hai main bahut strong hoon...\" | payoff=\"Bas apna dard kisi ko dikhana nahi aata.\"\n"
             "- love: hook=\"Poori duniya ke liye busy rehta hoon...\" | payoff=\"Par tumhara ek 'Free ho?' aate hi sab chhod deta hoon.\"\n"
         )
         category_mix_rule = (
-            "- CATEGORY MIX: Spread these candidates across a balanced MIX of love, heartbreak, emotional, nostalgia, motivational, and travel (set each item's `pillar` accurately from those 6 names; skew slightly toward high-share feelings: love, heartbreak, emotional, nostalgia).\n"
+            "- CATEGORY MIX: Spread these candidates across a balanced MIX of love, heartbreak, betrayal, emotional, nostalgia, motivational, and travel (set each item's `pillar` accurately from those 7 names; skew slightly toward high-share feelings: love, betrayal, heartbreak, emotional).\n"
             if pillar is None
             else f"- Keep every candidate focused on pillar '{pillar}'.\n"
         )
@@ -884,7 +921,7 @@ def _call_gemini_ideation(
         if audio_track is not None
         else ""
     )
-    target_label = "MIXED categories (love, heartbreak, emotional, nostalgia, motivational, travel)" if pillar is None else f"pillar '{pillar}'"
+    target_label = "MIXED categories (love, heartbreak, betrayal, emotional, nostalgia, motivational, travel)" if pillar is None else f"pillar '{pillar}'"
 
     prompt = f"""
 Curate {num_candidates} distinct, emotionally powerful Instagram Quote-Reel concepts (attempt #{attempt}) for {target_label}.
@@ -919,7 +956,7 @@ Strict rules per candidate:
         config=types.GenerateContentConfig(
             response_mime_type="application/json",
             response_schema=CandidateBatch,
-            temperature=0.68,
+            temperature=0.78,
         ),
     )
     batch = CandidateBatch.model_validate_json(response.text)

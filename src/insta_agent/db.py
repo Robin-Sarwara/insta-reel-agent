@@ -19,6 +19,7 @@ ALL_PILLARS: tuple[Pillar, ...] = (
     "nostalgia",
     "love",
     "travel",
+    "betrayal",
 )
 
 

@@ -24,11 +24,11 @@ logger = logging.getLogger(__name__)
 
 SUPPORTED_LOCAL_EXTS = {".mp3", ".wav", ".m4a", ".aac"}
 
-# Balanced trilingual (Hindi, Punjabi & English slowed/reverb) vocal queries on Meta /ig_audio
 PILLAR_IG_AUDIO_QUERIES: dict[Pillar, list[str]] = {
     "love": ["punjabi slowed", "hindi love song", "billie eilish slowed", "cigarettes after sex"],
     "travel": ["ilahi", "safarnama", "night changes slowed", "slowed reverb"],
     "heartbreak": ["lofi hindi song", "punjabi slowed", "slowed reverb", "cigarettes after sex"],
+    "betrayal": ["afsos", "another love slowed", "lofi hindi song", "punjabi slowed"],
     "emotional": ["lofi hindi song", "slowed reverb", "billie eilish slowed", "night changes slowed"],
     "nostalgia": ["safarnama", "night changes slowed", "lofi hindi song", "slowed reverb"],
     "motivational": ["slowed reverb", "punjabi slowed", "ilahi", "hindi love song"],
@@ -104,6 +104,16 @@ def generate_ambient_wav(
             ],
             0.78,
             0.004,
+        ),
+        "betrayal": (
+            [
+                (98.00, [196.00, 233.08, 293.66, 392.00]),
+                (77.78, [155.56, 196.00, 233.08, 311.13]),
+                (87.31, [174.61, 207.65, 261.63, 349.23]),
+                (73.42, [146.83, 196.00, 220.00, 293.66]),
+            ],
+            0.84,
+            0.015,
         ),
     }
 
@@ -231,7 +241,7 @@ def _discover_trending_vocal_queries(
     language: Language,
     quote_text: str,
 ) -> list[str]:
-    """Ask Gemini + Google Search for 2 currently trending vocal Reel songs matching the quote."""
+    """Ask Gemini + Google Search for 3 subject-matched trending vocal Reel songs (Hindi/Punjabi/English)."""
     if not settings.has_gemini:
         return []
     lang_note = (
@@ -240,11 +250,17 @@ def _discover_trending_vocal_queries(
         else "English indie / acoustic / soulful vocal"
     )
     prompt = (
-        f"Search Google for 2 currently trending Instagram Reels {lang_note} song titles in 2025-2026 "
-        f"that match the '{pillar}' emotion and make viewers deeply FEEL this quote: \"{quote_text}\". "
-        f"Choose whichever language (Hindi, Punjabi, or English) gives the strongest goosebumps/feel for this exact quote "
-        f"(e.g. 'husn, apna bana le', 'softly, paaro', 'wildflower, apocalypse'). "
-        f"Return ONLY 2 short searchable song titles (1 to 2 words each), comma-separated."
+        f"Search Google for 3 currently trending Instagram Reels {lang_note} song titles whose ACTUAL LYRIC MEANING "
+        f"matches the exact subject of this '{pillar}' quote: \"{quote_text}\".\n"
+        f"STRICT SUBJECT-MATCHING RULES:\n"
+        f"- If the quote is about mother/parents/home ('maa', 'papa', 'ghar', homesickness) -> pick ONLY family/home songs (e.g. 'luka chuppi, meri maa, aaoge jab tum'). NEVER romantic/breakup songs!\n"
+        f"- If the quote is about betrayal/fake people/two-faced loyalty ('apna maana', 'dhokha', 'matlabi', 'badal gaye') -> pick ONLY betrayal/realization/lonely-strength songs (e.g. 'afsos, bewafa, another love, let her go'). NEVER romantic love songs!\n"
+        f"- If the quote is about old friends/school/memories ('dost', 'yaar', 'bachpan') -> pick ONLY friendship/memory songs (e.g. 'woh din, tera yaar, night changes, safarnama'). NEVER heartbreak songs!\n"
+        f"- If the quote is about self-respect/comeback/peace -> pick calm confidence songs (e.g. 'at peace, unstoppable, ilahi').\n"
+        f"- If the quote is about romantic love -> soulful love songs ('gehra hua, apna bana le, softly, birds of a feather').\n"
+        f"- If the quote is about romantic heartbreak -> breakup/missing-you songs ('raanjhanaa, lo maan liya, husn, paaro, apocalypse').\n"
+        f"Pick whichever language (Hindi, Punjabi, or English) fits the EXACT subject most deeply. "
+        f"Return ONLY 3 short searchable song titles (1 to 2 words each), comma-separated."
     )
     try:
         client = genai.Client(api_key=settings.gemini_api_key)
@@ -253,7 +269,7 @@ def _discover_trending_vocal_queries(
             contents=prompt,
             config=types.GenerateContentConfig(
                 tools=[types.Tool(google_search=types.GoogleSearch())],
-                temperature=0.4,
+                temperature=0.35,
             ),
         )
         raw = (res.text or "").strip()
@@ -265,7 +281,7 @@ def _discover_trending_vocal_queries(
                 lower = clean.lower()
                 if lower not in {"music", "instrumental", "hindi song", "trending song"} and lower not in [q.lower() for q in queries]:
                     queries.append(clean)
-            if len(queries) >= 2:
+            if len(queries) >= 3:
                 break
         logger.info("Discovered trending vocal queries (%s/%s): %s", language, pillar, queries)
         return queries
@@ -308,10 +324,11 @@ Candidate Instagram /ig_audio tracks:
 {chr(10).join(catalog_lines)}
 
 Strict selection rules:
-- STRONGLY PREFER recognizable vocal songs with real Hindi/Punjabi/English singing lyrics (e.g. slowed+reverb songs, unplugged vocal covers, Romantic Punjabi/Hindi songs, Ilahi, Safarnama, Arijit/AP/Diljit/Alfaaz/indie vocal tracks).
-- REJECT anything marked "(Instrumental)", beat-only loops, spoken minivlogs/recipes/tutorials/podcasts ("minivlog", "food lover", "tour & travel", "recipe", "drama", "my little pony", "maa ke alfaaz" spoken clips).
+- STRONGLY PREFER recognizable Hindi/Punjabi/English singing-vocal tracks whose SUBJECT matches the exact quote above.
+- CRITICAL SUBJECT MATCH: Do NOT pick romantic/breakup tracks (like Channa Mereya, Channa Ve, Ishq, Mohabbat) if the quote is about mother/family/maa, betrayal by fake people, friendship, travel, or self-growth.
+- REJECT anything marked "(Instrumental)", beat-only loops, or spoken minivlogs/podcasts/recipes.
 - Prefer tracks with `has_stream=True` and duration >= 12s.
-Return ONLY comma-separated track indices in best-first order (e.g. `4, 1, 7, 2, 0, 5, 3`).
+Return ONLY comma-separated track indices in best-first order (e.g. `4, 1, 7, 2, 0, 5, 3, 6`).
 """
     try:
         genai_client = genai.Client(api_key=settings.gemini_api_key)
@@ -368,12 +385,15 @@ We are placing a 6.8-second slice of this track behind an Instagram quote Reel (
 {quote_clause}{req_clause}
 
 Evaluate strictly:
-1. has_singing_vocals: True ONLY if a singer is actively singing melodic song lyrics. False if it is purely instrumental music with no singing.
-2. is_spoken_monologue: True if it is spoken shayari recitation, podcast talking, vlog narration, comedy dialogue, or ad speech without singing.
-3. mood_fit_score (1.0 to 10.0): Strictly check BOTH musical vibe AND lyric-meaning alignment with the quote on screen. HEAVILY PENALIZE (set mood_fit_score <= 5.5 and approved=False) if the sung lyrics contradict the quote's theme (e.g., romantic heartbreak/breakup lyrics like 'teri yaadein tadpaati hain' on a childhood nostalgia, friendship, travel, or motivational quote).
-4. best_start_sec: Pick the exact timestamp in seconds (between 0.0 and {max_start}) where the MOST ICONIC, EMOTIONAL, MEMORABLE SUNG LYRIC LINE / CHORUS starts (skip long instrumental intros and silence!). CRITICAL: If total duration > 25s, actively scan past 0.0s to find the exact peak chorus / emotional vocal drop (do NOT lazily return 0.0 unless the iconic chorus literally begins at 0.0s).
-5. lyric_snippet: Write down the 1-2 lines of sung lyrics heard starting right at best_start_sec (in Romanized Hinglish or English).
-6. approved: Set True ONLY IF `has_singing_vocals` is True, `is_spoken_monologue` is False, sung lyrics match (do not contradict) the quote theme, there is no jarring comedy/noise, and `mood_fit_score >= 7.5`.
+1. quote_subject: Briefly state who/what the quote on screen is actually about (e.g. 'missing mother/home', 'betrayal by fake loved ones', 'romantic heartbreak', 'deep love', 'childhood friendship').
+2. song_lyric_subject: Briefly state what the sung lyrics in this audio clip are actually about (e.g. 'romantic breakup', 'family love', 'friendship memories', 'betrayal pain').
+3. subject_match: Set True ONLY if `song_lyric_subject` genuinely fits `quote_subject` (or universal mood with zero contradiction). Set False if they clash (e.g., romantic love/breakup song on a maa/home/motivation/friendship quote, or sweet love song on a betrayal quote).
+4. has_singing_vocals: True ONLY if a singer is actively singing melodic song lyrics. False if it is purely instrumental music with no singing.
+5. is_spoken_monologue: True if it is spoken shayari recitation, podcast talking, vlog narration, comedy dialogue, or ad speech without singing.
+6. mood_fit_score (1.0 to 10.0): Strictly score BOTH musical vibe AND `subject_match`. If `subject_match` is False, score MUST be <= 4.0.
+7. best_start_sec: Pick the exact timestamp in seconds (between 0.0 and {max_start}) where the MOST ICONIC, EMOTIONAL, MEMORABLE SUNG LYRIC LINE / CHORUS starts (skip long instrumental intros and silence!). CRITICAL: If total duration > 25s, actively scan past 0.0s to find the exact peak chorus / emotional vocal drop (do NOT lazily return 0.0 unless the iconic chorus literally begins at 0.0s).
+8. lyric_snippet: Write down the 1-2 lines of sung lyrics heard starting right at best_start_sec (in Romanized Hinglish or English).
+9. approved: Set True ONLY IF `has_singing_vocals` is True, `is_spoken_monologue` is False, `subject_match` is True, there is no jarring comedy/noise, and `mood_fit_score >= 7.5`.
 """
         res = genai_client.models.generate_content(
             model=settings.gemini_utility_model,
@@ -389,16 +409,18 @@ Evaluate strictly:
         )
         analysis = AudioLyricAnalysis.model_validate_json(res.text)
         logger.info(
-            "Gemini lyric check '%s' (%.1fs): vocals=%s mono=%s score=%.1f start=%.1fs approved=%s | lyrics=%r | %s",
+            "Gemini lyric check '%s' (%.1fs): vocals=%s mono=%s match=%s (%s vs %s) score=%.1f start=%.1fs approved=%s | lyrics=%r",
             track.title,
             dur_sec,
             analysis.has_singing_vocals,
             analysis.is_spoken_monologue,
+            analysis.subject_match,
+            analysis.quote_subject[:28],
+            analysis.song_lyric_subject[:28],
             analysis.mood_fit_score,
             analysis.best_start_sec,
             analysis.approved,
             analysis.lyric_snippet[:70],
-            analysis.reasoning[:80],
         )
         return analysis
     except Exception as exc:
@@ -442,7 +464,7 @@ def _collect_ig_candidates(
             if clean and clean.lower() not in seen_q:
                 seen_q.add(clean.lower())
                 searches.append(("original_sound", clean))
-            if len(searches) >= 4:
+            if len(searches) >= 5:
                 break
 
     by_id: dict[str, AudioTrack] = {}
@@ -536,7 +558,8 @@ def select_audio_track(
 
             best_candidate: tuple[AudioTrack, AudioLyricAnalysis] | None = None
             best_vocal_fallback: tuple[AudioTrack, AudioLyricAnalysis] | None = None
-            for track in ranked[:7]:
+            last_resort_vocal: tuple[AudioTrack, AudioLyricAnalysis] | None = None
+            for track in ranked[:8]:
                 if not track.download_url:
                     continue
                 dl_path = work_dir / f"ig_audio_{track.audio_id}.mp4"
@@ -554,15 +577,17 @@ def select_audio_track(
                 if analysis is None:
                     continue
                 if analysis.has_singing_vocals and not analysis.is_spoken_monologue:
-                    dur_sec = max(track.duration_ms / 1000.0, 9.0)
-                    clamped_start = round(max(0.0, min(analysis.best_start_sec, max(0.0, dur_sec - 9.0))), 2)
+                    dur_sec = max(track.duration_ms / 1000.0, 7.0)
+                    clamped_start = round(max(0.0, min(analysis.best_start_sec, max(0.0, dur_sec - 7.0))), 2)
                     track.local_path = str(local_audio)
                     track.start_sec = clamped_start
                     track.lyric_snippet = analysis.lyric_snippet.strip()
-                    if analysis.mood_fit_score >= 6.0:
+                    if last_resort_vocal is None or analysis.mood_fit_score > last_resort_vocal[1].mood_fit_score:
+                        last_resort_vocal = (track, analysis)
+                    if analysis.subject_match and analysis.mood_fit_score >= 6.0:
                         if best_vocal_fallback is None or analysis.mood_fit_score > best_vocal_fallback[1].mood_fit_score:
                             best_vocal_fallback = (track, analysis)
-                    if analysis.approved:
+                    if analysis.approved and analysis.subject_match:
                         if best_candidate is None or analysis.mood_fit_score > best_candidate[1].mood_fit_score:
                             best_candidate = (track, analysis)
                         if analysis.mood_fit_score >= 8.5:
@@ -590,7 +615,19 @@ def select_audio_track(
             if best_vocal_fallback is not None:
                 chosen_track, chosen_analysis = best_vocal_fallback
                 logger.info(
-                    "Selected vocal fallback IG track (score=%.1f): %s (id=%s, start=%.1fs, lyrics=%r)",
+                    "Selected subject-matched vocal fallback IG track (score=%.1f): %s (id=%s, start=%.1fs, lyrics=%r)",
+                    chosen_analysis.mood_fit_score,
+                    chosen_track.title,
+                    chosen_track.audio_id,
+                    chosen_track.start_sec,
+                    chosen_track.lyric_snippet,
+                )
+                return chosen_track
+
+            if last_resort_vocal is not None:
+                chosen_track, chosen_analysis = last_resort_vocal
+                logger.info(
+                    "Selected last-resort vocal IG track (score=%.1f): %s (id=%s, start=%.1fs, lyrics=%r)",
                     chosen_analysis.mood_fit_score,
                     chosen_track.title,
                     chosen_track.audio_id,

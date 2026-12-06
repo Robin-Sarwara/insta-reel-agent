@@ -9,7 +9,7 @@ from typing import Literal
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-PillarName = Literal["motivational", "emotional", "heartbreak", "nostalgia", "travel", "love"]
+PillarName = Literal["motivational", "emotional", "heartbreak", "nostalgia", "travel", "love", "betrayal"]
 LanguageName = Literal["en", "hi"]
 AccountKey = Literal["en", "hi"]
 StylePresetName = Literal["dark_minimal", "cinematic_film", "midnight_glow"]
@@ -69,6 +69,15 @@ PILLAR_CONFIG: dict[str, dict[str, str]] = {
         "visual_tone": "warm golden hour dusk sky, soft candlelit rain window, silhouette under twilight stars, dreamy 35mm romantic cinema contrast",
         "audio_mood": "soulful romantic acoustic guitar piano",
     },
+    "betrayal": {
+        "schedule_time": "21:30",
+        "description": (
+            "Quiet betrayal, realizing fake friends or someone you trusted was never truly yours, "
+            "two-faced loyalty, and silent realization. Sharp, raw, immediately saveable & shareable."
+        ),
+        "visual_tone": "dark rainy city crossing at midnight, cold neon reflections on wet asphalt, solitary moody shadows",
+        "audio_mood": "dark betrayal realization lofi vocal",
+    },
 }
 
 STYLE_PRESETS: dict[str, dict[str, object]] = {
@@ -110,7 +119,7 @@ class Settings(BaseSettings):
 
     # Google Gemini & Imagen
     gemini_api_key: str = ""
-    gemini_text_model: str = "gemini-4-hydrogen"
+    gemini_text_model: str = "gemini-3.5-flash-lite"
     gemini_utility_model: str = "gemini-3.5-flash-lite"
     imagen_model: str = "imagen-4.0-fast-generate-001"
     gemini_image_fallback_model: str = "gemini-2.5-flash-image"
@@ -242,7 +251,7 @@ class Settings(BaseSettings):
         self.output_dir.mkdir(parents=True, exist_ok=True)
         (self.assets_dir / "fonts").mkdir(parents=True, exist_ok=True)
         (self.assets_dir / "music").mkdir(parents=True, exist_ok=True)
-        for p in ("motivational", "emotional", "heartbreak", "nostalgia", "travel", "love"):
+        for p in ("motivational", "emotional", "heartbreak", "nostalgia", "travel", "love", "betrayal"):
             (self.assets_dir / "videos" / p).mkdir(parents=True, exist_ok=True)
             (self.assets_dir / "music" / p).mkdir(parents=True, exist_ok=True)
 

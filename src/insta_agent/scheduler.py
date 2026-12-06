@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 DAILY_SLOT_SCHEDULE: tuple[tuple[int, int, str, tuple[Pillar, ...]], ...] = (
     (9, 0, "slot_morning", ("motivational", "travel")),
     (15, 0, "slot_afternoon", ("love", "nostalgia")),
-    (21, 0, "slot_night", ("emotional", "heartbreak")),
+    (21, 0, "slot_night", ("emotional", "heartbreak", "betrayal")),
 )
 FOUR_PILLAR_SCHEDULE = DAILY_SLOT_SCHEDULE
 
