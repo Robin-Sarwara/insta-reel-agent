@@ -144,6 +144,6 @@ def test_mood_subset_weighted_pillar_and_peak_schedule(tmp_path: Path) -> None:
         assert picked in ("love", "nostalgia")
 
     hours = [slot[0] for slot in DAILY_SLOT_SCHEDULE]
-    assert hours == [9, 14, 21]
+    assert hours == [9, 15, 21]
     covered_pillars = {p for _, _, _, subset in DAILY_SLOT_SCHEDULE for p in subset}
     assert covered_pillars == set(ALL_PILLARS)

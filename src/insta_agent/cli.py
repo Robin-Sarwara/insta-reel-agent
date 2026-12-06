@@ -57,6 +57,12 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Override VISUAL_PROVIDER for this run",
     )
+    p_dry.add_argument(
+        "--duration",
+        type=float,
+        default=None,
+        help="Optional duration override in seconds (e.g. 6.8)",
+    )
     p_dry.add_argument("--mock", action="store_true", help="Run fully offline with procedural visuals & mock LLM")
 
     p_pub = sub.add_parser("publish", help="Generate, render, upload to R2, and publish to Instagram")
@@ -225,6 +231,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             mock=bool(args.mock),
             visual_provider=args.visual,
             music_query=args.music,
+            duration_sec=args.duration,
         )
         console.print("[bold green]Dry-run complete![/bold green]")
         console.print(result)

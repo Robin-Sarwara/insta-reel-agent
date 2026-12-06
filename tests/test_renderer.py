@@ -55,7 +55,7 @@ def test_end_to_end_single_block_reel_render(tmp_path: Path) -> None:
     assert info["video_codec"] == "h264"
     assert info["audio_codec"] == "aac"
     assert info["fps"] == 30.0
-    assert 8.5 <= float(info["duration_sec"]) <= 9.5
+    assert 6.3 <= float(info["duration_sec"]) <= 7.3
 
 
 def test_broll_video_render_and_visual_fallback(tmp_path: Path) -> None:

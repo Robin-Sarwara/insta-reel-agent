@@ -2,9 +2,9 @@ name: Autonomous Instagram Reels (24x7)
 
 on:
   schedule:
-    # India peak hours (IST = UTC + 5:30): 09:00, 14:00, 21:00 daily + Sunday 23:00 Insights
+    # India peak hours (IST = UTC + 5:30): 09:00, 15:00, 21:00 daily + Sunday 23:00 Insights
     - cron: '30 3 * * *'
-    - cron: '30 8 * * *'
+    - cron: '30 9 * * *'
     - cron: '30 15 * * *'
     - cron: '30 17 * * 0'
   workflow_dispatch:
@@ -88,7 +88,7 @@ jobs:
           else
             case "${{ github.event.schedule }}" in
               '30 3 * * *')  ACTION="slot_morning" ;;
-              '30 8 * * *')  ACTION="slot_afternoon" ;;
+              '30 9 * * *')  ACTION="slot_afternoon" ;;
               '30 15 * * *') ACTION="slot_night" ;;
               '30 17 * * 0') ACTION="insights" ;;
               *)             ACTION="slot_morning" ;;

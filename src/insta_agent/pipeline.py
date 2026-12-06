@@ -208,6 +208,7 @@ def run_reel_pipeline(
     is_trial: bool | None = None,
     visual_provider: str | None = None,
     music_query: str | None = None,
+    duration_sec: float | None = None,
 ) -> dict[str, object]:
     """Execute Trend -> Quote Search -> Match IG Audio -> Visual -> Render -> (Publish)."""
     chosen_pillar: Pillar = pillar or db.pick_weighted_pillar()
@@ -288,7 +289,7 @@ def run_reel_pipeline(
             and (audio_track.source == "ig_audio")
             and (audio_track.start_sec <= 2.5)
         )
-        reel_duration = REEL_DURATION_SEC
+        reel_duration = float(duration_sec) if duration_sec is not None else REEL_DURATION_SEC
         render_reel_video(
             settings,
             background_path=visual_asset.path if visual_asset.kind == "image" else None,

@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 
 REEL_WIDTH = 1080
 REEL_HEIGHT = 1920
-REEL_DURATION_SEC = 9.0
+REEL_DURATION_SEC = 6.8
 REEL_FPS = 30
 SAFE_TEXT_MAX_WIDTH = 780  # Leaves horizontal room for IG right-side icons & margins
 DEVANAGARI_RE = re.compile(r"[\u0900-\u097F]")

@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 # 3x/day peak-hour mood-matched slots (IST) covering all 6 weighted categories in ALL_PILLARS
 DAILY_SLOT_SCHEDULE: tuple[tuple[int, int, str, tuple[Pillar, ...]], ...] = (
     (9, 0, "slot_morning", ("motivational", "travel")),
-    (14, 0, "slot_afternoon", ("love", "nostalgia")),
+    (15, 0, "slot_afternoon", ("love", "nostalgia")),
     (21, 0, "slot_night", ("emotional", "heartbreak")),
 )
 FOUR_PILLAR_SCHEDULE = DAILY_SLOT_SCHEDULE
@@ -128,7 +128,7 @@ def start_daemon(
         )
 
     logger.info(
-        "Scheduler started for accounts=%s (3x/day peak-hour mood-matched at 09:00/14:00/21:00, timezone=%s, dry_run=%s).",
+        "Scheduler started for accounts=%s (3x/day peak-hour mood-matched at 09:00/15:00/21:00, timezone=%s, dry_run=%s).",
         list(accounts),
         settings.timezone,
         dry_run,
