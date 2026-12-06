@@ -38,6 +38,9 @@ class AudioLyricAnalysis(BaseModel):
     subject_match: bool = True
     has_singing_vocals: bool
     is_spoken_monologue: bool
+    is_studio_or_clean_slowed_edit: bool = True
+    is_amateur_cover_or_remix: bool = False
+    audio_quality_score: float = 8.0
     mood_fit_score: float
     best_start_sec: float = 0.0
     lyric_snippet: str = ""

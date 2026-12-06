@@ -178,6 +178,8 @@ class Settings(BaseSettings):
     require_telegram_approval: bool = False
     telegram_approval_timeout_sec: int = 600
     telegram_approval_max_rounds: int = 3
+    telegram_audio_timeout_sec: int = 300
+    telegram_audio_max_rounds: int = 3
 
     # Paths & runtime
     ffmpeg_path: str = ""

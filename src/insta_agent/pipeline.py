@@ -8,13 +8,18 @@ import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 
-from insta_agent.audio import select_audio_track
+from insta_agent.audio import select_audio_candidates, select_audio_track, slice_audio_preview_clip
 from insta_agent.config import Settings
 from insta_agent.db import Database
 from insta_agent.ideation import format_caption, generate_ranked_candidates, generate_winning_quote, sanitize_hashtags
 from insta_agent.instagram import InstagramAPIError, InstagramClient
-from insta_agent.models import Pillar, StylePreset
-from insta_agent.notifier import request_telegram_quote_selection, send_telegram_message, send_telegram_video
+from insta_agent.models import AudioLyricAnalysis, AudioTrack, Pillar, StylePreset
+from insta_agent.notifier import (
+    request_telegram_quote_selection,
+    request_telegram_song_selection,
+    send_telegram_message,
+    send_telegram_video,
+)
 from insta_agent.renderer import REEL_DURATION_SEC, render_reel_video, verify_mp4
 from insta_agent.storage import R2Storage
 from insta_agent.trends import build_daily_trend_brief
@@ -272,9 +277,19 @@ def run_reel_pipeline(
             if action == "pick":
                 picked_cand = chosen_pair[0]
                 db.record_taste_feedback(picked_cand.pillar, picked_cand.hook, picked_cand.payoff, liked=True)
+                has_ig_song_picker = (
+                    settings.enable_native_ig_audio
+                    and settings.has_meta
+                    and settings.meta_auth_mode == "facebook_login"
+                )
+                status_note = (
+                    "🎧 Searching top trending IG songs & slicing 7s previews for you to listen..."
+                    if has_ig_song_picker
+                    else "🎬 Matching song & rendering your Reel..."
+                )
                 send_telegram_message(
                     settings,
-                    f"✅ Picked #{safe_idx + 1} [{picked_cand.pillar}]! Matching Hindi/Punjabi/English song & rendering your Reel...",
+                    f"✅ Picked #{safe_idx + 1} [{picked_cand.pillar}]! {status_note}",
                 )
             break
         assert chosen_pair is not None
@@ -293,23 +308,116 @@ def run_reel_pipeline(
             mock=mock,
         )
 
-    # 3. Select quote-matched trending Instagram /ig_audio track (Hindi/Punjabi/English vocal)
+    # 3. Select quote-matched trending Instagram /ig_audio track (playable 3-clip Telegram picker when interactive)
     temp_root = settings.output_dir / "_tmp"
     temp_root.mkdir(parents=True, exist_ok=True)
     full_quote_for_audio = f"{candidate.hook} {candidate.payoff}".strip()
-    audio_track = select_audio_track(
-        settings,
-        db,
-        chosen_pillar,
-        quote_text=full_quote_for_audio,
-        mood_hint=candidate.audio_mood,
-        music_search_query=candidate.music_search_query,
-        music_query_override=(music_query or ""),
-        language=language,
-        trend_brief=trend_brief,
-        temp_dir=temp_root,
-        mock=mock,
-    )
+    audio_track: AudioTrack | None = None
+
+    if (
+        use_picker
+        and not mock
+        and settings.enable_native_ig_audio
+        and settings.has_meta
+        and settings.meta_auth_mode == "facebook_login"
+    ):
+        audio_max_rounds = max(1, settings.telegram_audio_max_rounds)
+        audio_timeout = min(
+            approval_timeout_sec if approval_timeout_sec is not None else settings.telegram_audio_timeout_sec,
+            settings.telegram_audio_timeout_sec,
+        )
+        seen_audio_ids: set[str] = set()
+        used_queries: list[str] = []
+        active_override = (music_query or "").strip()
+        round_num = 1
+        search_hops = 0
+
+        while round_num <= audio_max_rounds and search_hops <= 3:
+            round_queries: list[str] = []
+            cands = select_audio_candidates(
+                settings,
+                db,
+                chosen_pillar,
+                quote_text=full_quote_for_audio,
+                mood_hint=candidate.audio_mood,
+                music_search_query=candidate.music_search_query,
+                music_query_override=active_override,
+                language=language,
+                trend_brief=trend_brief,
+                temp_dir=temp_root,
+                mock=mock,
+                max_results=3,
+                exclude_audio_ids=seen_audio_ids if not active_override else None,
+                exclude_queries=used_queries if not active_override else None,
+                out_queries=round_queries,
+            )
+            if not cands and active_override:
+                send_telegram_message(
+                    settings,
+                    f"⚠️ No downloadable IG audio found for '{active_override}'. Showing trending picks instead...",
+                )
+                active_override = ""
+                continue
+            if not cands:
+                break
+
+            options: list[tuple[AudioTrack, AudioLyricAnalysis, Path | None]] = []
+            for track, analysis in cands:
+                preview_path = None
+                if track.local_path:
+                    preview_path = slice_audio_preview_clip(
+                        Path(track.local_path),
+                        temp_root / f"preview_{track.audio_id}_r{round_num}_s{search_hops}.mp3",
+                        start_sec=track.start_sec,
+                        duration_sec=7.0,
+                        settings=settings,
+                    )
+                options.append((track, analysis, preview_path))
+
+            song_action, song_idx, custom_query = request_telegram_song_selection(
+                settings,
+                full_quote_for_audio,
+                chosen_pillar,
+                options,
+                round_num=round_num,
+                max_rounds=audio_max_rounds,
+                timeout_sec=audio_timeout,
+                search_label=active_override,
+            )
+            if song_action == "more" and round_num < audio_max_rounds:
+                seen_audio_ids.update(tr.audio_id for tr, _an, _p in options)
+                used_queries.extend(round_queries)
+                active_override = ""
+                round_num += 1
+                continue
+            if song_action == "search" and custom_query.strip():
+                active_override = custom_query.strip()
+                search_hops += 1
+                continue
+
+            safe_song_idx = max(0, min(song_idx, len(options) - 1))
+            audio_track = options[safe_song_idx][0]
+            if song_action == "pick":
+                send_telegram_message(
+                    settings,
+                    f"🎬 Selected song: {audio_track.title} — rendering your Reel now!",
+                )
+            break
+
+    if audio_track is None:
+        audio_track = select_audio_track(
+            settings,
+            db,
+            chosen_pillar,
+            quote_text=full_quote_for_audio,
+            mood_hint=candidate.audio_mood,
+            music_search_query=candidate.music_search_query,
+            music_query_override=(music_query or ""),
+            language=language,
+            trend_brief=trend_brief,
+            temp_dir=temp_root,
+            mock=mock,
+        )
 
     reel_id = db.create_reel(
         candidate,
