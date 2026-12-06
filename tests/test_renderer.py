@@ -160,7 +160,7 @@ def test_two_part_timed_reveal_render(tmp_path: Path) -> None:
     cover_path = tmp_path / "reveal_cover.png"
 
     generate_mock_background(bg_path, pillar="heartbreak", style_preset="cinematic_film", seed=11)
-    generate_ambient_wav(wav_path, pillar="heartbreak", duration_sec=7.0)
+    generate_ambient_wav(wav_path, pillar="heartbreak", duration_sec=10.5)
 
     artifacts = render_reel_video(
         settings,
@@ -180,4 +180,4 @@ def test_two_part_timed_reveal_render(tmp_path: Path) -> None:
     assert info["resolution"] == "1080x1920"
     assert info["video_codec"] == "h264"
     assert info["audio_codec"] == "aac"
-    assert 6.3 <= float(info["duration_sec"]) <= 7.3
+    assert 9.5 <= float(info["duration_sec"]) <= 10.5

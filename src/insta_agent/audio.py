@@ -467,6 +467,7 @@ def _gemini_analyze_song_segment(
     *,
     quote_text: str = "",
     music_query_override: str = "",
+    target_duration_sec: float = 7.0,
 ) -> AudioLyricAnalysis | None:
     """Listen to the full downloaded track via Gemini, verify studio quality, and locate the best chorus timestamp."""
     if not (settings.has_gemini and local_audio_path.exists()):
@@ -476,8 +477,8 @@ def _gemini_analyze_song_segment(
         if not clip_bytes:
             return None
 
-        dur_sec = max(round(track.duration_ms / 1000.0, 1), 8.0)
-        max_start = round(max(0.0, dur_sec - 7.5), 1)
+        dur_sec = max(round(track.duration_ms / 1000.0, 1), target_duration_sec + 1.0)
+        max_start = round(max(0.0, dur_sec - (target_duration_sec + 0.5)), 1)
         mime_type = "audio/wav" if local_audio_path.suffix.lower() == ".wav" else "audio/mp4"
 
         genai_client = genai.Client(api_key=settings.gemini_api_key)
@@ -487,7 +488,7 @@ def _gemini_analyze_song_segment(
 
         prompt = f"""
 Listen carefully to the ENTIRE uploaded audio file ("{track.title}" by {track.artist}, total duration ~{dur_sec}s).
-We are placing a 6.8-second slice of this track behind an Instagram quote Reel ({pillar}: {pillar_desc}).
+We are placing a {target_duration_sec:.1f}-second slice of this track behind an Instagram quote Reel ({pillar}: {pillar_desc}).
 {quote_clause}{req_clause}
 
 Evaluate strictly:
@@ -668,6 +669,7 @@ def select_audio_candidates(
     exclude_audio_ids: set[str] | None = None,
     exclude_queries: list[str] | None = None,
     out_queries: list[str] | None = None,
+    target_duration_sec: float = 7.0,
 ) -> list[tuple[AudioTrack, AudioLyricAnalysis]]:
     """Return top `max_results` downloaded & Gemini-verified IG audio tracks with start timestamps."""
     del trend_brief
@@ -734,6 +736,7 @@ def select_audio_candidates(
             local_audio,
             quote_text=quote_text,
             music_query_override=music_query_override,
+            target_duration_sec=target_duration_sec,
         )
         if analysis is None:
             analysis = AudioLyricAnalysis(
@@ -747,8 +750,8 @@ def select_audio_candidates(
                 lyric_snippet="",
                 approved=False,
             )
-        dur_sec = max(track.duration_ms / 1000.0, 7.0)
-        clamped_start = round(max(0.0, min(analysis.best_start_sec, max(0.0, dur_sec - 7.0))), 2)
+        dur_sec = max(track.duration_ms / 1000.0, target_duration_sec)
+        clamped_start = round(max(0.0, min(analysis.best_start_sec, max(0.0, dur_sec - target_duration_sec))), 2)
         track.local_path = str(local_audio)
         track.start_sec = clamped_start
         track.lyric_snippet = analysis.lyric_snippet.strip()

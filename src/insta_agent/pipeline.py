@@ -20,7 +20,7 @@ from insta_agent.notifier import (
     send_telegram_message,
     send_telegram_video,
 )
-from insta_agent.renderer import REEL_DURATION_SEC, render_reel_video, verify_mp4
+from insta_agent.renderer import REEL_DURATION_SEC, get_reel_duration_sec, render_reel_video, verify_mp4
 from insta_agent.storage import R2Storage
 from insta_agent.trends import build_daily_trend_brief
 from insta_agent.visuals import acquire_visual_asset
@@ -312,6 +312,11 @@ def run_reel_pipeline(
     temp_root = settings.output_dir / "_tmp"
     temp_root.mkdir(parents=True, exist_ok=True)
     full_quote_for_audio = f"{candidate.hook} {candidate.payoff}".strip()
+    reel_duration = (
+        float(duration_sec)
+        if duration_sec is not None
+        else get_reel_duration_sec(candidate.hook, candidate.payoff)
+    )
     audio_track: AudioTrack | None = None
 
     if (
@@ -350,6 +355,7 @@ def run_reel_pipeline(
                 exclude_audio_ids=seen_audio_ids if not active_override else None,
                 exclude_queries=used_queries if not active_override else None,
                 out_queries=round_queries,
+                target_duration_sec=reel_duration,
             )
             if not cands and active_override:
                 send_telegram_message(
@@ -369,7 +375,7 @@ def run_reel_pipeline(
                         Path(track.local_path),
                         temp_root / f"preview_{track.audio_id}_r{round_num}_s{search_hops}.mp3",
                         start_sec=track.start_sec,
-                        duration_sec=7.0,
+                        duration_sec=reel_duration,
                         settings=settings,
                     )
                 options.append((track, analysis, preview_path))
@@ -383,6 +389,7 @@ def run_reel_pipeline(
                 max_rounds=audio_max_rounds,
                 timeout_sec=audio_timeout,
                 search_label=active_override,
+                clip_duration_sec=reel_duration,
             )
             if song_action == "more" and round_num < audio_max_rounds:
                 for tr, _an, _p in options:
@@ -476,7 +483,6 @@ def run_reel_pipeline(
             and (audio_track.source == "ig_audio")
             and (audio_track.start_sec <= 2.5)
         )
-        reel_duration = float(duration_sec) if duration_sec is not None else REEL_DURATION_SEC
         render_reel_video(
             settings,
             background_path=visual_asset.path if visual_asset.kind == "image" else None,

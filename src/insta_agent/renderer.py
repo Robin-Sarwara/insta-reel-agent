@@ -19,9 +19,17 @@ logger = logging.getLogger(__name__)
 REEL_WIDTH = 1080
 REEL_HEIGHT = 1920
 REEL_DURATION_SEC = 6.8
+REEL_REVEAL_DURATION_SEC = 10.0
 REEL_FPS = 30
 SAFE_TEXT_MAX_WIDTH = 780  # Leaves horizontal room for IG right-side icons & margins
 DEVANAGARI_RE = re.compile(r"[\u0900-\u097F]")
+
+
+def get_reel_duration_sec(hook: str, payoff: str = "") -> float:
+    """Return 10.0s for 2-part timed reveal Reels and 6.8s for single-block Reels."""
+    if _is_reveal_payoff(payoff) and not DEVANAGARI_RE.search(f"{hook} {payoff}"):
+        return REEL_REVEAL_DURATION_SEC
+    return REEL_DURATION_SEC
 
 
 @dataclass(frozen=True)
@@ -630,22 +638,25 @@ def render_reel_video(
     use_silent_audio: bool = False,
     audio_start_sec: float | None = None,
     fade_in_start: float = 0.25,
-    duration_sec: float = REEL_DURATION_SEC,
+    duration_sec: float | None = None,
     style_preset: StylePreset = "dark_minimal",
     language: Language = "en",
     work_dir: Path | None = None,
 ) -> RenderArtifacts:
-    """Assemble a 1080x1920 30fps H.264/AAC MP4 Reel showing the complete quote all at once."""
+    """Assemble a 1080x1920 30fps H.264/AAC MP4 Reel showing the complete quote all at once (or 2-part 10s reveal)."""
     if background_path is None and background_video_path is None:
         raise ValueError("Either background_path or background_video_path must be provided.")
 
+    resolved_duration = (
+        float(duration_sec) if duration_sec is not None else get_reel_duration_sec(hook, payoff)
+    )
     output_video_path.parent.mkdir(parents=True, exist_ok=True)
     tmp = work_dir or (output_video_path.parent / "_render_tmp")
     tmp.mkdir(parents=True, exist_ok=True)
 
-    frames = int(round(duration_sec * REEL_FPS))
+    frames = int(round(resolved_duration * REEL_FPS))
     zoom_step = round(0.15 / max(frames, 1), 6)
-    fade_out_start = round(max(duration_sec - 0.9, 0.5), 2)
+    fade_out_start = round(max(resolved_duration - 0.9, 0.5), 2)
 
     ffmpeg_exe = resolve_ffmpeg_exe(settings)
 
@@ -663,7 +674,7 @@ def render_reel_video(
             work_dir=tmp,
             author=payoff,
         )
-        bg_input_args = ["-stream_loop", "-1", "-t", str(duration_sec), "-i", str(background_video_path)]
+        bg_input_args = ["-stream_loop", "-1", "-t", str(resolved_duration), "-i", str(background_video_path)]
         bg_filter = (
             f"[0:v]scale={REEL_WIDTH}:{REEL_HEIGHT}:force_original_aspect_ratio=increase,"
             f"crop={REEL_WIDTH}:{REEL_HEIGHT},fps={REEL_FPS},"
@@ -691,7 +702,7 @@ def render_reel_video(
             f"vignette=PI/4.5,format=rgba[bg];"
         )
 
-    # 2. Single-block or 2-part (0s -> 2.4s) timed reveal overlay(s)
+    # 2. Single-block or 2-part (0s -> 2.8s in 10s Reel) timed reveal overlay(s)
     reveal_mode = _is_reveal_payoff(payoff) and not DEVANAGARI_RE.search(f"{hook} {payoff}")
     if reveal_mode:
         hook_overlay = tmp / "hook_overlay.png"
@@ -709,20 +720,20 @@ def render_reel_video(
             "-loop",
             "1",
             "-t",
-            str(duration_sec),
+            str(resolved_duration),
             "-i",
             str(hook_overlay),
             "-loop",
             "1",
             "-t",
-            str(duration_sec),
+            str(resolved_duration),
             "-i",
             str(payoff_overlay),
         ]
         audio_idx = 3
         overlay_filter = (
             f"[1:v]format=rgba,fade=t=in:st={fade_in_start}:d=0.40:alpha=1[qh];"
-            f"[2:v]format=rgba,fade=t=in:st=2.35:d=0.45:alpha=1[qp];"
+            f"[2:v]format=rgba,fade=t=in:st=2.80:d=0.45:alpha=1[qp];"
             f"[bg][qh]overlay=0:0:shortest=1[bg1];"
             f"[bg1][qp]overlay=0:0:shortest=1,format=yuv420p[vout];"
         )
@@ -737,7 +748,7 @@ def render_reel_video(
             center_x=515,
             work_dir=tmp,
         )
-        overlay_inputs = ["-loop", "1", "-t", str(duration_sec), "-i", str(quote_overlay)]
+        overlay_inputs = ["-loop", "1", "-t", str(resolved_duration), "-i", str(quote_overlay)]
         audio_idx = 2
         overlay_filter = (
             f"[1:v]format=rgba,fade=t=in:st={fade_in_start}:d=0.45:alpha=1[q];"
@@ -758,12 +769,12 @@ def render_reel_video(
                 "-f",
                 "lavfi",
                 "-t",
-                str(duration_sec),
+                str(resolved_duration),
                 "-i",
                 "anullsrc=channel_layout=stereo:sample_rate=44100",
             ]
         )
-        audio_filter = f"[{audio_idx}:a]atrim=0:{duration_sec},asetpts=PTS-STARTPTS[aout]"
+        audio_filter = f"[{audio_idx}:a]atrim=0:{resolved_duration},asetpts=PTS-STARTPTS[aout]"
     else:
         offset_args: list[str] = []
         if audio_start_sec is not None:
@@ -777,7 +788,7 @@ def render_reel_video(
                 offset_args = ["-ss", "2"]
         cmd.extend([*offset_args, "-stream_loop", "-1", "-i", str(audio_path)])
         audio_filter = (
-            f"[{audio_idx}:a]atrim=0:{duration_sec},asetpts=PTS-STARTPTS,"
+            f"[{audio_idx}:a]atrim=0:{resolved_duration},asetpts=PTS-STARTPTS,"
             f"afade=t=in:st=0:d=0.35,afade=t=out:st={fade_out_start}:d=0.85[aout]"
         )
 
@@ -796,7 +807,7 @@ def render_reel_video(
             "-map",
             "[aout]",
             "-t",
-            str(duration_sec),
+            str(resolved_duration),
             "-c:v",
             "libx264",
             "-profile:v",
@@ -832,7 +843,7 @@ def render_reel_video(
     return RenderArtifacts(
         video_path=output_video_path,
         cover_path=output_cover_path,
-        duration_sec=duration_sec,
+        duration_sec=resolved_duration,
     )
 
 

@@ -276,8 +276,9 @@ def request_telegram_song_selection(
     max_rounds: int = 3,
     timeout_sec: int = 300,
     search_label: str = "",
+    clip_duration_sec: float = 7.0,
 ) -> tuple[Literal["pick", "more", "search", "timeout"], int, str]:
-    """Send up to 3 playable 7s song clips to Telegram and wait for pick, reroll, custom search, or timeout."""
+    """Send up to 3 playable song clips to Telegram and wait for pick, reroll, custom search, or timeout."""
     if not settings.has_telegram or not options:
         return "timeout", 0, ""
 
@@ -305,17 +306,18 @@ def request_telegram_song_selection(
             if search_label.strip()
             else f"Trending Picks (Round {round_num}/{max_rounds})"
         )
+        clip_secs = max(1, int(round(clip_duration_sec)))
         header_msg = (
-            f"🎧 [{settings.account_key.upper()}] Listen & pick the 7s song lines ({round_desc})\n"
+            f"🎧 [{settings.account_key.upper()}] Listen & pick the {clip_secs}s song lines ({round_desc})\n"
             f"Quote [{pillar}]: \"{quote_preview}\""
         )
         send_telegram_message(settings, header_msg)
 
-        # Upload playable 7s MP3 preview for each option
+        # Upload playable MP3 preview for each option
         fallback_text_lines: list[str] = []
         for idx, (track, analysis, preview_path) in enumerate(options, start=1):
             start_s = round(track.start_sec, 1)
-            end_s = round(start_s + 6.8, 1)
+            end_s = round(start_s + clip_duration_sec, 1)
             badge = " ✨ Native IG Audio Tag" if track.start_sec <= 2.5 else ""
             snippet = analysis.lyric_snippet.strip() or track.lyric_snippet.strip()
             snippet_line = f'🎵 "{snippet}"\n' if snippet else ""
@@ -333,7 +335,7 @@ def request_telegram_song_selection(
                     title=f"{idx}. {track.title}",
                     performer=track.artist,
                     caption=cap,
-                    duration_sec=7,
+                    duration_sec=clip_secs,
                 )
             if not sent_audio:
                 fallback_text_lines.append(cap)
