@@ -145,3 +145,39 @@ def test_bundled_editorial_fonts_resolve() -> None:
         resolved = _find_font_path(settings, role, italic=False)
         assert resolved is not None and resolved.exists()
         assert resolved.name == filename
+
+
+def test_two_part_timed_reveal_render(tmp_path: Path) -> None:
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        output_dir=tmp_path / "output",
+        assets_dir=tmp_path / "assets",
+    )
+    settings.ensure_directories()
+    bg_path = tmp_path / "bg.png"
+    wav_path = tmp_path / "audio.wav"
+    video_path = tmp_path / "reveal_reel.mp4"
+    cover_path = tmp_path / "reveal_cover.png"
+
+    generate_mock_background(bg_path, pillar="heartbreak", style_preset="cinematic_film", seed=11)
+    generate_ambient_wav(wav_path, pillar="heartbreak", duration_sec=7.0)
+
+    artifacts = render_reel_video(
+        settings,
+        background_path=bg_path,
+        hook="Usse lagta hai mujhe uski yaad nahi aati...",
+        payoff="Kaise bataun ki har minute woh dimaag mein hai.",
+        output_video_path=video_path,
+        output_cover_path=cover_path,
+        audio_path=wav_path,
+        style_preset="cinematic_film",
+        language="hi",
+        work_dir=tmp_path / "_reveal_tmp",
+    )
+    assert artifacts.video_path.exists()
+    assert artifacts.cover_path.exists()
+    info = verify_mp4(video_path, settings)
+    assert info["resolution"] == "1080x1920"
+    assert info["video_codec"] == "h264"
+    assert info["audio_codec"] == "aac"
+    assert 6.3 <= float(info["duration_sec"]) <= 7.3

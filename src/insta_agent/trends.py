@@ -202,7 +202,7 @@ Return valid JSON matching the TrendBrief schema. Keep trending_audio_ids to {tr
     try:
         client = genai.Client(api_key=settings.gemini_api_key)
         response = client.models.generate_content(
-            model=settings.gemini_text_model,
+            model=settings.gemini_utility_model,
             contents=prompt,
             config=types.GenerateContentConfig(
                 response_mime_type="application/json",

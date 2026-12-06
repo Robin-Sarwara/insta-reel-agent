@@ -125,6 +125,15 @@ class Database:
                     count INTEGER NOT NULL DEFAULT 0,
                     PRIMARY KEY (usage_date, provider)
                 );
+
+                CREATE TABLE IF NOT EXISTS taste_feedback (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    created_at TEXT NOT NULL,
+                    pillar TEXT NOT NULL,
+                    hook TEXT NOT NULL,
+                    payoff TEXT NOT NULL DEFAULT '',
+                    liked INTEGER NOT NULL
+                );
                 """
             )
             # Idempotent column migrations for existing DBs
@@ -561,3 +570,68 @@ class Database:
                 (min_reach, limit),
             ).fetchall()
             return [dict(r) for r in rows]
+
+    # --- 50-Pick Taste Memory ---
+
+    def record_taste_feedback(
+        self,
+        pillar: Pillar,
+        hook: str,
+        payoff: str = "",
+        *,
+        liked: bool = True,
+        max_per_bucket: int = 50,
+    ) -> None:
+        """Persist a liked/rejected quote pick and keep only the newest `max_per_bucket` entries."""
+        liked_int = 1 if liked else 0
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO taste_feedback (created_at, pillar, hook, payoff, liked)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (utc_now_iso(), pillar, hook.strip(), payoff.strip(), liked_int),
+            )
+            conn.execute(
+                """
+                DELETE FROM taste_feedback
+                WHERE liked = ? AND id NOT IN (
+                    SELECT id FROM taste_feedback
+                    WHERE liked = ?
+                    ORDER BY id DESC
+                    LIMIT ?
+                )
+                """,
+                (liked_int, liked_int, max_per_bucket),
+            )
+
+    def get_taste_profile(
+        self,
+        pillar: Pillar | None = None,
+        *,
+        liked_limit: int = 8,
+        disliked_limit: int = 5,
+    ) -> dict[str, list[str]]:
+        """Return compact liked/disliked taste examples prioritizing matching pillar."""
+        def _fmt(row: sqlite3.Row) -> str:
+            h = str(row["hook"]).replace("\n", " ").strip()
+            p = str(row["payoff"] or "").replace("\n", " ").strip()
+            body = f"{h} -> {p}" if p else h
+            return f"[{row['pillar']}] {body}"
+
+        with self._connect() as conn:
+            liked_rows = conn.execute(
+                "SELECT pillar, hook, payoff FROM taste_feedback WHERE liked = 1 ORDER BY id DESC LIMIT 50"
+            ).fetchall()
+            disliked_rows = conn.execute(
+                "SELECT pillar, hook, payoff FROM taste_feedback WHERE liked = 0 ORDER BY id DESC LIMIT 50"
+            ).fetchall()
+
+        if pillar:
+            liked_rows.sort(key=lambda r: 0 if str(r["pillar"]) == pillar else 1)
+            disliked_rows.sort(key=lambda r: 0 if str(r["pillar"]) == pillar else 1)
+
+        return {
+            "liked": [_fmt(r) for r in liked_rows[:liked_limit]],
+            "disliked": [_fmt(r) for r in disliked_rows[:disliked_limit]],
+        }

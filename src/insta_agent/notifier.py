@@ -81,11 +81,18 @@ def request_telegram_quote_selection(
     mins_label = max(1, round(timeout_sec / 60)) if timeout_sec >= 60 else f"{timeout_sec}s"
     wait_label = f"{mins_label} min" if isinstance(mins_label, int) else mins_label
 
+    header_label = "Mixed Categories" if pillar == "mixed" else f"'{pillar}'"
     lines = [
-        f"[{settings.account_key.upper()}] Pick a quote for '{pillar}' (Round {round_num}/{max_rounds}):\n"
+        f"[{settings.account_key.upper()}] Pick a quote ({header_label}, Round {round_num}/{max_rounds}):\n"
     ]
     for idx, (cand, score) in enumerate(candidates, start=1):
-        lines.append(f"{idx}. ({score.overall_score:.1f}⭐)\n{cand.hook.strip()}\n")
+        payoff_txt = cand.payoff.strip()
+        is_reveal = bool(payoff_txt) and not payoff_txt.startswith(("—", "-", "~"))
+        badge = " [2-Part Reveal]" if is_reveal else ""
+        item = f"{idx}. [{cand.pillar}] ({score.overall_score:.1f}⭐){badge}\n{cand.hook.strip()}"
+        if payoff_txt:
+            item += f"\n↳ {payoff_txt}"
+        lines.append(item + "\n")
     hint = (
         f"Tap 1-{len(candidates)} or reply 1-{len(candidates)}"
         + (" / 'more'" if round_num < max_rounds else "")
@@ -94,10 +101,10 @@ def request_telegram_quote_selection(
     lines.append(hint)
     msg_text = "\n".join(lines)[:4000]
 
-    row1 = [{"text": str(i + 1), "callback_data": f"pick:{pick_id}:{i}"} for i in range(len(candidates))]
-    keyboard: list[list[dict[str, str]]] = [row1]
+    all_btns = [{"text": str(i + 1), "callback_data": f"pick:{pick_id}:{i}"} for i in range(len(candidates))]
+    keyboard: list[list[dict[str, str]]] = [all_btns[i : i + 5] for i in range(0, len(all_btns), 5)]
     if round_num < max_rounds:
-        keyboard.append([{"text": "🔄 5 More Quotes", "callback_data": f"more:{pick_id}"}])
+        keyboard.append([{"text": f"🔄 {len(candidates)} More Quotes", "callback_data": f"more:{pick_id}"}])
 
     with httpx.Client(timeout=35.0) as client:
         # 1. Drain any stale updates so we only react to replies after this prompt
@@ -193,11 +200,11 @@ def request_telegram_quote_selection(
                             return "pick", picked_idx
                     elif data == f"more:{pick_id}" and round_num < max_rounds:
                         try:
-                            client.post(f"{base_url}/answerCallbackQuery", json={"callback_query_id": cb_id, "text": "Generating 5 more..."})
+                            client.post(f"{base_url}/answerCallbackQuery", json={"callback_query_id": cb_id, "text": f"Generating {len(candidates)} more..."})
                         except Exception:
                             pass
                         _clear_keyboard()
-                        send_telegram_message(settings, "🔄 Generating 5 fresh quotes...")
+                        send_telegram_message(settings, f"🔄 Generating {len(candidates)} fresh quotes...")
                         return "more", 0
 
                 msg = upd.get("message")
@@ -211,9 +218,9 @@ def request_telegram_quote_selection(
                         if 1 <= choice_num <= len(candidates):
                             _clear_keyboard()
                             return "pick", choice_num - 1
-                    elif text in {"more", "5 more", "next", "reroll"} and round_num < max_rounds:
+                    elif text in {"more", "5 more", "10 more", "next", "reroll"} and round_num < max_rounds:
                         _clear_keyboard()
-                        send_telegram_message(settings, "🔄 Generating 5 fresh quotes...")
+                        send_telegram_message(settings, f"🔄 Generating {len(candidates)} fresh quotes...")
                         return "more", 0
 
         _clear_keyboard()

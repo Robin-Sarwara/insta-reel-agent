@@ -111,6 +111,7 @@ class Settings(BaseSettings):
     # Google Gemini & Imagen
     gemini_api_key: str = ""
     gemini_text_model: str = "gemini-4-hydrogen"
+    gemini_utility_model: str = "gemini-3.5-flash-lite"
     imagen_model: str = "imagen-4.0-fast-generate-001"
     gemini_image_fallback_model: str = "gemini-2.5-flash-image"
 

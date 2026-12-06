@@ -147,3 +147,22 @@ def test_mood_subset_weighted_pillar_and_peak_schedule(tmp_path: Path) -> None:
     assert hours == [9, 15, 21]
     covered_pillars = {p for _, _, _, subset in DAILY_SLOT_SCHEDULE for p in subset}
     assert covered_pillars == set(ALL_PILLARS)
+
+
+def test_taste_feedback_memory_cap_and_profile(tmp_path: Path) -> None:
+    db = Database(tmp_path / "taste.db")
+    for i in range(55):
+        db.record_taste_feedback("love", f"Liked hook {i}", liked=True, max_per_bucket=50)
+    db.record_taste_feedback(
+        "heartbreak",
+        "Usse lagta hai mujhe uski yaad nahi aati...",
+        "Kaise bataun ki har minute woh dimaag mein hai.",
+        liked=True,
+    )
+    db.record_taste_feedback("love", "Boring cliché line", liked=False)
+
+    prof = db.get_taste_profile(pillar="heartbreak", liked_limit=8, disliked_limit=5)
+    assert len(prof["liked"]) == 8
+    assert prof["liked"][0].startswith("[heartbreak] Usse lagta hai")
+    assert "->" in prof["liked"][0]
+    assert prof["disliked"] == ["[love] Boring cliché line"]

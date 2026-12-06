@@ -24,14 +24,14 @@ logger = logging.getLogger(__name__)
 
 SUPPORTED_LOCAL_EXTS = {".mp3", ".wav", ".m4a", ".aac"}
 
-# Proven vocal original_sound queries on Meta /ig_audio returning real Hindi/Punjabi singing tracks
+# Balanced trilingual (Hindi, Punjabi & English slowed/reverb) vocal queries on Meta /ig_audio
 PILLAR_IG_AUDIO_QUERIES: dict[Pillar, list[str]] = {
-    "love": ["punjabi slowed", "punjabi love", "hindi love song"],
-    "travel": ["ilahi", "safarnama", "slowed reverb"],
-    "heartbreak": ["lofi hindi song", "punjabi slowed", "hindi love song"],
-    "emotional": ["lofi hindi song", "slowed reverb", "hindi love song"],
-    "nostalgia": ["safarnama", "lofi hindi song", "slowed reverb"],
-    "motivational": ["slowed reverb", "punjabi slowed", "ilahi"],
+    "love": ["punjabi slowed", "hindi love song", "billie eilish slowed", "cigarettes after sex"],
+    "travel": ["ilahi", "safarnama", "night changes slowed", "slowed reverb"],
+    "heartbreak": ["lofi hindi song", "punjabi slowed", "slowed reverb", "cigarettes after sex"],
+    "emotional": ["lofi hindi song", "slowed reverb", "billie eilish slowed", "night changes slowed"],
+    "nostalgia": ["safarnama", "night changes slowed", "lofi hindi song", "slowed reverb"],
+    "motivational": ["slowed reverb", "punjabi slowed", "ilahi", "hindi love song"],
 }
 
 
@@ -234,16 +234,22 @@ def _discover_trending_vocal_queries(
     """Ask Gemini + Google Search for 2 currently trending vocal Reel songs matching the quote."""
     if not settings.has_gemini:
         return []
-    lang_note = "Hindi or Punjabi slowed+reverb / soulful vocal" if language == "hi" else "English indie / acoustic / soulful vocal"
+    lang_note = (
+        "Hindi, Punjabi, OR English slowed+reverb / soulful viral vocal"
+        if language == "hi"
+        else "English indie / acoustic / soulful vocal"
+    )
     prompt = (
         f"Search Google for 2 currently trending Instagram Reels {lang_note} song titles in 2025-2026 "
-        f"whose lyrics match the '{pillar}' mood and this quote: \"{quote_text}\". "
-        f"Return ONLY 2 short searchable song titles (1 to 2 words each, e.g. 'ilahi, safarnama' or 'husn, tu hai kahan'), comma-separated."
+        f"that match the '{pillar}' emotion and make viewers deeply FEEL this quote: \"{quote_text}\". "
+        f"Choose whichever language (Hindi, Punjabi, or English) gives the strongest goosebumps/feel for this exact quote "
+        f"(e.g. 'husn, apna bana le', 'softly, paaro', 'wildflower, apocalypse'). "
+        f"Return ONLY 2 short searchable song titles (1 to 2 words each), comma-separated."
     )
     try:
         client = genai.Client(api_key=settings.gemini_api_key)
         res = client.models.generate_content(
-            model=settings.gemini_text_model,
+            model=settings.gemini_utility_model,
             contents=prompt,
             config=types.GenerateContentConfig(
                 tools=[types.Tool(google_search=types.GoogleSearch())],
@@ -310,7 +316,7 @@ Return ONLY comma-separated track indices in best-first order (e.g. `4, 1, 7, 2,
     try:
         genai_client = genai.Client(api_key=settings.gemini_api_key)
         res = genai_client.models.generate_content(
-            model=settings.gemini_text_model,
+            model=settings.gemini_utility_model,
             contents=prompt,
             config=types.GenerateContentConfig(temperature=0.2),
         )
@@ -365,12 +371,12 @@ Evaluate strictly:
 1. has_singing_vocals: True ONLY if a singer is actively singing melodic song lyrics. False if it is purely instrumental music with no singing.
 2. is_spoken_monologue: True if it is spoken shayari recitation, podcast talking, vlog narration, comedy dialogue, or ad speech without singing.
 3. mood_fit_score (1.0 to 10.0): Strictly check BOTH musical vibe AND lyric-meaning alignment with the quote on screen. HEAVILY PENALIZE (set mood_fit_score <= 5.5 and approved=False) if the sung lyrics contradict the quote's theme (e.g., romantic heartbreak/breakup lyrics like 'teri yaadein tadpaati hain' on a childhood nostalgia, friendship, travel, or motivational quote).
-4. best_start_sec: Pick the exact timestamp in seconds (between 0.0 and {max_start}) where the MOST ICONIC, EMOTIONAL, MEMORABLE SUNG LYRIC LINE / CHORUS starts (skip long instrumental intros and silence!). If the whole clip is a short 12-20s pre-cut chorus, pick where the singing starts cleanly (e.g. 0.0 to 2.0).
+4. best_start_sec: Pick the exact timestamp in seconds (between 0.0 and {max_start}) where the MOST ICONIC, EMOTIONAL, MEMORABLE SUNG LYRIC LINE / CHORUS starts (skip long instrumental intros and silence!). CRITICAL: If total duration > 25s, actively scan past 0.0s to find the exact peak chorus / emotional vocal drop (do NOT lazily return 0.0 unless the iconic chorus literally begins at 0.0s).
 5. lyric_snippet: Write down the 1-2 lines of sung lyrics heard starting right at best_start_sec (in Romanized Hinglish or English).
 6. approved: Set True ONLY IF `has_singing_vocals` is True, `is_spoken_monologue` is False, sung lyrics match (do not contradict) the quote theme, there is no jarring comedy/noise, and `mood_fit_score >= 7.5`.
 """
         res = genai_client.models.generate_content(
-            model=settings.gemini_text_model,
+            model=settings.gemini_utility_model,
             contents=[
                 types.Part.from_bytes(data=clip_bytes, mime_type=mime_type),
                 prompt,

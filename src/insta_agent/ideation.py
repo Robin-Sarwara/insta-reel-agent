@@ -11,7 +11,7 @@ from google import genai
 from google.genai import types
 
 from insta_agent.config import PILLAR_CONFIG, STYLE_PRESETS, Settings
-from insta_agent.db import Database
+from insta_agent.db import ALL_PILLARS, Database
 from insta_agent.models import (
     AudioTrack,
     CandidateBatch,
@@ -29,7 +29,7 @@ logger = logging.getLogger(__name__)
 MAX_HOOK_CHARS = 220
 MAX_PAYOFF_CHARS = 60
 MAX_HOOK_CHARS_HI = 220
-MAX_PAYOFF_CHARS_HI = 60
+MAX_PAYOFF_CHARS_HI = 140
 MIN_CRITIC_SCORE = 8.0
 SIMILARITY_THRESHOLD = 0.60
 
@@ -439,7 +439,7 @@ def _critic_evaluate_mock(valid_candidates: list[QuoteCandidate]) -> CriticEvalu
 def _search_google_quotes(
     *,
     settings: Settings,
-    pillar: Pillar,
+    pillar: Pillar | None,
     language: Language,
     trend_brief: TrendBrief,
     past_quotes: list[tuple[str, str]],
@@ -447,35 +447,39 @@ def _search_google_quotes(
 ) -> str:
     """Use Gemini Google Search Grounding to fetch famous, relatable real-world quotes."""
     client = genai.Client(api_key=settings.gemini_api_key)
-    pillar_info = PILLAR_CONFIG[pillar]
     recent_list = [h.replace("\n", " ") for h, _ in past_quotes[:20]]
 
     if language == "hi":
         pillar_focus_map = {
-            "love": "deep everyday love, choosing one person, feeling safe & at peace with someone (zero complicated words)",
-            "heartbreak": "quiet heartbreak, outgrowing one-sided effort, realizing someone didn't value what you did for them",
-            "emotional": "everyday overthinking, pretending to be okay, hiding exhaustion behind a smile, going quiet instead of arguing",
-            "motivational": "quietly working on yourself, proving doubters wrong through action, valuing your own time",
-            "nostalgia": "missing carefree childhood evenings, old friends, simpler days before adult stress",
-            "travel": "packing a bag to escape stress, mountains, long road trips with friends, memories over money",
+            "love": "short DM-shareable love lines ('tera dikh jana hi kaafi hai', feeling safe & forgetting all stress with one person)",
+            "heartbreak": "sharp quiet heartbreak, one-sided effort, realizing someone stopped caring or doesn't miss you",
+            "emotional": "raw overthinking & quiet heaviness ('sab theek hai lekin achha kuch nahi lag raha', pretending to be okay)",
+            "motivational": "quiet self-respect, moving in silence, letting results answer doubters",
+            "nostalgia": "old friends drifting apart, missing carefree evening talks, school/college memories",
+            "travel": "spontaneous road trips with close friends, escaping to mountains for peace",
         }
+        theme_line = (
+            "a balanced MIX of viral everyday Hinglish categories (love, heartbreak, emotional, nostalgia, motivational, travel)"
+            if pillar is None
+            else f"'{pillar}' ({pillar_focus_map.get(pillar, PILLAR_CONFIG[pillar]['description'])})"
+        )
         search_prompt = (
-            f"Search Google (Instagram Hinglish quote pages, relatable Hindi life quotes, viral Hindi Instagram captions) "
-            f"for 6 to 8 popular, deeply relatable everyday Hindi quotes in simple spoken Hindi for '{pillar}' "
-            f"({pillar_focus_map.get(pillar, pillar_info['description'])}).\n"
+            f"Search Google (viral Hindi/Hinglish Instagram Reels quotes, short relatable two-line feelings) "
+            f"for 8 to 10 short, punchy, deeply relatable Hinglish feelings for {theme_line}.\n"
             f"STRICT STYLE RULES:\n"
-            f"- Simple, conversational everyday Hinglish written in ENGLISH LETTERS ONLY (zero Devanagari script).\n"
-            f"- Every ordinary person aged 16-45 must understand every single word in 1 second.\n"
+            f"- Ultra-short, conversational everyday Hinglish written in ENGLISH LETTERS ONLY (zero Devanagari).\n"
+            f"- Mix 1-line/2-line gut-punch truths AND 2-part suspense-to-reveal feelings people immediately Like or DM to someone.\n"
             f"- DO NOT fetch classical ghazal couplets, Rekhta Urdu poetry, or difficult words like ibaadat, khalal, javedani, visaal, hijr, taqdeer, muqaddar.\n"
-            f"- Focus on universal human truths that make viewers feel 'yaar, ye bilkul meri baat hai'.\n"
             f"Trending themes today: {trend_brief.trending_themes}\n"
             f"Avoid anything similar to: {recent_list}\n"
             f"{'Previous critique to improve on: ' + prior_feedback if prior_feedback else ''}"
         )
     else:
+        resolved_pillar: Pillar = pillar or "emotional"
+        pillar_info = PILLAR_CONFIG[resolved_pillar]
         search_prompt = (
             f"Search Google (Goodreads, iconic books, poetry, famous speeches) for 6 to 8 famous, deeply relatable, "
-            f"emotionally resonant English quotes for the '{pillar}' theme ({pillar_info['description']}). "
+            f"emotionally resonant English quotes for the '{resolved_pillar}' theme ({pillar_info['description']}). "
             f"Prioritize timeless voices (e.g., Dostoevsky, Rumi, Marcus Aurelius, Charles Bukowski, Ocean Vuong, Franz Kafka, Maya Angelou) "
             f"or beloved real literary/viral quotes that make readers feel genuinely understood—NO cheesy hustle clichés.\n"
             f"Trending themes today: {trend_brief.trending_themes}\n"
@@ -494,7 +498,7 @@ def _search_google_quotes(
         )
         gm = response.candidates[0].grounding_metadata if response.candidates else None
         queries = getattr(gm, "web_search_queries", None) if gm else None
-        logger.info("Google Search Grounding queries (%s/%s): %s", language, pillar, queries)
+        logger.info("Google Search Grounding queries (%s/%s): %s", language, pillar or "mixed", queries)
         return (response.text or "").strip()
     except Exception as exc:
         logger.warning("Google Search Grounding failed, continuing without search context: %s", exc)
@@ -504,7 +508,7 @@ def _search_google_quotes(
 def _collect_valid_candidates(
     raw_candidates: list[QuoteCandidate],
     *,
-    pillar: Pillar,
+    pillar: Pillar | None,
     past_quotes: list[tuple[str, str]],
     language: Language,
     forced_style: StylePreset | None,
@@ -514,8 +518,11 @@ def _collect_valid_candidates(
     rejection_reasons: list[str] = []
     seen_quotes = list(past_quotes)
     for c in raw_candidates:
-        c.pillar = pillar
-        c.hashtags = sanitize_hashtags(c.hashtags, pillar, language=language)
+        if pillar is not None:
+            c.pillar = pillar
+        elif c.pillar not in ALL_PILLARS:
+            c.pillar = "emotional"
+        c.hashtags = sanitize_hashtags(c.hashtags, c.pillar, language=language)
         if forced_style:
             c.style_preset = forced_style
         elif c.style_preset not in STYLE_PRESETS:
@@ -534,22 +541,23 @@ def generate_ranked_candidates(
     settings: Settings,
     db: Database,
     *,
-    pillar: Pillar,
+    pillar: Pillar | None = None,
     trend_brief: TrendBrief,
     audio_track: AudioTrack | None = None,
     language: Language = "en",
     forced_style: StylePreset | None = None,
     mock: bool = False,
-    num_candidates: int = 5,
+    num_candidates: int = 10,
     extra_excluded_quotes: list[tuple[str, str]] | None = None,
     google_quotes_context: str | None = None,
     max_attempts: int = 2,
 ) -> tuple[str, list[tuple[QuoteCandidate, CriticScore]]]:
-    """Generate and Critic-rank up to `num_candidates` unique quotes for interactive selection."""
+    """Generate and Critic-rank up to `num_candidates` unique quotes (mixed or single pillar)."""
     past_quotes = db.get_last_quotes(limit=50)
     if extra_excluded_quotes:
         past_quotes = [*extra_excluded_quotes, *past_quotes]
     top_winners = db.get_top_winning_quotes(min_reach=500, limit=5)
+    taste_profile = db.get_taste_profile(pillar=pillar, liked_limit=8, disliked_limit=5)
 
     ctx = google_quotes_context or ""
     prior_feedback = ""
@@ -558,7 +566,10 @@ def generate_ranked_candidates(
     for attempt in range(1, max_attempts + 1):
         if mock or not settings.has_gemini:
             pool = MOCK_CANDIDATES_HI if language == "hi" else MOCK_CANDIDATES
-            raw_candidates = [c.model_copy(deep=True) for c in pool[pillar]]
+            if pillar is not None:
+                raw_candidates = [c.model_copy(deep=True) for c in pool[pillar]]
+            else:
+                raw_candidates = [c.model_copy(deep=True) for p in ALL_PILLARS for c in pool[p]][:num_candidates]
         else:
             if not ctx:
                 ctx = _search_google_quotes(
@@ -581,6 +592,7 @@ def generate_ranked_candidates(
                 prior_feedback=prior_feedback,
                 google_quotes_context=ctx,
                 num_candidates=num_candidates,
+                taste_profile=taste_profile,
             )
 
         valid_candidates, rejection_reasons = _collect_valid_candidates(
@@ -593,7 +605,8 @@ def generate_ranked_candidates(
 
         if not valid_candidates and (mock or not settings.has_gemini):
             pool = MOCK_CANDIDATES_HI if language == "hi" else MOCK_CANDIDATES
-            base = pool[pillar][0].model_copy(deep=True)
+            fallback_pillar: Pillar = pillar or "emotional"
+            base = pool[fallback_pillar][0].model_copy(deep=True)
             suffix_num = len(past_quotes) + attempt
             if language == "hi":
                 base.hook = (
@@ -609,7 +622,7 @@ def generate_ranked_candidates(
                 base.payoff = ""
             if forced_style:
                 base.style_preset = forced_style
-            base.hashtags = sanitize_hashtags(base.hashtags, pillar, language=language)
+            base.hashtags = sanitize_hashtags(base.hashtags, fallback_pillar, language=language)
             valid_candidates = [base]
 
         if not valid_candidates:
@@ -620,7 +633,13 @@ def generate_ranked_candidates(
         if mock or not settings.has_gemini:
             evaluation = _critic_evaluate_mock(valid_candidates)
         else:
-            evaluation = _call_gemini_critic(settings, valid_candidates, audio_track, language=language)
+            evaluation = _call_gemini_critic(
+                settings,
+                valid_candidates,
+                audio_track,
+                language=language,
+                taste_profile=taste_profile,
+            )
 
         score_by_idx = {s.candidate_index: s for s in evaluation.scores}
         fallback_score = evaluation.scores[0]
@@ -774,7 +793,7 @@ def generate_winning_quote(
 def _call_gemini_ideation(
     *,
     settings: Settings,
-    pillar: Pillar,
+    pillar: Pillar | None,
     trend_brief: TrendBrief,
     audio_track: AudioTrack | None = None,
     past_quotes: list[tuple[str, str]],
@@ -784,43 +803,70 @@ def _call_gemini_ideation(
     prior_feedback: str = "",
     google_quotes_context: str = "",
     num_candidates: int = 3,
+    taste_profile: dict[str, list[str]] | None = None,
 ) -> list[QuoteCandidate]:
     client = genai.Client(api_key=settings.gemini_api_key)
-    pillar_info = PILLAR_CONFIG[pillar]
+    pillar_info = PILLAR_CONFIG[pillar] if pillar is not None else {
+        "description": "Balanced MIX across all 6 categories: love, heartbreak, emotional, nostalgia, motivational, and travel.",
+        "visual_tone": "moody dawn, rain window at night, warm candlelight, scenic mountain highway, twilight city bokeh",
+        "audio_mood": "soulful Hindi/Punjabi/English lofi vocal",
+    }
     recent_lines = [f"- {h.replace(chr(10), ' ')} {p}" for h, p in past_quotes[:25]]
     winner_lines = [
         f"- [{w['pillar']}] {w['hook']} {w['payoff']} (shares={w['shares']}, saved={w['saved']}, reach={w['reach']})"
         for w in top_winners
     ]
+    taste = taste_profile or {"liked": [], "disliked": []}
+    taste_block = ""
+    if taste.get("liked") or taste.get("disliked"):
+        taste_block = (
+            f"\nOWNER'S LIKED STYLE (generate lines with this exact emotional punch & vibe — never copy verbatim):\n"
+            f"{chr(10).join('- ' + x for x in taste.get('liked', [])) or '- None yet'}\n"
+            f"OWNER REJECTED — AVOID THIS VIBE:\n"
+            f"{chr(10).join('- ' + x for x in taste.get('disliked', [])) or '- None yet'}\n"
+        )
+
     if language == "hi":
         taste_examples = (
-            "GOLD-STANDARD STYLE EXAMPLES (match this exact simple, deeply relatable everyday Hinglish voice — NEVER copy these lines verbatim):\n"
-            "- love: \"Zindagi mein hazaaron log milenge,\\nPar sukoon sirf us ek insaan ke saath milta hai jiske saamne kuch prove na karna pade.\"\n"
-            "- heartbreak: \"Kuch rishte toot'te nahi hain,\\nBas ek insaan koshish karna chhod deta hai aur doosra thak jaata hai.\"\n"
-            "- emotional: \"Sabse zyada thakaan kaam karne se nahi hoti,\\nBalki har waqt 'main theek hoon' dikhane se hoti hai.\"\n"
-            "- motivational: \"Log tab tak tum par yakeen nahi karenge jab tak tum karke na dikha do,\\nIsliye bolna kam karo aur kaam zyada.\"\n"
-            "- nostalgia: \"Woh din bhi kya din the jab phone mein charge kam tha,\\nPar doston ke saath baatein kabhi khatam nahi hoti thi.\"\n"
-            "- travel: \"Paise toh waapas aa jaayenge,\\nPar yeh waqt aur doston ke saath ki trips kabhi waapas nahi aayengi.\"\n"
+            "GOLD-STANDARD TASTE EXAMPLES (make viewers FEEL this & DM it — NEVER copy these verbatim):\n"
+            "FORMAT A — ULTRA-SHORT 1-PUNCH HITS (`payoff = \"\"`, 35–95 chars):\n"
+            "- emotional: \"Sab theek hai, lekin achha kuch nahi lag raha.\"\n"
+            "- love: \"Baat agar sukoon ki karu to tera dikh jana hi kaafi hai.\"\n"
+            "- love: \"Din bhar ki saari tension khatam ho jaati hai,\\nJab tumse 5 minute baat ho jaati hai.\"\n"
+            "- nostalgia: \"Mere paas zyada dost nahi hain,\\nPar jo ek hai, woh poori duniya ke barabar hai.\"\n\n"
+            "FORMAT B — 2-PART TIMED REVEAL REELS (`hook` at 0s -> `payoff` fades in at 2.4s):\n"
+            "- heartbreak: hook=\"Usse lagta hai mujhe uski yaad nahi aati...\" | payoff=\"Kaise bataun ki din mein ek minute bhi aisa nahi jab woh dimaag mein na ho.\"\n"
+            "- emotional: hook=\"Sabko lagta hai main bahut strong hoon...\" | payoff=\"Bas apna dard kisi ko dikhana nahi aata.\"\n"
+            "- love: hook=\"Poori duniya ke liye busy rehta hoon...\" | payoff=\"Par tumhara ek 'Free ho?' aate hi sab chhod deta hoon.\"\n"
         )
+        category_mix_rule = (
+            "- CATEGORY MIX: Spread these candidates across a balanced MIX of love, heartbreak, emotional, nostalgia, motivational, and travel (set each item's `pillar` accurately from those 6 names; skew slightly toward high-share feelings: love, heartbreak, emotional, nostalgia).\n"
+            if pillar is None
+            else f"- Keep every candidate focused on pillar '{pillar}'.\n"
+        )
+        half_n = max(1, num_candidates // 2)
         lang_rules = (
-            f"LANGUAGE & AUDIENCE CONNECTION: Write 'hook' and 'caption' in ultra-relatable, simple spoken Hinglish "
-            f"using ENGLISH LETTERS ONLY (ZERO Devanagari!). Write how real Indians talk in daily life — so every single person "
-            f"watching immediately relates in 1 second ('yaar, ye bilkul meri kahani hai').\n"
-            f"- NO classical ghazals, NO rhyming mushaira shayari, NO difficult/archaic Urdu words (like ibaadat, khalal, javedani, muqaddar, taqdeer, visaal, hijr).\n"
-            f"- STRICT VIRALITY RULE: REJECT mild, soft diary observations that viewers just nod at and scroll past (like 'shaamein hua karti thi, ab raat ho jaati hai'). EVERY quote MUST have a sharp personal truth, emotional twist, or exact real-life callout that makes a specific person or real moment flash in the viewer's head (e.g., \"'Free ho?'\", \"contact list mein ek bhi naam nahi hota\", \"story like karke kaam chala lete hain\", \"call sirf zaroorat par aati hai\").\n"
-            f"- Keep 'hook' punchy across 2 clean lines separated by \\n (ideally 65-145 chars, max {MAX_HOOK_CHARS_HI} chars).\n"
-            f"- Set 'payoff' to \"\" (empty string) — relatable truths hit harder without a poet signature.\n"
-            f"- Write 'caption' as 2 short conversational Hinglish lines: (a) a relatable 1-line reflection mirroring the feeling without repeating the on-screen quote verbatim, plus (b) a low-friction engagement CTA (e.g., drop an emoji in comments, save for later, or send to that one friend/person).\n"
-            f"- Choose 4 to 5 surgical, audience-aligned hashtags mixing Indian Hinglish discovery (e.g. hindiquotes, dilkibaat) with exact mood/theme tags (e.g. relatablequotes, deepthoughts, yaadein, lovequotes, safar) — NEVER generic spam tags like fyp, viral, or explorepage.\n"
+            f"LANGUAGE & AUDIENCE CONNECTION: Write 'hook', optional 'payoff', and 'caption' in ultra-relatable, SHORT everyday Hinglish "
+            f"using ENGLISH LETTERS ONLY (ZERO Devanagari!). Make viewers FEEL it in 1 second — not just read it — so they Like, Save, or DM it to a specific person.\n"
+            f"{category_mix_rule}"
+            f"- MIX FORMATS EVENLY (~{half_n} FORMAT A ultra-short 1-punch hits with payoff=\"\", and ~{num_candidates - half_n} FORMAT B 2-part timed reveals with hook at 0s + payoff fading in at 2.4s).\n"
+            f"- KEEP IT SHORT! No bloated paragraphs: Format A hooks = 35–95 chars; Format B hooks = 35–75 chars & payoffs = 35–115 chars.\n"
+            f"- NO poet signatures ('— Author') in payoff, NO classical ghazals, NO difficult Urdu words (ibaadat, khalal, javedani, muqaddar, taqdeer, visaal, hijr), and NO mild diary observations.\n"
+            f"- Write 'caption' as 2 short conversational Hinglish lines + a specific DM/comment CTA ('Uss ek insaan ko bhejo...', 'Comment mein 🖤 drop karo').\n"
+            f"- Choose 4 to 5 surgical tags (e.g. hindiquotes, dilkibaat, relatablequotes, deepthoughts, yaadein, lovequotes, safar) — zero spam tags.\n"
             f"- Keep 'hashtags', 'visual_prompt', 'video_search_query', and 'music_search_query' in English letters.\n\n"
             f"{taste_examples}"
         )
+        hook_rule_line = "1. hook: Short punchy text shown at 0s (either the complete short quote for Format A, OR the 1-line suspense/setup for Format B)."
+        payoff_rule_line = "2. payoff: For Format A = \"\" (empty string). For Format B = emotional reveal fading in at 2.4s (never an author name!)."
     else:
         lang_rules = (
             f"LANGUAGE: Write 'hook', 'payoff', and 'caption' in crisp English. "
             f"Put the ENTIRE complete famous quote inside 'hook' (use \\n between natural stanza/sentence breaks; <= {MAX_HOOK_CHARS} chars). "
             f"Put ONLY the author attribution in 'payoff' (e.g. '— Marcus Aurelius', or '' if anonymous; <= {MAX_PAYOFF_CHARS} chars)."
         )
+        hook_rule_line = "1. hook: THE COMPLETE QUOTE displayed all at once on screen (use \\n between couplet or sentence breaks for clean center typography)."
+        payoff_rule_line = "2. payoff: Author name ONLY formatted as \"— Author Name\" (or \"\" if anonymous/unattributed). NEVER split the quote across hook and payoff."
 
     feedback_block = (
         f"\nFix this exact critique from the previous rejected attempt:\n{prior_feedback}\n"
@@ -828,21 +874,22 @@ def _call_gemini_ideation(
         else ""
     )
     google_block = (
-        f"\nREAL QUOTES RETRIEVED FROM GOOGLE SEARCH (pick & preserve the {num_candidates} strongest authentic ones faithfully — DO NOT invent generic AI quotes):\n"
+        f"\nREAL QUOTES & FEELINGS RETRIEVED FROM GOOGLE SEARCH (draw inspiration or preserve strongest real truths — never generic AI platitudes):\n"
         f"{google_quotes_context}\n"
         if google_quotes_context
-        else f"\nSelect {num_candidates} iconic, authentic, deeply relatable real quotes for this pillar (never generic AI platitudes).\n"
+        else f"\nSelect {num_candidates} iconic, authentic, deeply relatable feelings.\n"
     )
     audio_line = (
         f'\nSelected background track: "{audio_track.title}" by {audio_track.artist} (mood tags: {audio_track.mood_tags}).'
         if audio_track is not None
         else ""
     )
+    target_label = "MIXED categories (love, heartbreak, emotional, nostalgia, motivational, travel)" if pillar is None else f"pillar '{pillar}'"
 
     prompt = f"""
-Curate {num_candidates} distinct, emotionally powerful Instagram Quote-Reel concepts (attempt #{attempt}) for pillar '{pillar}'.
-Pillar theme: {pillar_info['description']}{audio_line}
-{lang_rules}{feedback_block}{google_block}
+Curate {num_candidates} distinct, emotionally powerful Instagram Quote-Reel concepts (attempt #{attempt}) for {target_label}.
+Theme: {pillar_info['description']}{audio_line}
+{lang_rules}{taste_block}{feedback_block}{google_block}
 
 Daily Trend Brief:
 - Trending themes: {trend_brief.trending_themes}
@@ -856,13 +903,13 @@ Recently published quotes (DO NOT repeat or paraphrase any of these):
 {recent_lines or ['None yet.']}
 
 Strict rules per candidate:
-1. hook: THE COMPLETE QUOTE displayed all at once on screen (use \\n between couplet or sentence breaks for clean center typography).
-2. payoff: Author name ONLY formatted as "— Author Name" (or "" if anonymous/unattributed). NEVER split the quote across hook and payoff.
+{hook_rule_line}
+{payoff_rule_line}
 3. visual_prompt: Detailed 9:16 portrait scene in English matching the quote mood ({pillar_info['visual_tone']}), explicitly asking for clean dark negative space in the center and ZERO text/letters/watermarks.
 4. video_search_query: 2-3 simple English stock-video keywords (e.g. "rain window night", "dark ocean waves", "golden hour sunset", "misty mountain dawn").
-5. music_search_query: 1-2 simple English keywords to search Instagram Music (/ig_audio) that match this exact quote's emotional atmosphere (e.g. "sad piano", "lofi", "bollywood lofi", "acoustic", "ambient", "cinematic piano").
+5. music_search_query: 1-2 simple English keywords to search Instagram Music (/ig_audio) choosing Hindi, Punjabi, OR English vibe that makes the viewer FEEL this quote most deeply (e.g. "lofi hindi song", "punjabi slowed", "billie eilish slowed", "cigarettes after sex", "night changes slowed", "sad piano").
 6. audio_mood: 2-3 word emotional audio mood phrase.
-7. caption: Natural, conversational 1-2 line reflection + low-friction CTA inviting viewers to save, share, or drop a quick comment/emoji.
+7. caption: Natural, conversational 1-2 line reflection + low-friction CTA inviting viewers to save, DM a friend/partner, or drop a quick comment/emoji.
 8. hashtags: 4 to 5 surgical, niche-aligned tags (without #; no generic spam like fyp/viral/explorepage).
 9. style_preset: choose one of dark_minimal, cinematic_film, midnight_glow.
 """
@@ -872,7 +919,7 @@ Strict rules per candidate:
         config=types.GenerateContentConfig(
             response_mime_type="application/json",
             response_schema=CandidateBatch,
-            temperature=0.65,
+            temperature=0.68,
         ),
     )
     batch = CandidateBatch.model_validate_json(response.text)
@@ -884,14 +931,15 @@ def _call_gemini_critic(
     candidates: list[QuoteCandidate],
     audio_track: AudioTrack | None = None,
     language: Language = "en",
+    taste_profile: dict[str, list[str]] | None = None,
 ) -> CriticEvaluation:
     client = genai.Client(api_key=settings.gemini_api_key)
     rendered_list = [
         {
             "candidate_index": idx,
             "pillar": c.pillar,
-            "complete_quote": c.hook,
-            "author": c.payoff,
+            "hook_0s": c.hook,
+            "reveal_or_author": c.payoff,
             "caption": c.caption,
             "visual_prompt": c.visual_prompt,
             "music_search_query": c.music_search_query,
@@ -899,11 +947,20 @@ def _call_gemini_critic(
         }
         for idx, c in enumerate(candidates)
     ]
+    taste = taste_profile or {"liked": [], "disliked": []}
+    taste_note = ""
+    if taste.get("liked") or taste.get("disliked"):
+        taste_note = (
+            f"\nOWNER PREFERENCES:\n"
+            f"- Liked: {taste.get('liked', [])}\n"
+            f"- Disliked: {taste.get('disliked', [])}\n"
+            f"Boost candidates matching the Liked emotional punch; penalize ones resembling Disliked.\n"
+        )
     lang_note = (
-        "These quotes are for an everyday relatable Hinglish Reels page (English letters only). "
-        "CRITICAL: Every ordinary viewer must understand EVERY SINGLE WORD instantly in 1 second and think 'this is literally about my life'. "
-        "Reward honest, simple conversational Hinglish with a sharp personal twist, callout, or real-life moment (the difference between real love, quiet exhaustion, moving on, old friends, escaping to the mountains). "
-        "HEAVILY PENALIZE classical ghazals, rhyming shayari, pretentious metaphors, difficult Urdu words, AND mild, soft, generic diary observations with no sharp emotional twist or personal callout."
+        "These quotes are for a viral relatable Hinglish Reels page (English letters only). "
+        "CRITICAL: Every ordinary viewer must FEEL it immediately in <1 second and want to Like, Save, or DM someone. "
+        "Reward short, raw, conversational hits (and strong 0s->2.4s 2-part reveals where the hook creates tension and the reveal lands hard). "
+        "HEAVILY PENALIZE bloated multi-clause sentences, classical ghazals, difficult Urdu words, AND mild soft diary observations with zero emotional sting."
         if language == "hi"
         else "Evaluate universal human truth, instant emotional connection, and Reels shareability."
     )
@@ -914,10 +971,10 @@ def _call_gemini_critic(
     )
     prompt = f"""
 You are a ruthless viral Instagram Reels editor. {lang_note}
-Score each candidate from 1.0 to 10.0 on:
-- scroll_stop: Does this complete quote immediately hit emotionally in <1.5 seconds when seen all at once?
-- anti_cliche: Authenticity & poetic truth (penalize fake AI clichés; reward genuine iconic quotes & relatable shayari).
-- shareability: Likelihood someone saves this or DMs it saying 'this is so real'.
+{taste_note}Score each candidate from 1.0 to 10.0 on:
+- scroll_stop: Does hook_0s immediately hook attention or hit emotionally in <1.5 seconds?
+- anti_cliche: Raw human truth & authenticity (penalize fake AI clichés & mild filler; reward punchy real feelings).
+- shareability: Likelihood someone Likes, Saves, or DMs this to a friend/partner saying 'so us' or 'feel this'.
 {audio_fit_rule}
 
 Compute overall_score as the average of the four scores.

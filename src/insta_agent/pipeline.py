@@ -213,9 +213,13 @@ def run_reel_pipeline(
     approval_timeout_sec: int | None = None,
 ) -> dict[str, object]:
     """Execute Trend -> Quote Search -> Match IG Audio -> Visual -> Render -> (Publish)."""
-    chosen_pillar: Pillar = pillar or db.pick_weighted_pillar()
     language = settings.account_key
     use_trial = settings.enable_trial_reels if is_trial is None else is_trial
+    use_picker = (
+        (settings.require_telegram_approval if interactive_telegram is None else interactive_telegram)
+        and settings.has_telegram
+        and (not mock)
+    )
 
     # 1. Fetch or build today's Trend Brief (populates trending IG audio + niche pulse)
     latest = db.get_latest_trend_brief()
@@ -225,12 +229,7 @@ def run_reel_pipeline(
     else:
         brief_id, trend_brief = build_daily_trend_brief(settings, db, mock=mock)
 
-    # 2. Google-grounded famous quote retrieval + Ruthless Critic Gate (or Interactive Telegram Picker)
-    use_picker = (
-        (settings.require_telegram_approval if interactive_telegram is None else interactive_telegram)
-        and settings.has_telegram
-        and (not mock)
-    )
+    # 2. Google-grounded quote retrieval + Critic Gate (or 10-Quote Mixed Telegram Picker)
     if use_picker:
         timeout = (
             approval_timeout_sec
@@ -245,38 +244,44 @@ def run_reel_pipeline(
             google_ctx, ranked = generate_ranked_candidates(
                 settings,
                 db,
-                pillar=chosen_pillar,
+                pillar=pillar,
                 trend_brief=trend_brief,
                 audio_track=None,
                 language=language,
                 forced_style=style_preset,
                 mock=mock,
-                num_candidates=5,
+                num_candidates=10,
                 extra_excluded_quotes=excluded,
                 google_quotes_context=google_ctx,
             )
             action, picked_idx = request_telegram_quote_selection(
                 settings,
-                chosen_pillar,
+                pillar or "mixed",
                 ranked,
                 round_num=round_num,
                 max_rounds=max_rounds,
                 timeout_sec=timeout,
             )
             if action == "more" and round_num < max_rounds:
-                excluded.extend((c.hook, c.payoff) for c, _ in ranked)
+                for c, _s in ranked:
+                    excluded.append((c.hook, c.payoff))
+                    db.record_taste_feedback(c.pillar, c.hook, c.payoff, liked=False)
                 continue
             safe_idx = max(0, min(picked_idx, len(ranked) - 1))
             chosen_pair = ranked[safe_idx]
             if action == "pick":
+                picked_cand = chosen_pair[0]
+                db.record_taste_feedback(picked_cand.pillar, picked_cand.hook, picked_cand.payoff, liked=True)
                 send_telegram_message(
                     settings,
-                    f"✅ Picked #{safe_idx + 1}! Matching vocal song & rendering your Reel...",
+                    f"✅ Picked #{safe_idx + 1} [{picked_cand.pillar}]! Matching Hindi/Punjabi/English song & rendering your Reel...",
                 )
             break
         assert chosen_pair is not None
         candidate, critic_score = chosen_pair
+        chosen_pillar = candidate.pillar
     else:
+        chosen_pillar = pillar or db.pick_weighted_pillar()
         candidate, critic_score = generate_winning_quote(
             settings,
             db,
@@ -288,14 +293,15 @@ def run_reel_pipeline(
             mock=mock,
         )
 
-    # 3. Select quote-matched trending Instagram /ig_audio track (or synth fallback in mock)
+    # 3. Select quote-matched trending Instagram /ig_audio track (Hindi/Punjabi/English vocal)
     temp_root = settings.output_dir / "_tmp"
     temp_root.mkdir(parents=True, exist_ok=True)
+    full_quote_for_audio = f"{candidate.hook} {candidate.payoff}".strip()
     audio_track = select_audio_track(
         settings,
         db,
         chosen_pillar,
-        quote_text=candidate.hook,
+        quote_text=full_quote_for_audio,
         mood_hint=candidate.audio_mood,
         music_search_query=candidate.music_search_query,
         music_query_override=(music_query or ""),

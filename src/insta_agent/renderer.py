@@ -433,6 +433,96 @@ def _render_single_quote_overlay(
     return out_png
 
 
+def _is_reveal_payoff(payoff: str) -> bool:
+    """True when payoff is a second-beat narrative reveal (not empty or an author credit)."""
+    clean = payoff.strip()
+    return bool(clean) and not clean.startswith(("—", "-", "~"))
+
+
+def _measure_block_height(
+    draw: ImageDraw.ImageDraw,
+    text: str,
+    font: ImageFont.FreeTypeFont | ImageFont.ImageFont,
+    max_width: int,
+    line_spacing: int,
+) -> int:
+    lines = _wrap_text(draw, text, font, max_width)
+    if not lines:
+        return 0
+    heights = [max(draw.textbbox((0, 0), ln, font=font)[3] - draw.textbbox((0, 0), ln, font=font)[1], 40) for ln in lines]
+    return sum(heights) + line_spacing * max(len(lines) - 1, 0)
+
+
+def _render_reveal_overlays(
+    settings: Settings,
+    hook_text: str,
+    payoff_text: str,
+    hook_png: Path,
+    payoff_png: Path,
+    *,
+    style_preset: StylePreset = "dark_minimal",
+    center_x: int = 515,
+) -> tuple[Path, Path]:
+    """Render separate 0s hook PNG and 2.4s reveal payoff PNG centered cleanly together."""
+    preset = STYLE_PRESETS.get(style_preset, STYLE_PRESETS["dark_minimal"])
+    clean_hook = hook_text.strip()
+    clean_payoff = payoff_text.strip()
+
+    hook_canvas = Image.new("RGBA", (REEL_WIDTH, REEL_HEIGHT), (0, 0, 0, 0))
+    scrim = Image.new("RGBA", (REEL_WIDTH, REEL_HEIGHT), (0, 0, 0, 0))
+    scrim_draw = ImageDraw.Draw(scrim)
+    scrim_draw.ellipse(
+        (center_x - 450, 940 - 330, center_x + 450, 940 + 360),
+        fill=(4, 6, 12, 108),
+    )
+    scrim = scrim.filter(ImageFilter.GaussianBlur(radius=95))
+    hook_canvas.alpha_composite(scrim)
+
+    font_role = str(preset["font_role"])
+    hook_size = 54 if len(clean_hook) <= 75 else (48 if len(clean_hook) <= 135 else 44)
+    payoff_size = max(hook_size - 4, 40)
+    hook_font = _load_font(settings, font_role, size=hook_size, italic=False)
+    payoff_font = _load_font(settings, font_role, size=payoff_size, italic=False)
+
+    probe_draw = ImageDraw.Draw(hook_canvas)
+    hook_h = _measure_block_height(probe_draw, clean_hook, hook_font, SAFE_TEXT_MAX_WIDTH, 22)
+    payoff_h = _measure_block_height(probe_draw, clean_payoff, payoff_font, SAFE_TEXT_MAX_WIDTH, 22)
+    gap = 72
+    total_h = hook_h + gap + payoff_h
+    top_y = max(320, 940 - total_h // 2)
+    hook_center_y = top_y + hook_h // 2
+    payoff_center_y = top_y + hook_h + gap + payoff_h // 2
+
+    hook_bottom = _draw_centered_block(
+        hook_canvas,
+        clean_hook,
+        font=hook_font,
+        fill=preset["hook_color"],  # type: ignore[arg-type]
+        center_y=hook_center_y,
+        line_spacing=22,
+        center_x=center_x,
+    )
+    hook_png.parent.mkdir(parents=True, exist_ok=True)
+    hook_canvas.save(hook_png, format="PNG")
+
+    payoff_canvas = Image.new("RGBA", (REEL_WIDTH, REEL_HEIGHT), (0, 0, 0, 0))
+    pdraw = ImageDraw.Draw(payoff_canvas)
+    line_y = hook_bottom + 32
+    pdraw.line([(center_x - 36, line_y), (center_x + 36, line_y)], fill=(255, 255, 255, 130), width=2)
+    _draw_centered_block(
+        payoff_canvas,
+        clean_payoff,
+        font=payoff_font,
+        fill=preset["payoff_color"],  # type: ignore[arg-type]
+        center_y=payoff_center_y,
+        line_spacing=22,
+        center_x=center_x,
+    )
+    payoff_png.parent.mkdir(parents=True, exist_ok=True)
+    payoff_canvas.save(payoff_png, format="PNG")
+    return hook_png, payoff_png
+
+
 def render_cover_image(
     settings: Settings,
     background_path: Path,
@@ -443,7 +533,7 @@ def render_cover_image(
     work_dir: Path | None = None,
     author: str = "",
 ) -> Path:
-    """Render a crisp 1080x1920 grid cover featuring the complete quote + optional author centered."""
+    """Render a crisp 1080x1920 grid cover featuring the complete quote + optional author/reveal centered."""
     del language
     preset = STYLE_PRESETS.get(style_preset, STYLE_PRESETS["dark_minimal"])
     bg = Image.open(background_path).convert("RGBA")
@@ -454,17 +544,32 @@ def render_cover_image(
     bg = Image.alpha_composite(bg, tint)
 
     tmp_dir = work_dir or cover_path.parent
-    cover_overlay = tmp_dir / "_cover_quote_overlay.png"
-    _render_single_quote_overlay(
-        settings,
-        hook,
-        author,
-        cover_overlay,
-        style_preset=style_preset,
-        center_x=REEL_WIDTH // 2,
-        work_dir=tmp_dir,
-    )
-    bg = Image.alpha_composite(bg, Image.open(cover_overlay).convert("RGBA"))
+    if _is_reveal_payoff(author) and not DEVANAGARI_RE.search(f"{hook} {author}"):
+        cover_hook_ov = tmp_dir / "_cover_hook_overlay.png"
+        cover_payoff_ov = tmp_dir / "_cover_payoff_overlay.png"
+        _render_reveal_overlays(
+            settings,
+            hook,
+            author,
+            cover_hook_ov,
+            cover_payoff_ov,
+            style_preset=style_preset,
+            center_x=REEL_WIDTH // 2,
+        )
+        bg = Image.alpha_composite(bg, Image.open(cover_hook_ov).convert("RGBA"))
+        bg = Image.alpha_composite(bg, Image.open(cover_payoff_ov).convert("RGBA"))
+    else:
+        cover_overlay = tmp_dir / "_cover_quote_overlay.png"
+        _render_single_quote_overlay(
+            settings,
+            hook,
+            author,
+            cover_overlay,
+            style_preset=style_preset,
+            center_x=REEL_WIDTH // 2,
+            work_dir=tmp_dir,
+        )
+        bg = Image.alpha_composite(bg, Image.open(cover_overlay).convert("RGBA"))
     cover_path.parent.mkdir(parents=True, exist_ok=True)
     bg.convert("RGB").save(cover_path, format="PNG")
     return cover_path
@@ -586,29 +691,65 @@ def render_reel_video(
             f"vignette=PI/4.5,format=rgba[bg];"
         )
 
-    # 2. Single-block transparent PNG overlay for complete quote + optional author
-    quote_overlay = tmp / "quote_overlay.png"
-    _render_single_quote_overlay(
-        settings,
-        hook,
-        payoff,
-        quote_overlay,
-        style_preset=style_preset,
-        center_x=515,
-        work_dir=tmp,
-    )
+    # 2. Single-block or 2-part (0s -> 2.4s) timed reveal overlay(s)
+    reveal_mode = _is_reveal_payoff(payoff) and not DEVANAGARI_RE.search(f"{hook} {payoff}")
+    if reveal_mode:
+        hook_overlay = tmp / "hook_overlay.png"
+        payoff_overlay = tmp / "payoff_overlay.png"
+        _render_reveal_overlays(
+            settings,
+            hook,
+            payoff,
+            hook_overlay,
+            payoff_overlay,
+            style_preset=style_preset,
+            center_x=515,
+        )
+        overlay_inputs = [
+            "-loop",
+            "1",
+            "-t",
+            str(duration_sec),
+            "-i",
+            str(hook_overlay),
+            "-loop",
+            "1",
+            "-t",
+            str(duration_sec),
+            "-i",
+            str(payoff_overlay),
+        ]
+        audio_idx = 3
+        overlay_filter = (
+            f"[1:v]format=rgba,fade=t=in:st={fade_in_start}:d=0.40:alpha=1[qh];"
+            f"[2:v]format=rgba,fade=t=in:st=2.35:d=0.45:alpha=1[qp];"
+            f"[bg][qh]overlay=0:0:shortest=1[bg1];"
+            f"[bg1][qp]overlay=0:0:shortest=1,format=yuv420p[vout];"
+        )
+    else:
+        quote_overlay = tmp / "quote_overlay.png"
+        _render_single_quote_overlay(
+            settings,
+            hook,
+            payoff,
+            quote_overlay,
+            style_preset=style_preset,
+            center_x=515,
+            work_dir=tmp,
+        )
+        overlay_inputs = ["-loop", "1", "-t", str(duration_sec), "-i", str(quote_overlay)]
+        audio_idx = 2
+        overlay_filter = (
+            f"[1:v]format=rgba,fade=t=in:st={fade_in_start}:d=0.45:alpha=1[q];"
+            f"[bg][q]overlay=0:0:shortest=1,format=yuv420p[vout];"
+        )
 
     # 3. FFmpeg composition + music track + strict Instagram MP4
     cmd: list[str] = [
         ffmpeg_exe,
         "-y",
         *bg_input_args,
-        "-loop",
-        "1",
-        "-t",
-        str(duration_sec),
-        "-i",
-        str(quote_overlay),
+        *overlay_inputs,
     ]
 
     if use_silent_audio or audio_path is None:
@@ -622,7 +763,7 @@ def render_reel_video(
                 "anullsrc=channel_layout=stereo:sample_rate=44100",
             ]
         )
-        audio_filter = f"[2:a]atrim=0:{duration_sec},asetpts=PTS-STARTPTS[aout]"
+        audio_filter = f"[{audio_idx}:a]atrim=0:{duration_sec},asetpts=PTS-STARTPTS[aout]"
     else:
         offset_args: list[str] = []
         if audio_start_sec is not None:
@@ -636,14 +777,13 @@ def render_reel_video(
                 offset_args = ["-ss", "2"]
         cmd.extend([*offset_args, "-stream_loop", "-1", "-i", str(audio_path)])
         audio_filter = (
-            f"[2:a]atrim=0:{duration_sec},asetpts=PTS-STARTPTS,"
+            f"[{audio_idx}:a]atrim=0:{duration_sec},asetpts=PTS-STARTPTS,"
             f"afade=t=in:st=0:d=0.35,afade=t=out:st={fade_out_start}:d=0.85[aout]"
         )
 
     filter_complex = (
         f"{bg_filter}"
-        f"[1:v]format=rgba,fade=t=in:st={fade_in_start}:d=0.45:alpha=1[q];"
-        f"[bg][q]overlay=0:0:shortest=1,format=yuv420p[vout];"
+        f"{overlay_filter}"
         f"{audio_filter}"
     )
 
