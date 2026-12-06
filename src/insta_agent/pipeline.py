@@ -11,10 +11,10 @@ from pathlib import Path
 from insta_agent.audio import select_audio_track
 from insta_agent.config import Settings
 from insta_agent.db import Database
-from insta_agent.ideation import format_caption, generate_winning_quote, sanitize_hashtags
+from insta_agent.ideation import format_caption, generate_ranked_candidates, generate_winning_quote, sanitize_hashtags
 from insta_agent.instagram import InstagramAPIError, InstagramClient
 from insta_agent.models import Pillar, StylePreset
-from insta_agent.notifier import send_telegram_message, send_telegram_video
+from insta_agent.notifier import request_telegram_quote_selection, send_telegram_message, send_telegram_video
 from insta_agent.renderer import REEL_DURATION_SEC, render_reel_video, verify_mp4
 from insta_agent.storage import R2Storage
 from insta_agent.trends import build_daily_trend_brief
@@ -209,6 +209,8 @@ def run_reel_pipeline(
     visual_provider: str | None = None,
     music_query: str | None = None,
     duration_sec: float | None = None,
+    interactive_telegram: bool | None = None,
+    approval_timeout_sec: int | None = None,
 ) -> dict[str, object]:
     """Execute Trend -> Quote Search -> Match IG Audio -> Visual -> Render -> (Publish)."""
     chosen_pillar: Pillar = pillar or db.pick_weighted_pillar()
@@ -223,17 +225,68 @@ def run_reel_pipeline(
     else:
         brief_id, trend_brief = build_daily_trend_brief(settings, db, mock=mock)
 
-    # 2. Google-grounded famous quote retrieval + Ruthless Critic Gate (no AI voiceover)
-    candidate, critic_score = generate_winning_quote(
-        settings,
-        db,
-        pillar=chosen_pillar,
-        trend_brief=trend_brief,
-        audio_track=None,
-        language=language,
-        forced_style=style_preset,
-        mock=mock,
+    # 2. Google-grounded famous quote retrieval + Ruthless Critic Gate (or Interactive Telegram Picker)
+    use_picker = (
+        (settings.require_telegram_approval if interactive_telegram is None else interactive_telegram)
+        and settings.has_telegram
+        and (not mock)
     )
+    if use_picker:
+        timeout = (
+            approval_timeout_sec
+            if approval_timeout_sec is not None
+            else settings.telegram_approval_timeout_sec
+        )
+        max_rounds = max(1, settings.telegram_approval_max_rounds)
+        google_ctx: str | None = None
+        excluded: list[tuple[str, str]] = []
+        chosen_pair = None
+        for round_num in range(1, max_rounds + 1):
+            google_ctx, ranked = generate_ranked_candidates(
+                settings,
+                db,
+                pillar=chosen_pillar,
+                trend_brief=trend_brief,
+                audio_track=None,
+                language=language,
+                forced_style=style_preset,
+                mock=mock,
+                num_candidates=5,
+                extra_excluded_quotes=excluded,
+                google_quotes_context=google_ctx,
+            )
+            action, picked_idx = request_telegram_quote_selection(
+                settings,
+                chosen_pillar,
+                ranked,
+                round_num=round_num,
+                max_rounds=max_rounds,
+                timeout_sec=timeout,
+            )
+            if action == "more" and round_num < max_rounds:
+                excluded.extend((c.hook, c.payoff) for c, _ in ranked)
+                continue
+            safe_idx = max(0, min(picked_idx, len(ranked) - 1))
+            chosen_pair = ranked[safe_idx]
+            if action == "pick":
+                send_telegram_message(
+                    settings,
+                    f"✅ Picked #{safe_idx + 1}! Matching vocal song & rendering your Reel...",
+                )
+            break
+        assert chosen_pair is not None
+        candidate, critic_score = chosen_pair
+    else:
+        candidate, critic_score = generate_winning_quote(
+            settings,
+            db,
+            pillar=chosen_pillar,
+            trend_brief=trend_brief,
+            audio_track=None,
+            language=language,
+            forced_style=style_preset,
+            mock=mock,
+        )
 
     # 3. Select quote-matched trending Instagram /ig_audio track (or synth fallback in mock)
     temp_root = settings.output_dir / "_tmp"

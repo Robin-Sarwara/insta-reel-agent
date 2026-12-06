@@ -30,6 +30,33 @@ SLOT_PILLARS: dict[str, tuple[Pillar, ...]] = {
 console = Console()
 
 
+def _add_telegram_pick_args(subparser: argparse.ArgumentParser) -> None:
+    subparser.add_argument(
+        "--telegram-pick",
+        action="store_true",
+        help="Send 5 quotes to Telegram and wait for selection before rendering",
+    )
+    subparser.add_argument(
+        "--no-telegram-pick",
+        action="store_true",
+        help="Skip interactive Telegram quote picker even if enabled in config",
+    )
+    subparser.add_argument(
+        "--pick-timeout",
+        type=int,
+        default=None,
+        help="Seconds to wait for Telegram quote selection (default 600)",
+    )
+
+
+def _resolve_telegram_pick(args: argparse.Namespace) -> bool | None:
+    if getattr(args, "telegram_pick", False):
+        return True
+    if getattr(args, "no_telegram_pick", False):
+        return False
+    return None
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="insta-agent",
@@ -64,6 +91,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Optional duration override in seconds (e.g. 6.8)",
     )
     p_dry.add_argument("--mock", action="store_true", help="Run fully offline with procedural visuals & mock LLM")
+    _add_telegram_pick_args(p_dry)
 
     p_pub = sub.add_parser("publish", help="Generate, render, upload to R2, and publish to Instagram")
     p_pub.add_argument("--account", choices=["en", "hi"], default="en", help="Target IG account profile")
@@ -85,6 +113,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Override VISUAL_PROVIDER for this run",
     )
     p_pub.add_argument("--no-trial", action="store_true", help="Publish directly to followers (skip Trial Reels)")
+    _add_telegram_pick_args(p_pub)
 
     p_pub_id = sub.add_parser("publish-reel", help="Publish an already-rendered local Reel MP4 by DB ID")
     p_pub_id.add_argument("--account", choices=["en", "hi"], default="en", help="Target IG account profile")
@@ -115,6 +144,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_slot.add_argument("--slot", choices=["morning", "afternoon", "night"], required=True)
     p_slot.add_argument("--no-trial", action="store_true", help="Publish directly to followers (skip Trial Reels)")
     p_slot.add_argument("--dry-run", action="store_true", help="Render locally without publishing")
+    _add_telegram_pick_args(p_slot)
 
     p_sync = sub.add_parser("sync-state", help="Pull or push account SQLite state DB with Cloudflare R2")
     p_sync.add_argument("--account", choices=["en", "hi"], default="hi")
@@ -232,6 +262,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             visual_provider=args.visual,
             music_query=args.music,
             duration_sec=args.duration,
+            interactive_telegram=_resolve_telegram_pick(args),
+            approval_timeout_sec=args.pick_timeout,
         )
         console.print("[bold green]Dry-run complete![/bold green]")
         console.print(result)
@@ -248,6 +280,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             is_trial=not args.no_trial,
             visual_provider=args.visual,
             music_query=args.music,
+            interactive_telegram=_resolve_telegram_pick(args),
+            approval_timeout_sec=args.pick_timeout,
         )
         console.print("[bold green]Published to Instagram![/bold green]")
         console.print(result)
@@ -320,6 +354,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             dry_run=bool(args.dry_run),
             mock=False,
             is_trial=not args.no_trial,
+            interactive_telegram=_resolve_telegram_pick(args),
+            approval_timeout_sec=args.pick_timeout,
         )
         label = "Dry-run" if args.dry_run else "Published"
         console.print(f"[bold green]Slot '{args.slot}' ({chosen_pillar}) -> {label}![/bold green]")

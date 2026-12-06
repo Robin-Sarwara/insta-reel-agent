@@ -165,6 +165,8 @@ class Settings(BaseSettings):
     telegram_bot_token: str = ""
     telegram_chat_id: str = ""
     require_telegram_approval: bool = False
+    telegram_approval_timeout_sec: int = 600
+    telegram_approval_max_rounds: int = 3
 
     # Paths & runtime
     ffmpeg_path: str = ""

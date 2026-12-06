@@ -358,16 +358,16 @@ def _gemini_analyze_song_segment(
 
         prompt = f"""
 Listen carefully to the ENTIRE uploaded audio file ("{track.title}" by {track.artist}, total duration ~{dur_sec}s).
-We are placing a 9.0-second slice of this track behind an Instagram quote Reel ({pillar}: {pillar_desc}).
+We are placing a 6.8-second slice of this track behind an Instagram quote Reel ({pillar}: {pillar_desc}).
 {quote_clause}{req_clause}
 
 Evaluate strictly:
 1. has_singing_vocals: True ONLY if a singer is actively singing melodic song lyrics. False if it is purely instrumental music with no singing.
 2. is_spoken_monologue: True if it is spoken shayari recitation, podcast talking, vlog narration, comedy dialogue, or ad speech without singing.
-3. mood_fit_score (1.0 to 10.0): How emotionally powerful, clean, viral, and fitting the singing vocals + melody are for this quote.
+3. mood_fit_score (1.0 to 10.0): Strictly check BOTH musical vibe AND lyric-meaning alignment with the quote on screen. HEAVILY PENALIZE (set mood_fit_score <= 5.5 and approved=False) if the sung lyrics contradict the quote's theme (e.g., romantic heartbreak/breakup lyrics like 'teri yaadein tadpaati hain' on a childhood nostalgia, friendship, travel, or motivational quote).
 4. best_start_sec: Pick the exact timestamp in seconds (between 0.0 and {max_start}) where the MOST ICONIC, EMOTIONAL, MEMORABLE SUNG LYRIC LINE / CHORUS starts (skip long instrumental intros and silence!). If the whole clip is a short 12-20s pre-cut chorus, pick where the singing starts cleanly (e.g. 0.0 to 2.0).
 5. lyric_snippet: Write down the 1-2 lines of sung lyrics heard starting right at best_start_sec (in Romanized Hinglish or English).
-6. approved: Set True ONLY IF `has_singing_vocals` is True, `is_spoken_monologue` is False, there is no jarring comedy/noise, and `mood_fit_score >= 7.5`.
+6. approved: Set True ONLY IF `has_singing_vocals` is True, `is_spoken_monologue` is False, sung lyrics match (do not contradict) the quote theme, there is no jarring comedy/noise, and `mood_fit_score >= 7.5`.
 """
         res = genai_client.models.generate_content(
             model=settings.gemini_text_model,

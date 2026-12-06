@@ -501,6 +501,156 @@ def _search_google_quotes(
         return ""
 
 
+def _collect_valid_candidates(
+    raw_candidates: list[QuoteCandidate],
+    *,
+    pillar: Pillar,
+    past_quotes: list[tuple[str, str]],
+    language: Language,
+    forced_style: StylePreset | None,
+) -> tuple[list[QuoteCandidate], list[str]]:
+    """Sanitize, validate, and intra-batch deduplicate a list of draft candidates."""
+    valid_candidates: list[QuoteCandidate] = []
+    rejection_reasons: list[str] = []
+    seen_quotes = list(past_quotes)
+    for c in raw_candidates:
+        c.pillar = pillar
+        c.hashtags = sanitize_hashtags(c.hashtags, pillar, language=language)
+        if forced_style:
+            c.style_preset = forced_style
+        elif c.style_preset not in STYLE_PRESETS:
+            c.style_preset = "dark_minimal"
+
+        ok, reason = validate_candidate(c, seen_quotes, language=language)
+        if ok:
+            valid_candidates.append(c)
+            seen_quotes.append((c.hook, c.payoff))
+        elif reason:
+            rejection_reasons.append(reason)
+    return valid_candidates, rejection_reasons
+
+
+def generate_ranked_candidates(
+    settings: Settings,
+    db: Database,
+    *,
+    pillar: Pillar,
+    trend_brief: TrendBrief,
+    audio_track: AudioTrack | None = None,
+    language: Language = "en",
+    forced_style: StylePreset | None = None,
+    mock: bool = False,
+    num_candidates: int = 5,
+    extra_excluded_quotes: list[tuple[str, str]] | None = None,
+    google_quotes_context: str | None = None,
+    max_attempts: int = 2,
+) -> tuple[str, list[tuple[QuoteCandidate, CriticScore]]]:
+    """Generate and Critic-rank up to `num_candidates` unique quotes for interactive selection."""
+    past_quotes = db.get_last_quotes(limit=50)
+    if extra_excluded_quotes:
+        past_quotes = [*extra_excluded_quotes, *past_quotes]
+    top_winners = db.get_top_winning_quotes(min_reach=500, limit=5)
+
+    ctx = google_quotes_context or ""
+    prior_feedback = ""
+    best_ranked: list[tuple[QuoteCandidate, CriticScore]] = []
+
+    for attempt in range(1, max_attempts + 1):
+        if mock or not settings.has_gemini:
+            pool = MOCK_CANDIDATES_HI if language == "hi" else MOCK_CANDIDATES
+            raw_candidates = [c.model_copy(deep=True) for c in pool[pillar]]
+        else:
+            if not ctx:
+                ctx = _search_google_quotes(
+                    settings=settings,
+                    pillar=pillar,
+                    language=language,
+                    trend_brief=trend_brief,
+                    past_quotes=past_quotes,
+                    prior_feedback=prior_feedback,
+                )
+            raw_candidates = _call_gemini_ideation(
+                settings=settings,
+                pillar=pillar,
+                trend_brief=trend_brief,
+                audio_track=audio_track,
+                past_quotes=past_quotes,
+                top_winners=top_winners,
+                attempt=attempt,
+                language=language,
+                prior_feedback=prior_feedback,
+                google_quotes_context=ctx,
+                num_candidates=num_candidates,
+            )
+
+        valid_candidates, rejection_reasons = _collect_valid_candidates(
+            raw_candidates,
+            pillar=pillar,
+            past_quotes=past_quotes,
+            language=language,
+            forced_style=forced_style,
+        )
+
+        if not valid_candidates and (mock or not settings.has_gemini):
+            pool = MOCK_CANDIDATES_HI if language == "hi" else MOCK_CANDIDATES
+            base = pool[pillar][0].model_copy(deep=True)
+            suffix_num = len(past_quotes) + attempt
+            if language == "hi":
+                base.hook = (
+                    f"Din {suffix_num}: Jo baat zubaan par laana mushkil ho,\n"
+                    "woh khamoshi aankhon mein padh li jaati hai."
+                )[:MAX_HOOK_CHARS_HI]
+                base.payoff = ""
+            else:
+                base.hook = (
+                    f"Day {suffix_num}: Sometimes the quietest rooms hold the loudest healing.\n"
+                    "Give yourself permission to rest without explaining why."
+                )[:MAX_HOOK_CHARS]
+                base.payoff = ""
+            if forced_style:
+                base.style_preset = forced_style
+            base.hashtags = sanitize_hashtags(base.hashtags, pillar, language=language)
+            valid_candidates = [base]
+
+        if not valid_candidates:
+            prior_feedback = f"Deterministic validation rejected all drafts: {'; '.join(rejection_reasons)}"
+            logger.warning("Ranked batch attempt %d/%d rejected: %s", attempt, max_attempts, rejection_reasons)
+            continue
+
+        if mock or not settings.has_gemini:
+            evaluation = _critic_evaluate_mock(valid_candidates)
+        else:
+            evaluation = _call_gemini_critic(settings, valid_candidates, audio_track, language=language)
+
+        score_by_idx = {s.candidate_index: s for s in evaluation.scores}
+        fallback_score = evaluation.scores[0]
+        ranked = [
+            (cand, score_by_idx.get(idx, fallback_score))
+            for idx, cand in enumerate(valid_candidates)
+        ]
+        ranked.sort(key=lambda pair: pair[1].overall_score, reverse=True)
+        if len(ranked) > len(best_ranked) or (
+            ranked and best_ranked and ranked[0][1].overall_score > best_ranked[0][1].overall_score
+        ):
+            best_ranked = ranked
+
+        if ranked and ranked[0][1].overall_score >= MIN_CRITIC_SCORE and (
+            len(ranked) >= min(num_candidates, 3) or mock or not settings.has_gemini
+        ):
+            return ctx, ranked[:num_candidates]
+
+        if ranked:
+            prior_feedback = (
+                f"Best candidate from attempt {attempt} scored {ranked[0][1].overall_score:.2f}. "
+                f"Critique: {ranked[0][1].reasoning}"
+            )
+
+    if best_ranked:
+        return ctx, best_ranked[:num_candidates]
+
+    raise RuntimeError(f"Failed to produce ranked quotes after {max_attempts} attempts.")
+
+
 def generate_winning_quote(
     settings: Settings,
     db: Database,
@@ -545,21 +695,13 @@ def generate_winning_quote(
                 google_quotes_context=google_quotes_context,
             )
 
-        valid_candidates: list[QuoteCandidate] = []
-        rejection_reasons: list[str] = []
-        for c in raw_candidates:
-            c.pillar = pillar
-            c.hashtags = sanitize_hashtags(c.hashtags, pillar, language=language)
-            if forced_style:
-                c.style_preset = forced_style
-            elif c.style_preset not in STYLE_PRESETS:
-                c.style_preset = "dark_minimal"
-
-            ok, reason = validate_candidate(c, past_quotes, language=language)
-            if ok:
-                valid_candidates.append(c)
-            elif reason:
-                rejection_reasons.append(reason)
+        valid_candidates, rejection_reasons = _collect_valid_candidates(
+            raw_candidates,
+            pillar=pillar,
+            past_quotes=past_quotes,
+            language=language,
+            forced_style=forced_style,
+        )
 
         # In mock mode, synthesize unique fallback wording if all templates exist in DB
         if not valid_candidates and (mock or not settings.has_gemini):
@@ -641,6 +783,7 @@ def _call_gemini_ideation(
     language: Language = "en",
     prior_feedback: str = "",
     google_quotes_context: str = "",
+    num_candidates: int = 3,
 ) -> list[QuoteCandidate]:
     client = genai.Client(api_key=settings.gemini_api_key)
     pillar_info = PILLAR_CONFIG[pillar]
@@ -664,6 +807,7 @@ def _call_gemini_ideation(
             f"using ENGLISH LETTERS ONLY (ZERO Devanagari!). Write how real Indians talk in daily life — so every single person "
             f"watching immediately relates in 1 second ('yaar, ye bilkul meri kahani hai').\n"
             f"- NO classical ghazals, NO rhyming mushaira shayari, NO difficult/archaic Urdu words (like ibaadat, khalal, javedani, muqaddar, taqdeer, visaal, hijr).\n"
+            f"- STRICT VIRALITY RULE: REJECT mild, soft diary observations that viewers just nod at and scroll past (like 'shaamein hua karti thi, ab raat ho jaati hai'). EVERY quote MUST have a sharp personal truth, emotional twist, or exact real-life callout that makes a specific person or real moment flash in the viewer's head (e.g., \"'Free ho?'\", \"contact list mein ek bhi naam nahi hota\", \"story like karke kaam chala lete hain\", \"call sirf zaroorat par aati hai\").\n"
             f"- Keep 'hook' punchy across 2 clean lines separated by \\n (ideally 65-145 chars, max {MAX_HOOK_CHARS_HI} chars).\n"
             f"- Set 'payoff' to \"\" (empty string) — relatable truths hit harder without a poet signature.\n"
             f"- Write 'caption' as 2 short conversational Hinglish lines: (a) a relatable 1-line reflection mirroring the feeling without repeating the on-screen quote verbatim, plus (b) a low-friction engagement CTA (e.g., drop an emoji in comments, save for later, or send to that one friend/person).\n"
@@ -684,10 +828,10 @@ def _call_gemini_ideation(
         else ""
     )
     google_block = (
-        f"\nREAL QUOTES RETRIEVED FROM GOOGLE SEARCH (pick & preserve the 3 strongest authentic ones faithfully — DO NOT invent generic AI quotes):\n"
+        f"\nREAL QUOTES RETRIEVED FROM GOOGLE SEARCH (pick & preserve the {num_candidates} strongest authentic ones faithfully — DO NOT invent generic AI quotes):\n"
         f"{google_quotes_context}\n"
         if google_quotes_context
-        else "\nSelect 3 iconic, authentic, deeply famous real quotes/shayari for this pillar (never generic AI platitudes).\n"
+        else f"\nSelect {num_candidates} iconic, authentic, deeply relatable real quotes for this pillar (never generic AI platitudes).\n"
     )
     audio_line = (
         f'\nSelected background track: "{audio_track.title}" by {audio_track.artist} (mood tags: {audio_track.mood_tags}).'
@@ -696,7 +840,7 @@ def _call_gemini_ideation(
     )
 
     prompt = f"""
-Curate 3 distinct, emotionally powerful Instagram Quote-Reel concepts (attempt #{attempt}) for pillar '{pillar}'.
+Curate {num_candidates} distinct, emotionally powerful Instagram Quote-Reel concepts (attempt #{attempt}) for pillar '{pillar}'.
 Pillar theme: {pillar_info['description']}{audio_line}
 {lang_rules}{feedback_block}{google_block}
 
@@ -758,8 +902,8 @@ def _call_gemini_critic(
     lang_note = (
         "These quotes are for an everyday relatable Hinglish Reels page (English letters only). "
         "CRITICAL: Every ordinary viewer must understand EVERY SINGLE WORD instantly in 1 second and think 'this is literally about my life'. "
-        "Reward honest, simple conversational Hinglish with deep human truth (like the difference between real love, quiet exhaustion, moving on, old friends, escaping to the mountains). "
-        "HEAVILY PENALIZE classical ghazals, rhyming shayari, pretentious metaphors, or difficult Urdu words."
+        "Reward honest, simple conversational Hinglish with a sharp personal twist, callout, or real-life moment (the difference between real love, quiet exhaustion, moving on, old friends, escaping to the mountains). "
+        "HEAVILY PENALIZE classical ghazals, rhyming shayari, pretentious metaphors, difficult Urdu words, AND mild, soft, generic diary observations with no sharp emotional twist or personal callout."
         if language == "hi"
         else "Evaluate universal human truth, instant emotional connection, and Reels shareability."
     )
