@@ -287,7 +287,7 @@ class InstagramClient:
         """Fetch Reels insights using v22+ `views` (not deprecated `plays`)."""
         self._require_credentials()
         metrics = (
-            "views,reach,shares,saved,"
+            "views,reach,likes,shares,saved,"
             "ig_reels_avg_watch_time,ig_reels_video_view_total_time"
         )
         endpoint = (
@@ -312,17 +312,19 @@ class InstagramClient:
 
         views = parsed.get("views", 0)
         reach = parsed.get("reach", 0)
+        likes = parsed.get("likes", 0)
         shares = parsed.get("shares", 0)
         saved = parsed.get("saved", 0)
         replay_ratio = round(views / reach, 3) if reach > 0 else 0.0
         engagement_score = (
-            ((shares * 2 + saved) / max(reach, 1))
+            ((shares * 3 + saved * 2 + likes) / max(reach, 1))
             + 0.15 * max(replay_ratio - 1.0, 0.0)
         )
         return ReelInsights(
             media_id=media_id,
             views=views,
             reach=reach,
+            likes=likes,
             shares=shares,
             saved=saved,
             avg_watch_time_ms=parsed.get("ig_reels_avg_watch_time", 0),

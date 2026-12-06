@@ -385,6 +385,16 @@ def run_reel_pipeline(
                 search_label=active_override,
             )
             if song_action == "more" and round_num < audio_max_rounds:
+                for tr, _an, _p in options:
+                    q_tag = active_override or (tr.mood_tags[0] if tr.mood_tags else "")
+                    db.record_song_taste_feedback(
+                        chosen_pillar,
+                        tr.audio_id,
+                        tr.title,
+                        tr.artist,
+                        q_tag,
+                        liked=False,
+                    )
                 seen_audio_ids.update(tr.audio_id for tr, _an, _p in options)
                 used_queries.extend(round_queries)
                 active_override = ""
@@ -398,6 +408,16 @@ def run_reel_pipeline(
             safe_song_idx = max(0, min(song_idx, len(options) - 1))
             audio_track = options[safe_song_idx][0]
             if song_action == "pick":
+                for idx, (tr, _an, _p) in enumerate(options):
+                    q_tag = active_override if (idx == safe_song_idx and active_override) else (tr.mood_tags[0] if tr.mood_tags else "")
+                    db.record_song_taste_feedback(
+                        chosen_pillar,
+                        tr.audio_id,
+                        tr.title,
+                        tr.artist,
+                        q_tag,
+                        liked=(idx == safe_song_idx),
+                    )
                 send_telegram_message(
                     settings,
                     f"🎬 Selected song: {audio_track.title} — rendering your Reel now!",

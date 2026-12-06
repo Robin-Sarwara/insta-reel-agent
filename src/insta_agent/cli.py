@@ -317,11 +317,32 @@ def main(argv: Sequence[str] | None = None) -> int:
         console.print("[bold cyan]Insights synced[/bold cyan]")
         console.print(summary)
         if args.notify:
-            send_telegram_message(
-                settings,
-                f"[{settings.account_key.upper()}] Weekly Insights synced ({summary['processed']} reels).\n"
-                f"Weights: {summary['weights']}",
+            weights_map = summary.get("weights") or {}
+            weight_str = ", ".join(
+                f"{p} {round(float(w) * 100)}%"
+                for p, w in sorted(weights_map.items(), key=lambda kv: float(kv[1]), reverse=True)
             )
+            lines = [
+                f"📊 [{settings.account_key.upper()}] Weekly Insights synced ({summary['processed']} reels).",
+                f"Category Mix: {weight_str}",
+            ]
+            winners = summary.get("winners") or []
+            if winners:
+                top = winners[0]
+                hook_short = str(top.get("hook") or "").replace("\n", " ")[:75]
+                lines.append(
+                    f"🏆 Top Reel [{top.get('pillar')}]: \"{hook_short}\" "
+                    f"(views={top.get('views', 0)}, likes={top.get('likes', 0)}, "
+                    f"shares={top.get('shares', 0)}, saved={top.get('saved', 0)})"
+                )
+            top_songs = summary.get("top_songs") or []
+            if top_songs:
+                s0 = top_songs[0]
+                lines.append(
+                    f"🎵 Top Song: {s0.get('audio_title')} "
+                    f"(views={s0.get('views', 0)}, likes={s0.get('likes', 0)}, shares={s0.get('shares', 0)})"
+                )
+            send_telegram_message(settings, "\n".join(lines))
         return 0
 
     if args.command == "refresh-token":

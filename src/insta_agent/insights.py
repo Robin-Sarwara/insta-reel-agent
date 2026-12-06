@@ -13,11 +13,22 @@ from insta_agent.models import Pillar
 logger = logging.getLogger(__name__)
 
 
-def run_insights_sync(settings: Settings, db: Database, *, days: int = 14) -> dict[str, object]:
-    """Fetch Insights for recent published Reels and rebalance pillar weights with 0.20 floor."""
+def run_insights_sync(
+    settings: Settings,
+    db: Database,
+    *,
+    days: int = 14,
+    min_reach: int = 50,
+) -> dict[str, object]:
+    """Fetch Insights for recent published Reels and rebalance pillar weights with 0.10 floor."""
     published = db.get_published_reels_since(days=days)
     if not published:
-        return {"processed": 0, "weights": db.get_pillar_weights(), "winners": []}
+        return {
+            "processed": 0,
+            "weights": db.get_pillar_weights(),
+            "winners": [],
+            "top_songs": [],
+        }
 
     ig_client = InstagramClient(settings, db=db)
     pillar_scores: dict[Pillar, list[float]] = defaultdict(list)
@@ -32,10 +43,11 @@ def run_insights_sync(settings: Settings, db: Database, *, days: int = 14) -> di
                 metrics = ig_client.get_media_insights(str(media_id))
                 db.save_reel_insights(int(reel["id"]), metrics)
                 processed += 1
-                if metrics.reach >= 500:
+                if metrics.reach >= min_reach:
                     pillar = str(reel["pillar"])
                     if pillar in ALL_PILLARS:
-                        pillar_scores[pillar].append(metrics.engagement_score)  # type: ignore[index]
+                        perf_signal = max(metrics.engagement_score, metrics.views / 1000.0)
+                        pillar_scores[pillar].append(perf_signal)  # type: ignore[index]
             except Exception as exc:
                 logger.warning("Insights fetch failed for media %s: %s", media_id, exc)
     finally:
@@ -51,9 +63,11 @@ def run_insights_sync(settings: Settings, db: Database, *, days: int = 14) -> di
     else:
         updated_weights = current_weights
 
-    winners = db.get_top_winning_quotes(min_reach=500, limit=5)
+    winners = db.get_top_winning_quotes(min_reach=min_reach, limit=5)
+    top_songs = db.get_top_performing_songs(min_reach=min_reach, limit=5)
     return {
         "processed": processed,
         "weights": updated_weights,
         "winners": winners,
+        "top_songs": top_songs,
     }

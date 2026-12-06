@@ -298,6 +298,26 @@ def _download_ig_audio(url: str, out_path: Path) -> Path | None:
     return None
 
 
+def _format_song_taste_context(
+    song_taste_profile: dict[str, list[str]] | None,
+    top_performing_songs: list[dict] | None,
+) -> str:
+    """Format owner's song taste memory + top-performing Reel songs compactly for Gemini prompts."""
+    parts: list[str] = []
+    taste = song_taste_profile or {}
+    if taste.get("liked"):
+        parts.append("OWNER'S LIKED SONGS (prioritize similar voice, vibe & artists):\n" + "\n".join(f"- {x}" for x in taste["liked"]))
+    if taste.get("disliked"):
+        parts.append("OWNER SKIPPED — AVOID SIMILAR TRACKS:\n" + "\n".join(f"- {x}" for x in taste["disliked"]))
+    if top_performing_songs:
+        perf_lines = [
+            f"- [{s.get('pillar')}] {s.get('audio_title')} (views={s.get('views', 0)}, likes={s.get('likes', 0)}, shares={s.get('shares', 0)}, saved={s.get('saved', 0)})"
+            for s in top_performing_songs[:4]
+        ]
+        parts.append("TOP-PERFORMING SONGS ON THIS PAGE (proven high reach/engagement):\n" + "\n".join(perf_lines))
+    return ("\n" + "\n".join(parts) + "\n") if parts else ""
+
+
 def _discover_trending_vocal_queries(
     settings: Settings,
     *,
@@ -305,6 +325,8 @@ def _discover_trending_vocal_queries(
     language: Language,
     quote_text: str,
     exclude_queries: list[str] | None = None,
+    song_taste_profile: dict[str, list[str]] | None = None,
+    top_performing_songs: list[dict] | None = None,
 ) -> list[str]:
     """Ask Gemini + Google Search for 5 viral Instagram Reels songs formatted as 'Song Artist' or 'Song slowed'."""
     if not settings.has_gemini:
@@ -319,9 +341,11 @@ def _discover_trending_vocal_queries(
         if exclude_queries
         else ""
     )
+    taste_block = _format_song_taste_context(song_taste_profile, top_performing_songs)
     prompt = (
         f"Search Google for TOP 5 currently viral/trending Instagram Reels {lang_note} songs whose LYRIC MEANING or deep emotional atmosphere "
         f"fits this '{pillar}' quote: \"{quote_text}\".\n"
+        f"{taste_block}"
         f"REFERENCE RECOGNIZABLE VIRAL SOUNDS (pick genuinely fitting songs in this caliber — never obscure covers):\n"
         f"- Emotional/Heartbreak/Betrayal: I Met Her Again, Alfaaz, Jo Tum Mere Ho, Husn Anuv Jain, Raanjhanaa slowed, Arijit Singh slowed, Tom Odell Another Love, Night We Met, Cigarettes After Sex\n"
         f"- Love/Warmth/Nostalgia: Atif Aslam slowed, Jo Tum Mere Ho, Night We Met, Karan Aujla slowed, Cigarettes After Sex\n"
@@ -377,6 +401,8 @@ def _gemini_rank_audio_tracks(
     mood_hint: str,
     language: Language,
     music_query_override: str = "",
+    song_taste_profile: dict[str, list[str]] | None = None,
+    top_performing_songs: list[dict] | None = None,
 ) -> list[AudioTrack]:
     """Ask Gemini to rank Instagram tracks strictly favoring clean studio / slowed+reverb songs."""
     if not (settings.has_gemini and tracks):
@@ -391,21 +417,22 @@ def _gemini_rank_audio_tracks(
         if music_query_override.strip()
         else ""
     )
+    taste_block = _format_song_taste_context(song_taste_profile, top_performing_songs)
     prompt = f"""
 Pick the TOP 8 Instagram Reels audio tracks that are CLEAN STUDIO SONGS or VIRAL SLOWED+REVERB EDITS fitting this quote Reel.
 Pillar: {pillar} ({PILLAR_CONFIG[pillar]['description']})
 Language: {language}
 Desired mood: {mood_hint or PILLAR_CONFIG[pillar]['audio_mood']}{requested_line}
 Quote on screen: "{quote_text}"
-
+{taste_block}
 Candidate Instagram /ig_audio tracks:
 {chr(10).join(catalog_lines)}
 
 Strict selection rules:
-- STRONGLY PREFER recognizable studio / slowed+reverb Hindi, Punjabi, or English edits matching the quote's mood & subject.
+- STRONGLY PREFER recognizable studio / slowed+reverb Hindi, Punjabi, or English edits matching the quote's mood & subject (and owner's liked style / top-performing songs above when fitting).
 - PREFER 10s–45s viral slowed Reel cuts (they usually start directly on the best chorus line).
 - CRITICAL SUBJECT MATCH: Unless user specifically requested a song title above, do NOT pick romantic/breakup tracks if the quote is about mother/family/maa, betrayal by fake people, friendship, travel, or self-growth.
-- REJECT anything marked remix, DNB, EDM, mashup, amateur cover ("My Version", guitar/piano cover), instrumental loop, or spoken monologue.
+- REJECT anything marked remix, DNB, EDM, mashup, amateur cover ("My Version", guitar/piano cover), instrumental loop, or spoken monologue, plus any style consistently skipped by the owner.
 - Prefer tracks with `has_stream=True` and duration >= 8s.
 Return ONLY comma-separated track indices in best-first order (e.g. `4, 1, 7, 2, 0, 5, 3, 6`).
 """
@@ -523,6 +550,8 @@ def _collect_ig_candidates(
     exclude_audio_ids: set[str] | None = None,
     exclude_queries: list[str] | None = None,
     out_queries: list[str] | None = None,
+    song_taste_profile: dict[str, list[str]] | None = None,
+    top_performing_songs: list[dict] | None = None,
 ) -> list[AudioTrack]:
     searches: list[tuple[str, str]] = []
     override_clean = music_query_override.strip()
@@ -537,10 +566,14 @@ def _collect_ig_candidates(
             language=language,
             quote_text=quote_text,
             exclude_queries=exclude_queries,
+            song_taste_profile=song_taste_profile,
+            top_performing_songs=top_performing_songs,
         )
+        fav_queries = list((song_taste_profile or {}).get("favorite_queries", []))[:2]
         seen_q: set[str] = {q.strip().lower() for q in (exclude_queries or []) if q.strip()}
         for raw_q in [
             *trend_queries,
+            *fav_queries,
             *PILLAR_IG_AUDIO_QUERIES.get(pillar, ["Arijit Singh slowed", "Atif Aslam slowed"]),
             music_search_query.strip(),
             mood_hint.strip(),
@@ -649,6 +682,9 @@ def select_audio_candidates(
     ):
         return []
 
+    song_taste_profile = db.get_song_taste_profile(pillar=pillar, liked_limit=8, disliked_limit=5)
+    top_performing_songs = db.get_top_performing_songs(min_reach=50, limit=5)
+
     ig_candidates = _collect_ig_candidates(
         settings,
         db,
@@ -661,6 +697,8 @@ def select_audio_candidates(
         exclude_audio_ids=exclude_audio_ids,
         exclude_queries=exclude_queries,
         out_queries=out_queries,
+        song_taste_profile=song_taste_profile,
+        top_performing_songs=top_performing_songs,
     )
     if not ig_candidates:
         return []
@@ -673,6 +711,8 @@ def select_audio_candidates(
         mood_hint=mood_hint,
         language=language,
         music_query_override=music_query_override,
+        song_taste_profile=song_taste_profile,
+        top_performing_songs=top_performing_songs,
     )
     ranked.sort(key=lambda t: 1 if t.download_url else 0, reverse=True)
 

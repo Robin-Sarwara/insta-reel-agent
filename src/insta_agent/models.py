@@ -120,6 +120,7 @@ class ReelInsights(BaseModel):
     media_id: str
     views: int = 0
     reach: int = 0
+    likes: int = 0
     shares: int = 0
     saved: int = 0
     avg_watch_time_ms: int = 0

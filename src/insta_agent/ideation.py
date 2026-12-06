@@ -591,8 +591,9 @@ def generate_ranked_candidates(
     past_quotes = db.get_last_quotes(limit=50)
     if extra_excluded_quotes:
         past_quotes = [*extra_excluded_quotes, *past_quotes]
-    top_winners = db.get_top_winning_quotes(min_reach=500, limit=5)
+    top_winners = db.get_top_winning_quotes(min_reach=50, limit=5)
     taste_profile = db.get_taste_profile(pillar=pillar, liked_limit=8, disliked_limit=5)
+    pillar_weights = db.get_pillar_weights()
 
     ctx = google_quotes_context or ""
     prior_feedback = ""
@@ -628,6 +629,7 @@ def generate_ranked_candidates(
                 google_quotes_context=ctx,
                 num_candidates=num_candidates,
                 taste_profile=taste_profile,
+                pillar_weights=pillar_weights,
             )
 
         valid_candidates, rejection_reasons = _collect_valid_candidates(
@@ -719,7 +721,8 @@ def generate_winning_quote(
 ) -> tuple[QuoteCandidate, CriticScore]:
     """Retrieve famous quotes via Google Search Grounding, select & critique, return winner."""
     past_quotes = db.get_last_quotes(limit=50)
-    top_winners = db.get_top_winning_quotes(min_reach=500, limit=5)
+    top_winners = db.get_top_winning_quotes(min_reach=50, limit=5)
+    pillar_weights = db.get_pillar_weights()
     prior_feedback = ""
     best_fallback: tuple[QuoteCandidate, CriticScore] | None = None
 
@@ -751,6 +754,7 @@ def generate_winning_quote(
                 language=language,
                 prior_feedback=prior_feedback,
                 google_quotes_context=google_quotes_context,
+                pillar_weights=pillar_weights,
             )
 
         valid_candidates, rejection_reasons = _collect_valid_candidates(
@@ -843,6 +847,7 @@ def _call_gemini_ideation(
     google_quotes_context: str = "",
     num_candidates: int = 3,
     taste_profile: dict[str, list[str]] | None = None,
+    pillar_weights: dict[Pillar, float] | None = None,
 ) -> list[QuoteCandidate]:
     client = genai.Client(api_key=settings.gemini_api_key)
     pillar_info = PILLAR_CONFIG[pillar] if pillar is not None else {
@@ -852,7 +857,12 @@ def _call_gemini_ideation(
     }
     recent_lines = [f"- {h.replace(chr(10), ' ')} {p}" for h, p in past_quotes[:25]]
     winner_lines = [
-        f"- [{w['pillar']}] {w['hook']} {w['payoff']} (shares={w['shares']}, saved={w['saved']}, reach={w['reach']})"
+        (
+            f"- [{w['pillar']}] {w['hook']} {w['payoff']} "
+            f"(views={w.get('views', 0)}, likes={w.get('likes', 0)}, "
+            f"shares={w.get('shares', 0)}, saved={w.get('saved', 0)}, "
+            f"reach={w.get('reach', 0)}, song={w.get('audio_title') or 'n/a'})"
+        )
         for w in top_winners
     ]
     taste = taste_profile or {"liked": [], "disliked": []}
@@ -864,6 +874,17 @@ def _call_gemini_ideation(
             f"OWNER REJECTED — AVOID THIS VIBE:\n"
             f"{chr(10).join('- ' + x for x in taste.get('disliked', [])) or '- None yet'}\n"
         )
+
+    weights_guide = ""
+    if pillar is None and pillar_weights:
+        vals = list(pillar_weights.values())
+        if vals and (max(vals) - min(vals)) >= 0.02:
+            ranked_w = sorted(pillar_weights.items(), key=lambda kv: kv[1], reverse=True)
+            pct_str = ", ".join(f"{p} ({round(w * 100)}%)" for p, w in ranked_w)
+            weights_guide = (
+                f"\n  TOP-PERFORMING CATEGORIES FROM WEEKLY INSTAGRAM INSIGHTS: {pct_str}. "
+                f"Give MORE of the {num_candidates} slots to higher-percentage categories while keeping 1-2 fresh wildcard picks."
+            )
 
     if language == "hi":
         taste_examples = (
@@ -881,7 +902,7 @@ def _call_gemini_ideation(
             "- love: hook=\"Poori duniya ke liye busy rehta hoon...\" | payoff=\"Par tumhara ek 'Free ho?' aate hi sab chhod deta hoon.\"\n"
         )
         category_mix_rule = (
-            "- CATEGORY MIX: Spread these candidates across a balanced MIX of love, heartbreak, betrayal, emotional, nostalgia, motivational, and travel (set each item's `pillar` accurately from those 7 names; skew slightly toward high-share feelings: love, betrayal, heartbreak, emotional).\n"
+            f"- CATEGORY MIX: Spread these candidates across a balanced MIX of love, heartbreak, betrayal, emotional, nostalgia, motivational, and travel (set each item's `pillar` accurately from those 7 names; skew slightly toward high-share feelings: love, betrayal, heartbreak, emotional).{weights_guide}\n"
             if pillar is None
             else f"- Keep every candidate focused on pillar '{pillar}'.\n"
         )

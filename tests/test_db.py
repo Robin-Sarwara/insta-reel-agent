@@ -167,3 +167,69 @@ def test_taste_feedback_memory_cap_and_profile(tmp_path: Path) -> None:
     assert prof["liked"][0].startswith("[heartbreak] Usse lagta hai")
     assert "->" in prof["liked"][0]
     assert prof["disliked"] == ["[love] Boring cliché line"]
+
+
+def test_song_taste_feedback_cap_and_top_performing_songs(tmp_path: Path) -> None:
+    db = Database(tmp_path / "song_taste.db")
+    for i in range(55):
+        db.record_song_taste_feedback(
+            "love",
+            f"aud_{i}",
+            f"Song {i}",
+            "Artist",
+            f"query {i}",
+            liked=True,
+            max_per_bucket=50,
+        )
+    db.record_song_taste_feedback(
+        "emotional",
+        "kab_1",
+        "Kabira ( slowed )",
+        "Rekha Bhardwaj",
+        "Kabira slowed",
+        liked=True,
+    )
+    db.record_song_taste_feedback(
+        "emotional",
+        "kab_2",
+        "Kabira ( slowed )",
+        "Rekha Bhardwaj",
+        "Kabira slowed",
+        liked=True,
+    )
+    db.record_song_taste_feedback("emotional", "skip_1", "Bad Track", liked=False)
+
+    prof = db.get_song_taste_profile(pillar="emotional", liked_limit=8, disliked_limit=5)
+    assert len(prof["liked"]) == 8
+    assert prof["liked"][0].startswith("[emotional] Kabira ( slowed )")
+    assert prof["favorite_queries"][0] == "Kabira slowed"
+    assert prof["disliked"] == ["[emotional] Bad Track"]
+
+    with db._connect() as conn:
+        cnt = conn.execute("SELECT COUNT(*) AS c FROM song_taste_feedback WHERE liked = 1").fetchone()["c"]
+        assert cnt == 50
+
+    r1 = db.create_reel(
+        _sample_candidate("Low views", ""),
+        AudioTrack(audio_id="a1", source="ig_audio", title="Song A", duration_ms=15000),
+        critic_score=8.0,
+    )
+    r2 = db.create_reel(
+        _sample_candidate("Top views", ""),
+        AudioTrack(audio_id="a2", source="ig_audio", title="I met her again!", duration_ms=28000),
+        critic_score=9.0,
+    )
+    db.save_reel_insights(
+        r1,
+        ReelInsights(media_id="m1", views=90, reach=70, likes=3, shares=0, saved=0, engagement_score=0.05),
+    )
+    db.save_reel_insights(
+        r2,
+        ReelInsights(media_id="m2", views=1200, reach=850, likes=95, shares=40, saved=30, engagement_score=0.35),
+    )
+
+    top_songs = db.get_top_performing_songs(min_reach=50, limit=5)
+    assert len(top_songs) == 2
+    assert top_songs[0]["audio_title"] == "I met her again!"
+    assert top_songs[0]["likes"] == 95
+

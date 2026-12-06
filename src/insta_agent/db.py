@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import random
+import re
 import sqlite3
+from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -135,6 +137,17 @@ class Database:
                     payoff TEXT NOT NULL DEFAULT '',
                     liked INTEGER NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS song_taste_feedback (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    created_at TEXT NOT NULL,
+                    pillar TEXT NOT NULL,
+                    audio_id TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    artist TEXT NOT NULL DEFAULT '',
+                    search_query TEXT NOT NULL DEFAULT '',
+                    liked INTEGER NOT NULL
+                );
                 """
             )
             # Idempotent column migrations for existing DBs
@@ -149,6 +162,13 @@ class Database:
             ):
                 if col_name not in existing_cols:
                     conn.execute(f"ALTER TABLE reels ADD COLUMN {col_name} {col_def}")
+
+            insight_cols = {
+                str(r["name"])
+                for r in conn.execute("PRAGMA table_info(reel_insights)").fetchall()
+            }
+            if "likes" not in insight_cols:
+                conn.execute("ALTER TABLE reel_insights ADD COLUMN likes INTEGER NOT NULL DEFAULT 0")
 
             now = utc_now_iso()
             for pillar in ALL_PILLARS:
@@ -534,9 +554,9 @@ class Database:
             conn.execute(
                 """
                 INSERT INTO reel_insights (
-                    reel_id, ig_media_id, fetched_at, views, reach, shares,
+                    reel_id, ig_media_id, fetched_at, views, reach, likes, shares,
                     saved, avg_watch_time_ms, total_view_time_ms, score
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     reel_id,
@@ -544,6 +564,7 @@ class Database:
                     utc_now_iso(),
                     insights.views,
                     insights.reach,
+                    insights.likes,
                     insights.shares,
                     insights.saved,
                     insights.avg_watch_time_ms,
@@ -552,20 +573,42 @@ class Database:
                 ),
             )
 
-    def get_top_winning_quotes(self, min_reach: int = 500, limit: int = 5) -> list[dict]:
+    def get_top_winning_quotes(self, min_reach: int = 50, limit: int = 5) -> list[dict]:
         """Return top-performing Reels exceeding min_reach to guide weekly LLM prompts."""
         with self._connect() as conn:
             rows = conn.execute(
                 """
                 SELECT r.id, r.pillar, r.style_preset, r.hook, r.payoff, r.caption,
-                       ri.views, ri.reach, ri.shares, ri.saved, ri.score
+                       r.audio_title, ri.views, ri.reach, ri.likes, ri.shares, ri.saved, ri.score
                 FROM reel_insights ri
                 JOIN reels r ON r.id = ri.reel_id
                 WHERE ri.reach >= ?
                   AND ri.id IN (
                       SELECT MAX(id) FROM reel_insights GROUP BY reel_id
                   )
-                ORDER BY ri.score DESC
+                ORDER BY ri.score DESC, ri.views DESC
+                LIMIT ?
+                """,
+                (min_reach, limit),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_top_performing_songs(self, min_reach: int = 50, limit: int = 6) -> list[dict]:
+        """Return top-performing Instagram songs ranked by Reel insights score & views."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT r.audio_id, r.audio_title, r.pillar,
+                       ri.views, ri.reach, ri.likes, ri.shares, ri.saved, ri.score
+                FROM reel_insights ri
+                JOIN reels r ON r.id = ri.reel_id
+                WHERE ri.reach >= ?
+                  AND r.audio_title IS NOT NULL
+                  AND r.audio_title != ''
+                  AND ri.id IN (
+                      SELECT MAX(id) FROM reel_insights GROUP BY reel_id
+                  )
+                ORDER BY ri.score DESC, ri.views DESC
                 LIMIT ?
                 """,
                 (min_reach, limit),
@@ -635,4 +678,110 @@ class Database:
         return {
             "liked": [_fmt(r) for r in liked_rows[:liked_limit]],
             "disliked": [_fmt(r) for r in disliked_rows[:disliked_limit]],
+        }
+
+    # --- 50-Pick Song Taste Memory ---
+
+    def record_song_taste_feedback(
+        self,
+        pillar: Pillar,
+        audio_id: str,
+        title: str,
+        artist: str = "",
+        search_query: str = "",
+        *,
+        liked: bool = True,
+        max_per_bucket: int = 50,
+    ) -> None:
+        """Persist a liked/skipped IG song pick and keep only the newest `max_per_bucket` entries."""
+        liked_int = 1 if liked else 0
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO song_taste_feedback (created_at, pillar, audio_id, title, artist, search_query, liked)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    utc_now_iso(),
+                    pillar,
+                    audio_id.strip(),
+                    title.strip(),
+                    artist.strip(),
+                    search_query.strip(),
+                    liked_int,
+                ),
+            )
+            conn.execute(
+                """
+                DELETE FROM song_taste_feedback
+                WHERE liked = ? AND id NOT IN (
+                    SELECT id FROM song_taste_feedback
+                    WHERE liked = ?
+                    ORDER BY id DESC
+                    LIMIT ?
+                )
+                """,
+                (liked_int, liked_int, max_per_bucket),
+            )
+
+    def get_song_taste_profile(
+        self,
+        pillar: Pillar | None = None,
+        *,
+        liked_limit: int = 8,
+        disliked_limit: int = 5,
+    ) -> dict[str, list[str]]:
+        """Return compact liked/skipped songs and favorite search queries prioritizing matching pillar."""
+        def _fmt(row: sqlite3.Row) -> str:
+            title = str(row["title"]).strip()
+            artist = str(row["artist"] or "").strip()
+            q = str(row["search_query"] or "").strip()
+            base = f"[{row['pillar']}] {title}"
+            if artist and artist.lower() != "unknown":
+                base += f" - {artist}"
+            if q:
+                base += f" (query: {q})"
+            return base
+
+        with self._connect() as conn:
+            liked_rows = conn.execute(
+                "SELECT id, pillar, title, artist, search_query FROM song_taste_feedback WHERE liked = 1 ORDER BY id DESC LIMIT 50"
+            ).fetchall()
+            disliked_rows = conn.execute(
+                "SELECT id, pillar, title, artist, search_query FROM song_taste_feedback WHERE liked = 0 ORDER BY id DESC LIMIT 50"
+            ).fetchall()
+
+        if pillar:
+            liked_rows.sort(key=lambda r: (0 if str(r["pillar"]) == pillar else 1, -int(r["id"])))
+            disliked_rows.sort(key=lambda r: (0 if str(r["pillar"]) == pillar else 1, -int(r["id"])))
+
+        # Build deduplicated favorite_queries ranked by pillar match, frequency, and recency
+        query_counts: Counter[str] = Counter()
+        query_best: dict[str, tuple[int, int, str]] = {}
+        for row in liked_rows:
+            raw_q = str(row["search_query"] or "").strip()
+            if not raw_q:
+                raw_q = re.sub(r"[^a-zA-Z0-9\s]", "", str(row["title"] or "")).strip()
+            words = raw_q.split()
+            if not raw_q or len(raw_q) < 3 or len(words) > 5:
+                continue
+            key = raw_q.lower()
+            query_counts[key] += 1
+            pillar_score = 1 if (pillar and str(row["pillar"]) == pillar) else 0
+            recency = int(row["id"])
+            prev = query_best.get(key)
+            if prev is None or (pillar_score, recency) > (prev[0], prev[1]):
+                query_best[key] = (pillar_score, recency, raw_q)
+
+        ranked_keys = sorted(
+            query_best.keys(),
+            key=lambda k: (query_best[k][0], query_counts[k], query_best[k][1]),
+            reverse=True,
+        )
+        favorite_queries = [query_best[k][2] for k in ranked_keys[:4]]
+
+        return {
+            "liked": [_fmt(r) for r in liked_rows[:liked_limit]],
+            "disliked": [_fmt(r) for r in disliked_rows[:disliked_limit]],
+            "favorite_queries": favorite_queries,
         }
