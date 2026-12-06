@@ -1,12 +1,8 @@
 name: Autonomous Instagram Reels (24x7)
 
+# Schedules are triggered at exact IST minutes (09:07, 15:13, 21:17 daily + Sun 23:11 Insights)
+# via free Cloudflare Worker `insta-reel-cron` (cloudflare/worker.js) calling workflow_dispatch.
 on:
-  schedule:
-    # India peak hours (IST = UTC + 5:30): 09:07, 15:13, 21:17 daily + Sunday 23:11 Insights (off-peak minutes)
-    - cron: '37 3 * * *'
-    - cron: '43 9 * * *'
-    - cron: '47 15 * * *'
-    - cron: '41 17 * * 0'
   workflow_dispatch:
     inputs:
       action:
@@ -87,17 +83,7 @@ jobs:
         id: resolve
         run: |
           ACCOUNT="${{ inputs.account || 'hi' }}"
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            ACTION="${{ inputs.action }}"
-          else
-            case "${{ github.event.schedule }}" in
-              '37 3 * * *')  ACTION="slot_morning" ;;
-              '43 9 * * *')  ACTION="slot_afternoon" ;;
-              '47 15 * * *') ACTION="slot_night" ;;
-              '41 17 * * 0') ACTION="insights" ;;
-              *)             ACTION="slot_morning" ;;
-            esac
-          fi
+          ACTION="${{ inputs.action || 'slot_morning' }}"
           echo "account=$ACCOUNT" >> "$GITHUB_OUTPUT"
           echo "action=$ACTION" >> "$GITHUB_OUTPUT"
           echo "Running action=$ACTION for account=$ACCOUNT"
