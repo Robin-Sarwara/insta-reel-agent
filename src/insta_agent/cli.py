@@ -1,0 +1,356 @@
+"""Rich CLI entrypoint for the Autonomous Instagram Quote-Reel Agent."""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import sys
+from typing import Sequence
+
+from rich.console import Console
+from rich.table import Table
+
+from insta_agent.config import get_settings, resolve_ffmpeg_exe
+from insta_agent.db import Database
+from insta_agent.insights import run_insights_sync
+from insta_agent.instagram import InstagramClient
+from insta_agent.models import Pillar
+from insta_agent.notifier import send_telegram_message
+from insta_agent.pipeline import publish_existing_reel, run_reel_pipeline
+from insta_agent.scheduler import start_daemon
+from insta_agent.storage import R2Storage
+from insta_agent.trends import build_daily_trend_brief
+
+SLOT_PILLARS: dict[str, tuple[Pillar, ...]] = {
+    "morning": ("motivational", "travel"),
+    "afternoon": ("love", "nostalgia"),
+    "night": ("emotional", "heartbreak"),
+}
+
+console = Console()
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="insta-agent",
+        description="Autonomous Trend-Driven Instagram Quote-Reel Publisher",
+    )
+    parser.add_argument("-v", "--verbose", action="store_true", help="Enable debug logging")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_dry = sub.add_parser("dry-run", help="Generate and render a Reel locally without publishing")
+    p_dry.add_argument("--account", choices=["en", "hi"], default="en", help="Target IG account profile")
+    p_dry.add_argument(
+        "--pillar",
+        choices=["motivational", "emotional", "heartbreak", "nostalgia", "travel", "love"],
+        default=None,
+    )
+    p_dry.add_argument("--style", choices=["dark_minimal", "cinematic_film", "midnight_glow"], default=None)
+    p_dry.add_argument(
+        "--music",
+        default=None,
+        help="Override Instagram /ig_audio search query (e.g. 'alfaaz', 'lofi')",
+    )
+    p_dry.add_argument(
+        "--visual",
+        choices=["cloudflare_flux", "pixabay_video", "gemini_image", "pexels_video", "mix"],
+        default=None,
+        help="Override VISUAL_PROVIDER for this run",
+    )
+    p_dry.add_argument("--mock", action="store_true", help="Run fully offline with procedural visuals & mock LLM")
+
+    p_pub = sub.add_parser("publish", help="Generate, render, upload to R2, and publish to Instagram")
+    p_pub.add_argument("--account", choices=["en", "hi"], default="en", help="Target IG account profile")
+    p_pub.add_argument(
+        "--pillar",
+        choices=["motivational", "emotional", "heartbreak", "nostalgia", "travel", "love"],
+        default=None,
+    )
+    p_pub.add_argument("--style", choices=["dark_minimal", "cinematic_film", "midnight_glow"], default=None)
+    p_pub.add_argument(
+        "--music",
+        default=None,
+        help="Override Instagram /ig_audio search query (e.g. 'alfaaz', 'lofi')",
+    )
+    p_pub.add_argument(
+        "--visual",
+        choices=["cloudflare_flux", "pixabay_video", "gemini_image", "pexels_video", "mix"],
+        default=None,
+        help="Override VISUAL_PROVIDER for this run",
+    )
+    p_pub.add_argument("--no-trial", action="store_true", help="Publish directly to followers (skip Trial Reels)")
+
+    p_pub_id = sub.add_parser("publish-reel", help="Publish an already-rendered local Reel MP4 by DB ID")
+    p_pub_id.add_argument("--account", choices=["en", "hi"], default="en", help="Target IG account profile")
+    p_pub_id.add_argument("--reel-id", type=int, required=True, help="SQLite Reel ID to publish")
+    p_pub_id.add_argument("--caption", default=None, help="Optional replacement caption body (without hashtags)")
+    p_pub_id.add_argument(
+        "--hashtags",
+        default=None,
+        help="Optional comma-separated replacement hashtags (without #; max 5)",
+    )
+    p_pub_id.add_argument("--no-trial", action="store_true", help="Publish directly to followers (skip Trial Reels)")
+    p_pub_id.add_argument("--force", action="store_true", help="Republish even if DB status is already PUBLISHED")
+
+    p_trends = sub.add_parser("trends", help="Run the Daily Trend Radar and save a TrendBrief")
+    p_trends.add_argument("--account", choices=["en", "hi"], default="en")
+    p_trends.add_argument("--mock", action="store_true", help="Generate offline mock TrendBrief")
+
+    p_ins = sub.add_parser("insights", help="Sync Instagram Insights and rebalance pillar weights")
+    p_ins.add_argument("--account", choices=["en", "hi"], default="en")
+    p_ins.add_argument("--notify", action="store_true", help="Send weekly Insights summary via Telegram")
+
+    p_tok = sub.add_parser("refresh-token", help="Check or refresh Meta access token")
+    p_tok.add_argument("--account", choices=["en", "hi"], default="en")
+    p_tok.add_argument("--notify", action="store_true", help="Send Telegram alert if token is expiring or invalid")
+
+    p_slot = sub.add_parser("run-slot", help="Run a single mood-matched peak-hour Reel slot (for cron / CI)")
+    p_slot.add_argument("--account", choices=["en", "hi"], default="hi")
+    p_slot.add_argument("--slot", choices=["morning", "afternoon", "night"], required=True)
+    p_slot.add_argument("--no-trial", action="store_true", help="Publish directly to followers (skip Trial Reels)")
+    p_slot.add_argument("--dry-run", action="store_true", help="Render locally without publishing")
+
+    p_sync = sub.add_parser("sync-state", help="Pull or push account SQLite state DB with Cloudflare R2")
+    p_sync.add_argument("--account", choices=["en", "hi"], default="hi")
+    p_sync.add_argument("--direction", choices=["pull", "push"], required=True)
+
+    p_tg = sub.add_parser("test-telegram", help="Send a test Telegram alert using configured BotFather credentials")
+    p_tg.add_argument("--account", choices=["en", "hi"], default="hi")
+
+    p_stat = sub.add_parser("status", help="Show recent Reels, pillar weights, and environment readiness")
+    p_stat.add_argument("--account", choices=["en", "hi"], default="en")
+
+    p_daemon = sub.add_parser(
+        "daemon",
+        help="Start the 24/7 autonomous scheduler (3 Reels/day peak-hour mood-matched per account)",
+    )
+    p_daemon.add_argument("--account", choices=["en", "hi", "both"], default="both")
+    p_daemon.add_argument("--dry-run", action="store_true", help="Run scheduled jobs in local dry-run mode")
+
+    return parser
+
+
+def _cmd_status(account: str = "en") -> int:
+    settings = get_settings().for_account(account)  # type: ignore[arg-type]
+    db = Database(settings.db_path)
+
+    env_table = Table(title=f"Environment Readiness (Account: {account.upper()})")
+    env_table.add_column("Component", style="cyan")
+    env_table.add_column("Status", style="green")
+    env_table.add_row("Account DB", str(settings.db_path))
+    env_table.add_row("Gemini API", "Configured" if settings.has_gemini else "Not set (--mock ready)")
+    env_table.add_row("Audio Mode", "Instagram Music (/ig_audio, no AI voice)")
+    env_table.add_row("Visual Provider", settings.visual_provider)
+    cf_used = db.get_daily_usage("cloudflare_flux")
+    env_table.add_row(
+        "Cloudflare FLUX",
+        f"Configured ({cf_used}/{settings.cloudflare_max_images_per_day} today)"
+        if settings.has_cloudflare_ai
+        else "Not set",
+    )
+    env_table.add_row("Pixabay B-Roll", "Configured" if settings.has_pixabay else "Not set (optional)")
+    env_table.add_row("Pexels B-Roll", "Configured" if settings.has_pexels else "Not set (optional)")
+    env_table.add_row("Meta Graph API", f"Configured ({settings.meta_auth_mode})" if settings.has_meta else "Not set")
+    env_table.add_row("Cloudflare R2", "Configured" if settings.has_r2 else "Not set")
+    env_table.add_row("Telegram Alerts", "Configured" if settings.has_telegram else "Not set")
+    try:
+        ffmpeg_path = resolve_ffmpeg_exe(settings)
+        env_table.add_row("FFmpeg", ffmpeg_path)
+    except Exception as exc:
+        env_table.add_row("FFmpeg", f"Unavailable: {exc}")
+    console.print(env_table)
+
+    weights = db.get_pillar_weights()
+    w_table = Table(title="Pillar Weights")
+    w_table.add_column("Pillar", style="magenta")
+    w_table.add_column("Weight", justify="right")
+    for p, w in weights.items():
+        w_table.add_row(p, f"{w:.2%}")
+    console.print(w_table)
+
+    recent = db.get_recent_reels(limit=10)
+    r_table = Table(title=f"Recent Reels ({len(recent)})")
+    r_table.add_column("ID", justify="right")
+    r_table.add_column("Pillar")
+    r_table.add_column("Style")
+    r_table.add_column("Audio")
+    r_table.add_column("Status")
+    r_table.add_column("Score", justify="right")
+    r_table.add_column("Hook")
+    for r in recent:
+        score = f"{r['critic_score']:.2f}" if r.get("critic_score") is not None else "-"
+        audio_label = str(r.get("audio_title") or "Ambient")[:28]
+        r_table.add_row(
+            str(r["id"]),
+            str(r["pillar"]),
+            str(r["style_preset"]),
+            audio_label,
+            str(r["status"]),
+            score,
+            str(r["hook"]).replace("\n", " ")[:50],
+        )
+    console.print(r_table)
+    return 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = _build_parser()
+    args = parser.parse_args(list(argv) if argv is not None else None)
+
+    logging.basicConfig(
+        level=logging.DEBUG if args.verbose else logging.INFO,
+        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    )
+
+    base_settings = get_settings()
+
+    if args.command == "status":
+        return _cmd_status(account=args.account)
+
+    if args.command == "daemon":
+        accounts = ("en", "hi") if args.account == "both" else (args.account,)
+        start_daemon(base_settings, accounts=accounts, dry_run=bool(args.dry_run))
+        return 0
+
+    settings = base_settings.for_account(args.account)
+    db = Database(settings.db_path)
+
+    if args.command == "dry-run":
+        result = run_reel_pipeline(
+            settings,
+            db,
+            pillar=args.pillar,
+            style_preset=args.style,
+            dry_run=True,
+            mock=bool(args.mock),
+            visual_provider=args.visual,
+            music_query=args.music,
+        )
+        console.print("[bold green]Dry-run complete![/bold green]")
+        console.print(result)
+        return 0
+
+    if args.command == "publish":
+        result = run_reel_pipeline(
+            settings,
+            db,
+            pillar=args.pillar,
+            style_preset=args.style,
+            dry_run=False,
+            mock=False,
+            is_trial=not args.no_trial,
+            visual_provider=args.visual,
+            music_query=args.music,
+        )
+        console.print("[bold green]Published to Instagram![/bold green]")
+        console.print(result)
+        return 0
+
+    if args.command == "publish-reel":
+        tag_list = (
+            [t.strip().lstrip("#") for t in args.hashtags.split(",") if t.strip()]
+            if args.hashtags is not None
+            else None
+        )
+        result = publish_existing_reel(
+            settings,
+            db,
+            reel_id=args.reel_id,
+            caption_body=args.caption,
+            hashtags=tag_list,
+            is_trial=not args.no_trial,
+            force=bool(args.force),
+        )
+        console.print("[bold green]Published existing Reel to Instagram![/bold green]")
+        console.print(result)
+        return 0
+
+    if args.command == "trends":
+        brief_id, brief = build_daily_trend_brief(settings, db, mock=bool(args.mock))
+        console.print(f"[bold cyan]Saved TrendBrief #{brief_id}[/bold cyan]")
+        console.print(brief.model_dump())
+        return 0
+
+    if args.command == "insights":
+        summary = run_insights_sync(settings, db)
+        console.print("[bold cyan]Insights synced[/bold cyan]")
+        console.print(summary)
+        if args.notify:
+            send_telegram_message(
+                settings,
+                f"[{settings.account_key.upper()}] Weekly Insights synced ({summary['processed']} reels).\n"
+                f"Weights: {summary['weights']}",
+            )
+        return 0
+
+    if args.command == "refresh-token":
+        ig_client = InstagramClient(settings, db=db)
+        try:
+            res = ig_client.check_or_refresh_token()
+            console.print(res)
+            if args.notify:
+                days_left = res.get("days_left")
+                if res.get("is_valid") is False:
+                    send_telegram_message(
+                        settings,
+                        f"[ALERT][{settings.account_key.upper()}] Meta access token is INVALID! Update HI_META_ACCESS_TOKEN / META_ACCESS_TOKEN.",
+                    )
+                elif isinstance(days_left, (int, float)) and days_left < 10:
+                    send_telegram_message(
+                        settings,
+                        f"[WARNING][{settings.account_key.upper()}] Meta access token expires in {days_left} days. Please renew soon.",
+                    )
+        finally:
+            ig_client.close()
+        return 0
+
+    if args.command == "run-slot":
+        chosen_pillar = db.pick_weighted_pillar(allowed_pillars=SLOT_PILLARS[args.slot])
+        result = run_reel_pipeline(
+            settings,
+            db,
+            pillar=chosen_pillar,
+            dry_run=bool(args.dry_run),
+            mock=False,
+            is_trial=not args.no_trial,
+        )
+        label = "Dry-run" if args.dry_run else "Published"
+        console.print(f"[bold green]Slot '{args.slot}' ({chosen_pillar}) -> {label}![/bold green]")
+        console.print(result)
+        return 0
+
+    if args.command == "sync-state":
+        storage = R2Storage(settings)
+        if args.direction == "pull":
+            found = storage.download_state_db(settings.account_key, settings.db_path)
+            if found:
+                console.print(f"[bold green]Pulled R2 state -> {settings.db_path}[/bold green]")
+            else:
+                console.print(f"[yellow]No existing R2 state for '{settings.account_key}'; starting fresh DB.[/yellow]")
+        else:
+            key = storage.upload_state_db(settings.account_key, settings.db_path)
+            console.print(f"[bold green]Pushed {settings.db_path} -> R2 ({key})[/bold green]")
+        return 0
+
+    if args.command == "test-telegram":
+        if not settings.has_telegram:
+            console.print(
+                "[bold red]Telegram is not configured.[/bold red] "
+                "Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env (or GitHub Secrets)."
+            )
+            return 1
+        ok = send_telegram_message(
+            settings,
+            f"✅ [{settings.account_key.upper()}] Insta Reel Agent Telegram alerts are active!",
+        )
+        if ok:
+            console.print("[bold green]Test Telegram message sent successfully![/bold green]")
+            return 0
+        console.print("[bold red]Telegram sendMessage failed. Check bot token, chat_id, and make sure you sent /start to your bot.[/bold red]")
+        return 1
+
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

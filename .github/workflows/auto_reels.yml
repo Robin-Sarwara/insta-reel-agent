@@ -1,0 +1,149 @@
+name: Autonomous Instagram Reels (24x7)
+
+on:
+  schedule:
+    # India peak hours (IST = UTC + 5:30): 09:00, 14:00, 21:00 daily + Sunday 23:00 Insights
+    - cron: '30 3 * * *'
+    - cron: '30 8 * * *'
+    - cron: '30 15 * * *'
+    - cron: '30 17 * * 0'
+  workflow_dispatch:
+    inputs:
+      action:
+        description: 'Job to run'
+        required: true
+        default: 'slot_morning'
+        type: choice
+        options:
+          - slot_morning
+          - slot_afternoon
+          - slot_night
+          - insights
+          - dry_run_morning
+          - test_telegram
+      account:
+        description: 'Target account profile'
+        required: true
+        default: 'hi'
+        type: choice
+        options:
+          - hi
+          - en
+
+concurrency:
+  group: insta-reel-agent-${{ inputs.account || 'hi' }}
+  cancel-in-progress: false
+
+jobs:
+  run-agent:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      PYTHONIOENCODING: utf-8
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      VISUAL_PROVIDER: mix
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+      PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+      META_AUTH_MODE: ${{ secrets.META_AUTH_MODE || 'facebook_login' }}
+      META_ACCESS_TOKEN: ${{ secrets.META_ACCESS_TOKEN }}
+      META_APP_ID: ${{ secrets.META_APP_ID }}
+      META_APP_SECRET: ${{ secrets.META_APP_SECRET }}
+      IG_USER_ID: ${{ secrets.IG_USER_ID }}
+      HI_IG_USER_ID: ${{ secrets.HI_IG_USER_ID }}
+      HI_META_ACCESS_TOKEN: ${{ secrets.HI_META_ACCESS_TOKEN }}
+      ENABLE_TRIAL_REELS: "false"
+      R2_ENDPOINT_URL: ${{ secrets.R2_ENDPOINT_URL }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME }}
+      R2_PUBLIC_BASE_URL: ${{ secrets.R2_PUBLIC_BASE_URL }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      TIMEZONE: Asia/Kolkata
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .
+
+      - name: Resolve scheduled or manual action
+        id: resolve
+        run: |
+          ACCOUNT="${{ inputs.account || 'hi' }}"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            ACTION="${{ inputs.action }}"
+          else
+            case "${{ github.event.schedule }}" in
+              '30 3 * * *')  ACTION="slot_morning" ;;
+              '30 8 * * *')  ACTION="slot_afternoon" ;;
+              '30 15 * * *') ACTION="slot_night" ;;
+              '30 17 * * 0') ACTION="insights" ;;
+              *)             ACTION="slot_morning" ;;
+            esac
+          fi
+          echo "account=$ACCOUNT" >> "$GITHUB_OUTPUT"
+          echo "action=$ACTION" >> "$GITHUB_OUTPUT"
+          echo "Running action=$ACTION for account=$ACCOUNT"
+
+      - name: Pull persistent SQLite DB from Cloudflare R2
+        id: pull_state
+        if: steps.resolve.outputs.action != 'test_telegram'
+        run: |
+          python -m insta_agent sync-state --account "${{ steps.resolve.outputs.account }}" --direction pull
+
+      - name: Check Meta token health
+        if: steps.resolve.outputs.action == 'slot_morning' || steps.resolve.outputs.action == 'insights'
+        run: |
+          python -m insta_agent refresh-token --account "${{ steps.resolve.outputs.account }}" --notify || true
+
+      - name: Execute scheduled Reel or Insights job
+        run: |
+          ACCOUNT="${{ steps.resolve.outputs.account }}"
+          case "${{ steps.resolve.outputs.action }}" in
+            slot_morning)
+              python -m insta_agent run-slot --account "$ACCOUNT" --slot morning --no-trial
+              ;;
+            slot_afternoon)
+              python -m insta_agent run-slot --account "$ACCOUNT" --slot afternoon --no-trial
+              ;;
+            slot_night)
+              python -m insta_agent run-slot --account "$ACCOUNT" --slot night --no-trial
+              ;;
+            dry_run_morning)
+              python -m insta_agent run-slot --account "$ACCOUNT" --slot morning --dry-run
+              ;;
+            insights)
+              python -m insta_agent insights --account "$ACCOUNT" --notify
+              ;;
+            test_telegram)
+              python -m insta_agent test-telegram --account "$ACCOUNT"
+              ;;
+          esac
+
+      - name: Push updated SQLite DB to Cloudflare R2
+        if: always() && steps.resolve.outputs.action != 'test_telegram' && steps.pull_state.outcome == 'success'
+        run: |
+          python -m insta_agent sync-state --account "${{ steps.resolve.outputs.account }}" --direction push
+
+      - name: Send Telegram failure alert
+        if: failure()
+        run: |
+          if [ -n "$TELEGRAM_BOT_TOKEN" ] && [ -n "$TELEGRAM_CHAT_ID" ]; then
+            MSG="[FAILED] GitHub Action '${{ steps.resolve.outputs.action }}' failed for '${{ steps.resolve.outputs.account }}': https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            curl -sS -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+              -d "chat_id=${TELEGRAM_CHAT_ID}" \
+              --data-urlencode "text=${MSG}" >/dev/null || true
+          fi

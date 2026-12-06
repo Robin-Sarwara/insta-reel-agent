@@ -1,0 +1,149 @@
+"""Tests for SQLite state machine, rolling hashtag quota, and pillar weight updates."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from insta_agent.db import ALL_PILLARS, Database
+from insta_agent.models import AudioTrack, QuoteCandidate, ReelInsights, TrendBrief
+
+
+def _sample_candidate(hook: str = "Stop explaining your peace.", payoff: str = "Let silence speak.") -> QuoteCandidate:
+    return QuoteCandidate(
+        pillar="motivational",
+        hook=hook,
+        payoff=payoff,
+        visual_prompt="Dark misty mountain ridge, zero text",
+        audio_mood="ambient piano",
+        caption="Do you agree?",
+        hashtags=["motivation", "mindset", "discipline"],
+        style_preset="dark_minimal",
+    )
+
+
+def _sample_audio() -> AudioTrack:
+    return AudioTrack(
+        audio_id="synth:motivational",
+        source="synthetic",
+        title="Ambient Pad",
+        duration_ms=8500,
+    )
+
+
+def test_db_state_transitions_and_last_quotes(tmp_path: Path) -> None:
+    db = Database(tmp_path / "test.db")
+    brief_id = db.save_trend_brief(TrendBrief(date="2026-12-05"))
+
+    r1 = db.create_reel(
+        _sample_candidate("First hook", "First payoff"),
+        _sample_audio(),
+        critic_score=8.5,
+        trend_brief_id=brief_id,
+    )
+    r2 = db.create_reel(
+        _sample_candidate("Failed hook", "Failed payoff"),
+        _sample_audio(),
+        critic_score=8.1,
+    )
+    db.update_reel(r1, status="PUBLISHED", ig_media_id="media_123")
+    db.update_reel(r2, status="FAILED", error_message="boom")
+
+    row = db.get_reel(r1)
+    assert row is not None
+    assert row["status"] == "PUBLISHED"
+    assert row["ig_media_id"] == "media_123"
+
+    # Failed reels are excluded from anti-repetition history
+    last = db.get_last_quotes(limit=50)
+    assert ("First hook", "First payoff") in last
+    assert ("Failed hook", "Failed payoff") not in last
+
+
+def test_hashtag_30_rolling_cap(tmp_path: Path) -> None:
+    db = Database(tmp_path / "test.db")
+    for i in range(30):
+        tag = f"tag{i}"
+        assert db.can_query_hashtag(tag) is True
+        db.record_hashtag_query(tag, ig_hashtag_id=str(1000 + i))
+
+    # Existing tag in current window is still allowed
+    assert db.can_query_hashtag("tag0") is True
+    # 31st unique tag is blocked
+    assert db.can_query_hashtag("tag_extra") is False
+
+
+def test_pillar_weights_floor_and_winning_quotes(tmp_path: Path) -> None:
+    db = Database(tmp_path / "test.db")
+    assert "nostalgia" in ALL_PILLARS
+    assert "love" in ALL_PILLARS
+    assert "travel" in ALL_PILLARS
+    initial_weights = db.get_pillar_weights()
+    assert len(initial_weights) == 6
+    weights = db.update_pillar_weights(
+        {
+            "motivational": 100.0,
+            "emotional": 0.0,
+            "heartbreak": 0.0,
+            "nostalgia": 0.0,
+            "love": 0.0,
+            "travel": 0.0,
+        },
+        min_floor=0.10,
+    )
+    for p in ALL_PILLARS:
+        assert weights[p] >= 0.10
+    assert abs(sum(weights.values()) - 1.0) < 0.01
+
+    r_low = db.create_reel(_sample_candidate("Low reach", "Ignored"), _sample_audio(), 8.2)
+    r_high = db.create_reel(_sample_candidate("High reach", "Winner"), _sample_audio(), 9.1)
+    db.save_reel_insights(
+        r_low,
+        ReelInsights(media_id="m1", views=100, reach=50, shares=5, saved=2, engagement_score=0.9),
+    )
+    db.save_reel_insights(
+        r_high,
+        ReelInsights(media_id="m2", views=3000, reach=2000, shares=90, saved=120, engagement_score=0.22),
+    )
+
+    winners = db.get_top_winning_quotes(min_reach=500, limit=5)
+    assert len(winners) == 1
+    assert winners[0]["hook"] == "High reach"
+
+
+def test_daily_usage_quota_guard(tmp_path: Path) -> None:
+    from insta_agent.config import Settings
+    from insta_agent.visuals import generate_cloudflare_flux_image
+
+    db = Database(tmp_path / "quota.db")
+    assert db.get_daily_usage("cloudflare_flux") == 0
+    assert db.increment_daily_usage("cloudflare_flux") == 1
+    assert db.increment_daily_usage("cloudflare_flux") == 2
+    assert db.get_daily_usage("cloudflare_flux") == 2
+
+    # When daily usage >= cap, generate_cloudflare_flux_image short-circuits without network calls
+    cfg = Settings(
+        data_dir=tmp_path,
+        output_dir=tmp_path,
+        cloudflare_account_id="acct",
+        cloudflare_api_token="tok",
+        cloudflare_max_images_per_day=2,
+    )
+    res = generate_cloudflare_flux_image(cfg, "dark rain", tmp_path / "out.png", db=db)
+    assert res is None
+
+
+def test_mood_subset_weighted_pillar_and_peak_schedule(tmp_path: Path) -> None:
+    import random
+
+    from insta_agent.scheduler import DAILY_SLOT_SCHEDULE
+
+    db = Database(tmp_path / "mood.db")
+    rng = random.Random(42)
+    for _ in range(30):
+        picked = db.pick_weighted_pillar(rng=rng, allowed_pillars=("love", "nostalgia"))
+        assert picked in ("love", "nostalgia")
+
+    hours = [slot[0] for slot in DAILY_SLOT_SCHEDULE]
+    assert hours == [9, 14, 21]
+    covered_pillars = {p for _, _, _, subset in DAILY_SLOT_SCHEDULE for p in subset}
+    assert covered_pillars == set(ALL_PILLARS)

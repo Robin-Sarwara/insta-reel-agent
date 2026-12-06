@@ -1,0 +1,420 @@
+"""End-to-end Reel generation & publishing pipeline with SQLite state transitions."""
+
+from __future__ import annotations
+
+import json
+import logging
+import shutil
+from datetime import datetime, timezone
+from pathlib import Path
+
+from insta_agent.audio import select_audio_track
+from insta_agent.config import Settings
+from insta_agent.db import Database
+from insta_agent.ideation import format_caption, generate_winning_quote, sanitize_hashtags
+from insta_agent.instagram import InstagramAPIError, InstagramClient
+from insta_agent.models import Pillar, StylePreset
+from insta_agent.notifier import send_telegram_message, send_telegram_video
+from insta_agent.renderer import REEL_DURATION_SEC, render_reel_video, verify_mp4
+from insta_agent.storage import R2Storage
+from insta_agent.trends import build_daily_trend_brief
+from insta_agent.visuals import acquire_visual_asset
+
+logger = logging.getLogger(__name__)
+
+
+def _upload_and_publish_reel(
+    settings: Settings,
+    db: Database,
+    *,
+    reel_id: int,
+    video_path: Path,
+    cover_path: Path | None,
+    full_caption: str,
+    use_trial: bool,
+    audio_id: str | None,
+    audio_source: str,
+    use_native_ig_audio: bool,
+) -> tuple[str, str, bool, str | None]:
+    """Upload assets to R2, create & poll IG Reels container, publish, fetch permalink, and clean up R2."""
+    storage = R2Storage(settings)
+    uploaded = storage.upload_reel_assets(reel_id, video_path, cover_path)
+    db.update_reel(reel_id, status="UPLOADED")
+
+    ig_client = InstagramClient(settings, db=db)
+    published_as_trial = use_trial
+    try:
+        container_kwargs = dict(
+            video_url=uploaded["video_url"],
+            cover_url=uploaded.get("cover_url"),
+            caption=full_caption,
+            audio_id=audio_id if use_native_ig_audio else None,
+            audio_volume=100 if use_native_ig_audio else 0,
+            video_volume=0 if use_native_ig_audio else 100,
+            graduation_strategy=settings.trial_graduation_strategy,
+        )
+        try:
+            container_id = ig_client.create_reel_container(is_trial=use_trial, **container_kwargs)
+        except InstagramAPIError as trial_exc:
+            err_lower = str(trial_exc).lower()
+            if use_trial and any(k in err_lower for k in ("trial", "follower", "eligible", "permission")):
+                logger.warning(
+                    "Trial Reel rejected (%s); falling back to regular Reel publish.",
+                    trial_exc,
+                )
+                published_as_trial = False
+                db.update_reel(reel_id, is_trial=0)
+                container_id = ig_client.create_reel_container(is_trial=False, **container_kwargs)
+            else:
+                raise
+
+        db.update_reel(reel_id, ig_container_id=container_id)
+        ig_client.poll_container_status(container_id)
+        media_id = ig_client.publish_container(container_id)
+        permalink = ig_client.get_media_permalink(media_id)
+        db.update_reel(
+            reel_id,
+            status="PUBLISHED",
+            ig_media_id=media_id,
+            is_trial=1 if published_as_trial else 0,
+        )
+        if audio_source == "ig_audio" and audio_id:
+            db.mark_audio_used(audio_id)
+        return media_id, container_id, published_as_trial, permalink
+    finally:
+        ig_client.close()
+        try:
+            storage.delete_objects([uploaded.get("video_key", ""), uploaded.get("cover_key", "")])
+        except Exception as cleanup_exc:
+            logger.warning("R2 cleanup failed for reel %d: %s", reel_id, cleanup_exc)
+
+
+def publish_existing_reel(
+    settings: Settings,
+    db: Database,
+    reel_id: int,
+    *,
+    caption_body: str | None = None,
+    hashtags: list[str] | None = None,
+    is_trial: bool | None = None,
+    force: bool = False,
+) -> dict[str, object]:
+    """Publish an already-rendered local Reel MP4 (keeping its chorus-synced audio track)."""
+    row = db.get_reel(reel_id)
+    if row is None:
+        raise ValueError(f"Reel #{reel_id} not found in {settings.db_path}.")
+    previous_status = str(row["status"])
+    if previous_status == "PUBLISHED" and not force:
+        raise ValueError(f"Reel #{reel_id} is already PUBLISHED (ig_media_id={row.get('ig_media_id')}). Pass force=True to republish.")
+
+    raw_video = str(row.get("video_path") or "").strip()
+    if not raw_video:
+        raise FileNotFoundError(f"Reel #{reel_id} has no recorded video_path.")
+    video_path = Path(raw_video)
+    if not video_path.exists():
+        raise FileNotFoundError(f"Reel #{reel_id} MP4 not found at {video_path}.")
+
+    raw_cover = str(row.get("cover_path") or "").strip()
+    cover_path = Path(raw_cover) if raw_cover else None
+
+    pillar: Pillar = row["pillar"]  # type: ignore[assignment]
+    language = settings.account_key
+    existing_tags = json.loads(str(row.get("hashtags_json") or "[]"))
+
+    if caption_body is not None or hashtags is not None:
+        body = (caption_body if caption_body is not None else str(row.get("caption") or "")).strip()
+        raw_tags = hashtags if hashtags is not None else [str(t) for t in existing_tags]
+        clean_tags = sanitize_hashtags(raw_tags, pillar, language=language)
+        db.update_reel(reel_id, caption=body, hashtags_json=json.dumps(clean_tags))
+    else:
+        body = str(row.get("caption") or "").strip()
+        clean_tags = [str(t).strip().lstrip("#") for t in existing_tags if str(t).strip()][:5]
+
+    tag_str = " ".join(f"#{t}" for t in clean_tags)
+    full_caption = f"{body}\n\n{tag_str}".strip()
+    use_trial = settings.enable_trial_reels if is_trial is None else is_trial
+    mp4_info = verify_mp4(video_path, settings)
+
+    try:
+        # Preserve the already-rendered MP4 audio track (exact chorus slice) via video_volume=100
+        media_id, container_id, published_as_trial, permalink = _upload_and_publish_reel(
+            settings,
+            db,
+            reel_id=reel_id,
+            video_path=video_path,
+            cover_path=cover_path,
+            full_caption=full_caption,
+            use_trial=use_trial,
+            audio_id=str(row["audio_id"]) if row.get("audio_id") else None,
+            audio_source=str(row.get("audio_source") or ""),
+            use_native_ig_audio=False,
+        )
+    except Exception as exc:
+        db.update_reel(reel_id, status=previous_status, error_message=str(exc))
+        send_telegram_message(settings, f"[FAILED] Publish existing Reel #{reel_id} ({pillar}): {exc}")
+        raise
+
+    meta_path = video_path.parent / "metadata.json"
+    if meta_path.exists():
+        try:
+            meta_payload = json.loads(meta_path.read_text(encoding="utf-8"))
+            meta_payload.update(
+                {
+                    "dry_run": False,
+                    "is_trial": published_as_trial,
+                    "ig_media_id": media_id,
+                    "ig_container_id": container_id,
+                    "permalink": permalink,
+                    "caption": full_caption,
+                    "hashtags": clean_tags,
+                }
+            )
+            meta_path.write_text(json.dumps(meta_payload, indent=2), encoding="utf-8")
+        except Exception as meta_exc:
+            logger.warning("Failed to update metadata.json for reel %d: %s", reel_id, meta_exc)
+
+    send_telegram_message(
+        settings,
+        f"Published existing Reel #{reel_id} ({pillar}, trial={published_as_trial})\n"
+        f"IG Media ID: {media_id}\n{permalink or ''}".strip(),
+    )
+    return {
+        "reel_id": reel_id,
+        "account": settings.account_key,
+        "status": "PUBLISHED",
+        "is_trial": published_as_trial,
+        "pillar": pillar,
+        "ig_media_id": media_id,
+        "ig_container_id": container_id,
+        "permalink": permalink,
+        "audio_id": row.get("audio_id"),
+        "audio_title": row.get("audio_title"),
+        "caption": full_caption,
+        "hashtags": clean_tags,
+        "video_path": str(video_path),
+        "cover_path": str(cover_path) if cover_path else None,
+        "mp4_info": mp4_info,
+    }
+
+
+def run_reel_pipeline(
+    settings: Settings,
+    db: Database,
+    *,
+    pillar: Pillar | None = None,
+    style_preset: StylePreset | None = None,
+    dry_run: bool = True,
+    mock: bool = False,
+    is_trial: bool | None = None,
+    visual_provider: str | None = None,
+    music_query: str | None = None,
+) -> dict[str, object]:
+    """Execute Trend -> Quote Search -> Match IG Audio -> Visual -> Render -> (Publish)."""
+    chosen_pillar: Pillar = pillar or db.pick_weighted_pillar()
+    language = settings.account_key
+    use_trial = settings.enable_trial_reels if is_trial is None else is_trial
+
+    # 1. Fetch or build today's Trend Brief (populates trending IG audio + niche pulse)
+    latest = db.get_latest_trend_brief()
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    if latest and latest[1].date == today and not mock:
+        brief_id, trend_brief = latest
+    else:
+        brief_id, trend_brief = build_daily_trend_brief(settings, db, mock=mock)
+
+    # 2. Google-grounded famous quote retrieval + Ruthless Critic Gate (no AI voiceover)
+    candidate, critic_score = generate_winning_quote(
+        settings,
+        db,
+        pillar=chosen_pillar,
+        trend_brief=trend_brief,
+        audio_track=None,
+        language=language,
+        forced_style=style_preset,
+        mock=mock,
+    )
+
+    # 3. Select quote-matched trending Instagram /ig_audio track (or synth fallback in mock)
+    temp_root = settings.output_dir / "_tmp"
+    temp_root.mkdir(parents=True, exist_ok=True)
+    audio_track = select_audio_track(
+        settings,
+        db,
+        chosen_pillar,
+        quote_text=candidate.hook,
+        mood_hint=candidate.audio_mood,
+        music_search_query=candidate.music_search_query,
+        music_query_override=(music_query or ""),
+        language=language,
+        trend_brief=trend_brief,
+        temp_dir=temp_root,
+        mock=mock,
+    )
+
+    reel_id = db.create_reel(
+        candidate,
+        audio_track,
+        critic_score.overall_score,
+        is_trial=use_trial,
+        trend_brief_id=brief_id,
+        status="IDEATED",
+        has_voice=False,
+    )
+
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    reel_dir = settings.output_dir / f"reel_{reel_id}_{language}_{chosen_pillar}_{stamp}"
+    reel_dir.mkdir(parents=True, exist_ok=True)
+    cover_path = reel_dir / "cover.png"
+    video_path = reel_dir / f"reel_{reel_id}.mp4"
+    meta_path = reel_dir / "metadata.json"
+
+    try:
+        # 4. Acquire 9:16 visual asset (Pixabay/Pexels B-roll, Cloudflare FLUX, Gemini Image, or Imagen)
+        visual_asset = acquire_visual_asset(
+            settings,
+            prompt=candidate.visual_prompt,
+            pillar=chosen_pillar,
+            style_preset=candidate.style_preset,
+            out_dir=reel_dir,
+            db=db,
+            mock=mock,
+            visual_provider_override=visual_provider,
+            video_search_query=candidate.video_search_query,
+        )
+
+        # 5. Render 1080x1920 MP4 showing the complete quote at once + chorus-synced vocal track
+        use_native_ig_audio = (
+            (not dry_run)
+            and (audio_track.source == "ig_audio")
+            and (audio_track.start_sec <= 2.5)
+        )
+        reel_duration = REEL_DURATION_SEC
+        render_reel_video(
+            settings,
+            background_path=visual_asset.path if visual_asset.kind == "image" else None,
+            background_video_path=visual_asset.path if visual_asset.kind == "video" else None,
+            hook=candidate.hook,
+            payoff=candidate.payoff,
+            output_video_path=video_path,
+            output_cover_path=cover_path,
+            audio_path=Path(audio_track.local_path) if audio_track.local_path else None,
+            use_silent_audio=use_native_ig_audio,
+            audio_start_sec=audio_track.start_sec,
+            duration_sec=reel_duration,
+            style_preset=candidate.style_preset,
+            language=language,
+            work_dir=reel_dir / "_tmp",
+        )
+        shutil.rmtree(reel_dir / "_tmp", ignore_errors=True)
+
+        mp4_info = verify_mp4(video_path, settings)
+        full_caption = format_caption(candidate)
+        meta_payload = {
+            "reel_id": reel_id,
+            "account": settings.account_key,
+            "language": language,
+            "pillar": chosen_pillar,
+            "style_preset": candidate.style_preset,
+            "visual_kind": visual_asset.kind,
+            "visual_source": visual_asset.source,
+            "video_search_query": candidate.video_search_query,
+            "music_search_query": candidate.music_search_query,
+            "hook": candidate.hook,
+            "payoff": candidate.payoff,
+            "caption": full_caption,
+            "hashtags": candidate.hashtags,
+            "audio": audio_track.model_dump(),
+            "audio_start_sec": audio_track.start_sec,
+            "audio_lyric_snippet": audio_track.lyric_snippet,
+            "has_voice": False,
+            "voice_name": None,
+            "voice_engine": None,
+            "duration_sec": reel_duration,
+            "critic_score": critic_score.model_dump(),
+            "mp4_info": mp4_info,
+            "dry_run": dry_run,
+            "mock": mock,
+        }
+        meta_path.write_text(json.dumps(meta_payload, indent=2), encoding="utf-8")
+
+        db.update_reel(
+            reel_id,
+            status="DRY_RUN" if dry_run else "RENDERED",
+            video_path=str(video_path),
+            cover_path=str(cover_path),
+            voice_name=None,
+            voice_engine=None,
+        )
+
+        if dry_run:
+            if settings.has_telegram:
+                send_telegram_video(
+                    settings,
+                    video_path,
+                    caption=f"[DRY-RUN #{reel_id} | {chosen_pillar}]\n{candidate.hook}\n{candidate.payoff}".strip(),
+                )
+            return {
+                "reel_id": reel_id,
+                "account": settings.account_key,
+                "language": language,
+                "status": "DRY_RUN",
+                "pillar": chosen_pillar,
+                "style_preset": candidate.style_preset,
+                "visual_kind": visual_asset.kind,
+                "visual_source": visual_asset.source,
+                "has_voice": False,
+                "hook": candidate.hook,
+                "payoff": candidate.payoff,
+                "critic_score": critic_score.overall_score,
+                "audio_source": audio_track.source,
+                "audio_id": audio_track.audio_id,
+                "audio_title": audio_track.title,
+                "audio_artist": audio_track.artist,
+                "audio_start_sec": audio_track.start_sec,
+                "audio_lyric_snippet": audio_track.lyric_snippet,
+                "audio_preview_link": audio_track.preview_link,
+                "video_path": str(video_path),
+                "cover_path": str(cover_path),
+                "meta_path": str(meta_path),
+                "mp4_info": mp4_info,
+            }
+
+        # 6. Ephemeral R2 Upload + Instagram Graph API Publish
+        media_id, _container_id, published_as_trial, permalink = _upload_and_publish_reel(
+            settings,
+            db,
+            reel_id=reel_id,
+            video_path=video_path,
+            cover_path=cover_path,
+            full_caption=full_caption,
+            use_trial=use_trial,
+            audio_id=audio_track.audio_id,
+            audio_source=audio_track.source,
+            use_native_ig_audio=use_native_ig_audio,
+        )
+
+        send_telegram_message(
+            settings,
+            f"[{settings.account_key.upper()}] Published Reel #{reel_id} ({chosen_pillar}, trial={published_as_trial})\n"
+            f"Quote: {candidate.hook}\n"
+            f"Audio: {audio_track.title}\n"
+            f"Link: {permalink or media_id}",
+        )
+        return {
+            "reel_id": reel_id,
+            "status": "PUBLISHED",
+            "is_trial": published_as_trial,
+            "pillar": chosen_pillar,
+            "ig_media_id": media_id,
+            "permalink": permalink,
+            "audio_id": audio_track.audio_id,
+            "audio_title": audio_track.title,
+            "video_path": str(video_path),
+            "cover_path": str(cover_path),
+            "mp4_info": mp4_info,
+        }
+
+    except Exception as exc:
+        db.update_reel(reel_id, status="FAILED", error_message=str(exc))
+        send_telegram_message(settings, f"[FAILED] Reel #{reel_id} ({chosen_pillar}): {exc}")
+        raise
