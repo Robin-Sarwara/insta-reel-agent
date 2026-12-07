@@ -132,19 +132,26 @@ def test_broll_video_render_and_visual_fallback(tmp_path: Path) -> None:
 
 def test_bundled_editorial_fonts_resolve() -> None:
     from insta_agent.config import STYLE_PRESETS
-    from insta_agent.renderer import _find_font_path
+    from insta_agent.renderer import _find_font_path, _load_font
 
     settings = Settings()
     expected = {
         "dark_minimal": "Poppins-SemiBold.ttf",
         "cinematic_film": "PlayfairDisplay-SemiBold.ttf",
         "midnight_glow": "Lora-SemiBold.ttf",
+        "whisper_minimal": "DMSans-Medium.ttf",
+        "poetic_serif": "EBGaramond-Medium.ttf",
+        "golden_editorial": "Oswald-Medium.ttf",
+        "typewriter_indie": "CourierPrime-Regular.ttf",
+        "diary_handwritten": "Caveat-SemiBold.ttf",
     }
     for preset_name, filename in expected.items():
         role = str(STYLE_PRESETS[preset_name]["font_role"])
         resolved = _find_font_path(settings, role, italic=False)
         assert resolved is not None and resolved.exists()
         assert resolved.name == filename
+        loaded = _load_font(settings, role, size=40, italic=bool(STYLE_PRESETS[preset_name].get("italic", False)))
+        assert loaded is not None
 
 
 def test_two_part_timed_reveal_render(tmp_path: Path) -> None:
@@ -181,3 +188,87 @@ def test_two_part_timed_reveal_render(tmp_path: Path) -> None:
     assert info["video_codec"] == "h264"
     assert info["audio_codec"] == "aac"
     assert 9.5 <= float(info["duration_sec"]) <= 10.5
+
+
+def test_viral_templates_montage_black_drop_and_letterbox(tmp_path: Path) -> None:
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        output_dir=tmp_path / "output",
+        assets_dir=tmp_path / "assets",
+    )
+    settings.ensure_directories()
+    ffmpeg_exe = resolve_ffmpeg_exe(settings)
+
+    clips: list[Path] = []
+    for idx, color in enumerate(("0x1b2b34", "0x2c3e50", "0x4a2c2a")):
+        clip = tmp_path / f"clip_{idx}.mp4"
+        proc = subprocess.run(
+            [
+                ffmpeg_exe,
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                f"color=c={color}:s=720x1280:d=4:r=30",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                str(clip),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode == 0 and clip.exists()
+        clips.append(clip)
+
+    wav_path = tmp_path / "music.wav"
+    generate_ambient_wav(wav_path, pillar="travel", duration_sec=11.0)
+
+    cases = [
+        ("scenic_montage", "poetic_serif", "Kabhi kabhi lagta hai, bas sabse door kahin nikal jaun.", ""),
+        ("black_drop", "golden_editorial", "Cigarettes or Alcohol?", "Pahadon ki subah aur thandi hawa."),
+        ("cinema_letterbox", "typewriter_indie", "Sab theek hai, lekin achha kuch nahi lag raha.", ""),
+    ]
+    for tpl, style, hook_txt, payoff_txt in cases:
+        v_path = tmp_path / f"{tpl}.mp4"
+        c_path = tmp_path / f"{tpl}.png"
+        art = render_reel_video(
+            settings,
+            background_video_paths=clips,
+            hook=hook_txt,
+            payoff=payoff_txt,
+            output_video_path=v_path,
+            output_cover_path=c_path,
+            audio_path=wav_path,
+            style_preset=style,  # type: ignore[arg-type]
+            template=tpl,  # type: ignore[arg-type]
+            language="hi",
+            work_dir=tmp_path / f"_tmp_{tpl}",
+        )
+        assert art.video_path.exists()
+        assert art.cover_path.exists()
+        info = verify_mp4(v_path, settings)
+        assert info["resolution"] == "1080x1920"
+        assert info["video_codec"] == "h264"
+        assert info["audio_codec"] == "aac"
+        assert 10.0 <= float(info["duration_sec"]) <= 11.0
+
+
+def test_adaptive_text_color_bright_and_busy_bg(tmp_path: Path) -> None:
+    from insta_agent.renderer import _choose_adaptive_text_style, _sample_bg_stats
+
+    bright_png = tmp_path / "bright.png"
+    Image.new("RGB", (1080, 1920), (228, 232, 236)).save(bright_png)
+    stats_bright = _sample_bg_stats([bright_png], center_x=525, center_y=860)
+    hook_b, _pf_b, sw_b, _sc_b, scrim_b = _choose_adaptive_text_style(
+        (255, 255, 255, 255), (230, 230, 230, 255), stats_bright
+    )
+    assert hook_b[0] < 40 and hook_b[1] < 40 and hook_b[2] < 40
+    assert sw_b >= 1 and scrim_b == 0
+
+    _hook_c, _pf_c, sw_busy, _sc_busy, scrim_busy = _choose_adaptive_text_style(
+        (244, 241, 234, 255), (220, 216, 206, 255), (92.0, 56.0, (80.0, 90.0, 115.0))
+    )
+    assert sw_busy >= 2 and scrim_busy > 0

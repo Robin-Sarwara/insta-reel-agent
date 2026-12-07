@@ -9,6 +9,7 @@ import re
 import struct
 import subprocess
 import wave
+from difflib import SequenceMatcher
 from pathlib import Path
 
 import httpx
@@ -25,28 +26,282 @@ logger = logging.getLogger(__name__)
 SUPPORTED_LOCAL_EXTS = {".mp3", ".wav", ".m4a", ".aac"}
 
 PILLAR_IG_AUDIO_QUERIES: dict[Pillar, list[str]] = {
-    "love": ["Atif Aslam slowed", "Jo Tum Mere Ho", "Arijit Singh slowed", "Karan Aujla slowed", "Cigarettes After Sex"],
-    "travel": ["Night We Met", "Atif Aslam slowed", "Arijit Singh slowed", "Diljit slowed", "Karan Aujla slowed"],
-    "heartbreak": ["I met her again", "Alfaaz", "Raanjhanaa slowed", "Husn Anuv Jain", "Night We Met", "Cigarettes After Sex"],
-    "betrayal": ["Alfaaz", "I met her again", "Tom Odell Another Love", "Shubh slowed", "Karan Aujla slowed"],
-    "emotional": ["I met her again", "Alfaaz", "Arijit Singh slowed", "Tom Odell Another Love", "Cigarettes After Sex"],
-    "nostalgia": ["Night We Met", "I met her again", "Jo Tum Mere Ho", "Atif Aslam slowed", "Cigarettes After Sex"],
-    "motivational": ["Shubh slowed", "Karan Aujla slowed", "Diljit slowed", "Tom Odell Another Love", "Arijit Singh slowed"],
+    "love": [
+        "Jo Tum Mere Ho Anuv Jain",
+        "Sahiba Aditya Rikhari",
+        "Finding Her Kushagra",
+        "Jhol Maanu",
+        "Paro Aditya Rikhari",
+        "Baarishein Anuv Jain",
+        "Iraaday Abdul Hannan",
+        "O Maahi slowed",
+        "Ve Kamleya slowed",
+        "Tera Fitoor slowed",
+        "Mera Mann Kehne Laga",
+        "Sunsetz Cigarettes After Sex",
+    ],
+    "travel": [
+        "Khaabon Ke Parinday",
+        "Ilahi slowed",
+        "Safarnama slowed",
+        "Sooraj Dooba Hain slowed",
+        "Patakha Guddi slowed",
+        "Phir Se Ud Chala",
+        "Co2 Prateek Kuhad",
+        "Alag Aasmaan Anuv Jain",
+        "Matargashti slowed",
+        "Riptide slowed",
+        "The Night We Met",
+        "Midnight City slowed",
+    ],
+    "heartbreak": [
+        "Choo Lo slowed",
+        "Aaoge Tum Kabhi slowed",
+        "Afsos Anuv Jain",
+        "Tu Hai Kahan AUR",
+        "Bikhra Rovalio",
+        "Phir Le Aya Dil",
+        "Tune Jo Na Kaha",
+        "Shikayat AUR",
+        "Agar Tum Saath Ho slowed",
+        "Another Love Tom Odell",
+        "Past Lives sapientdream",
+        "Heather Conan Gray",
+    ],
+    "betrayal": [
+        "Afsos Anuv Jain",
+        "Alfaaz slowed",
+        "I Met Her Again",
+        "No Love Shubh slowed",
+        "Cheques Shubh slowed",
+        "Wishes Hasan Raheem",
+        "Khamoshiyan slowed",
+        "Bewafa Imran Khan slowed",
+        "295 Sidhu slowed",
+        "Regret Sidhu slowed",
+        "Still Rollin slowed",
+        "Another Love Tom Odell",
+    ],
+    "emotional": [
+        "Faasle Aditya Rikhari",
+        "Alag Aasmaan Anuv Jain",
+        "Kasoor Prateek Kuhad",
+        "Cold Mess Prateek Kuhad",
+        "Kahin Toh Hogi Woh",
+        "Khairiyat slowed",
+        "Pehle Bhi Main slowed",
+        "Kun Faya Kun slowed",
+        "I Met Her Again",
+        "je te laisserai des mots",
+        "Snowfall Oneheart",
+        "The Night We Met",
+    ],
+    "nostalgia": [
+        "Kahin Toh Hogi Woh",
+        "Woh Din Chhichhore",
+        "Yaaron KK",
+        "Tera Yaar Hoon Main",
+        "Kasoor Prateek Kuhad",
+        "In Dino slowed",
+        "Purani Jeans",
+        "Masakali slowed",
+        "Night Changes slowed",
+        "The Night We Met",
+        "Co2 Prateek Kuhad",
+        "Safarnama slowed",
+    ],
+    "motivational": [
+        "Kar Har Maidaan Fateh",
+        "Zinda Bhaag Milkha",
+        "Winning Speech Karan Aujla",
+        "Elevated Shubh slowed",
+        "52 Bars Karan Aujla",
+        "King Shit Shubh",
+        "Chak Lein De",
+        "Lakshya slowed",
+        "Unstoppable slowed",
+        "Hall of Fame slowed",
+        "Believer slowed",
+        "Another Love Tom Odell",
+    ],
+    "relatable": [
+        "Choo Lo The Local Train",
+        "Alag Aasmaan Anuv Jain",
+        "Faasle Aditya Rikhari",
+        "Kasoor Prateek Kuhad",
+        "Khaabon Ke Parinday",
+        "Aaoge Tum Kabhi",
+        "Co2 Prateek Kuhad",
+        "Tu Hai Kahan AUR",
+        "Sahiba Aditya Rikhari",
+        "Finding Her Kushagra",
+        "Jhol Maanu",
+        "Apocalypse Cigarettes After Sex",
+        "The Night We Met",
+        "Safarnama slowed",
+    ],
 }
 
 _JUNK_IG_AUDIO_RE = re.compile(
     r"\b(remix|dnb|edm|dj|mashup|techno|trap|phonk|bass\s*boosted|8d|ringtone|status|"
+    r"sped\s*up|nightcore|whatsapp|hip\s*hop|lofi\s*\+?\s*hip|unreleased|beats|vikonthebeat|"
     r"dialogue|podcast|vlog|recipe|tutorial|parody|comedy|funny|karaoke|instrumental|"
     r"type\s*beat|my\s*version|acoustic\s*cover|guitar\s*cover|piano\s*cover|violin\s*cover|"
-    r"flute\s*cover|unplugged\s*cover|solo\s*cover|cover\s*by)\b",
+    r"flute\s*cover|unplugged\s*cover|solo\s*cover|cover\s*by|"
+    r"guitar\s*version|piano\s*version|violin\s*version|flute\s*version|acoustic\s*version)\b",
     re.IGNORECASE,
 )
 
+_KNOWN_ARTIST_PHRASES: tuple[str, ...] = (
+    "arijit singh",
+    "arijitsingh",
+    "atif aslam",
+    "anuv jain",
+    "lord huron",
+    "prateek kuhad",
+    "aditya rikhari",
+    "the local train",
+    "local train",
+    "tom odell",
+    "cigarettes after sex",
+    "karan aujla",
+    "diljit dosanjh",
+    "fahad alfaaz",
+    "hasan raheem",
+    "sidhu moose wala",
+    "abdul hannan",
+    "ap dhillon",
+    "conan gray",
+    "imran khan",
+    "rekha bhardwaj",
+    "shubh",
+    "maanu",
+    "kushagra",
+    "rovalio",
+    "oneheart",
+    "sapientdream",
+    "diljit",
+    "aur",
+    "kk",
+    "bikosmanna",
+    "fleabag",
+)
+
+_KNOWN_ARTIST_TOKENS: set[str] = {
+    tok for phrase in _KNOWN_ARTIST_PHRASES for tok in phrase.split()
+}
+
+_SONG_MODIFIER_WORDS: set[str] = {
+    "the",
+    "a",
+    "slowed",
+    "reverb",
+    "lofi",
+    "edit",
+    "edits",
+    "audio",
+    "song",
+    "songs",
+    "sound",
+    "original",
+    "official",
+    "lyrics",
+    "lyric",
+    "status",
+    "version",
+    "mix",
+    "remix",
+    "encore",
+    "unreleased",
+    "reprise",
+    "acoustic",
+    "x",
+    "feat",
+    "ft",
+    "by",
+    "vikonthebeat",
+}
+
+
+def extract_song_family_key(title: str, artist: str = "") -> str:
+    """Normalize track title into a canonical song-family key (e.g. all Kabira uploads -> 'kabira')."""
+    raw = str(title or "")
+    # Remove bracketed tags like (Encore), (Slowed+Reverb), [slowed], {lofi}
+    raw = re.sub(r"[\(\[\{][^\)\]\}]*[\)\]\}]", " ", raw)
+    raw = re.sub(r"\blo[\s\-]*fi\b", " ", raw, flags=re.IGNORECASE)
+    # Normalize dotted/spaced separators between song & artist into pipe
+    raw = re.sub(r"\s+[\.\-~\|\•/]+\s+", " | ", raw)
+    raw = re.sub(r"[~\|\•/]+", " | ", raw)
+    raw = re.sub(r"[^a-zA-Z0-9\s\|]", " ", raw.lower())
+
+    artist_tokens = {
+        tok
+        for tok in re.sub(r"[^a-z0-9\s]", " ", str(artist or "").lower()).split()
+        if len(tok) >= 2
+    }
+
+    best_segment_words: list[str] = []
+    for seg in raw.split("|"):
+        seg_clean = " ".join(seg.split())
+        if not seg_clean or seg_clean in _KNOWN_ARTIST_PHRASES:
+            continue
+        words = seg_clean.split()
+        # Drop pure artist segments or modifier words; preserve artist tokens only if nothing else exists
+        filtered = [
+            w for w in words
+            if w not in _SONG_MODIFIER_WORDS
+            and w not in artist_tokens
+            and w not in _KNOWN_ARTIST_TOKENS
+        ]
+        if filtered:
+            best_segment_words = filtered
+            break
+
+    if not best_segment_words:
+        all_words = re.sub(r"[^a-z0-9\s]", " ", raw.replace("|", " ")).split()
+        best_segment_words = [
+            w for w in all_words
+            if w not in _SONG_MODIFIER_WORDS and w not in artist_tokens
+        ]
+    return " ".join(best_segment_words[:3])
+
+
+def _matches_song_family(song_key: str, blocked_keys: set[str]) -> bool:
+    """Return True if `song_key` belongs to the same song family as any key in `blocked_keys`."""
+    if not song_key or not blocked_keys:
+        return False
+    if song_key in blocked_keys:
+        return True
+    first_tok = song_key.split()[0]
+    for blocked in blocked_keys:
+        if not blocked:
+            continue
+        if len(blocked) >= 4 and len(song_key) >= 4:
+            if song_key.startswith(blocked + " ") or blocked.startswith(song_key + " "):
+                return True
+        b_first = blocked.split()[0]
+        if len(first_tok) >= 5 and len(b_first) >= 5 and (first_tok.startswith(b_first) or b_first.startswith(first_tok)):
+            if len(song_key.split()) == 1 or len(blocked.split()) == 1:
+                return True
+        if len(song_key) >= 7 and len(blocked) >= 7 and SequenceMatcher(None, song_key, blocked).ratio() >= 0.86:
+            return True
+    return False
+
 
 def _is_junk_ig_audio_title(title: str, artist: str = "") -> bool:
-    """Return True if track title/artist looks like a remix, amateur cover, or non-song noise."""
+    """Return True if track title/artist looks like a remix, mashup, amateur cover, or non-song noise."""
     combined = f"{title} {artist}".strip()
-    return bool(_JUNK_IG_AUDIO_RE.search(combined))
+    if _JUNK_IG_AUDIO_RE.search(combined):
+        return True
+    # Collapse emojis/symbols so two-song mashups like "Channa mereya 💔 X maine roya 💔" get caught cleanly
+    ascii_title = " ".join(re.sub(r"[^a-zA-Z0-9\s]", " ", str(title or "")).split())
+    if re.search(
+        r"\bx\s+(?!slowed\b|reverb\b|lofi\b|lo\s*fi\b|edit\b|chill\b|ambient\b)[a-z]{3,}",
+        ascii_title,
+        re.IGNORECASE,
+    ):
+        return True
+    return False
 
 
 def slice_audio_preview_clip(
@@ -178,6 +433,16 @@ def generate_ambient_wav(
             ],
             0.84,
             0.015,
+        ),
+        "relatable": (
+            [
+                (87.31, [174.61, 220.00, 261.63, 329.63]),
+                (98.00, [196.00, 246.94, 293.66, 392.00]),
+                (82.41, [164.81, 246.94, 293.66, 392.00]),
+                (110.00, [220.00, 261.63, 329.63, 440.00]),
+            ],
+            0.80,
+            0.006,
         ),
     }
 
@@ -325,6 +590,7 @@ def _discover_trending_vocal_queries(
     language: Language,
     quote_text: str,
     exclude_queries: list[str] | None = None,
+    exclude_song_keys: set[str] | None = None,
     song_taste_profile: dict[str, list[str]] | None = None,
     top_performing_songs: list[dict] | None = None,
 ) -> list[str]:
@@ -332,13 +598,14 @@ def _discover_trending_vocal_queries(
     if not settings.has_gemini:
         return []
     lang_note = (
-        "Hindi, Punjabi, OR English slowed+reverb / soulful viral vocal"
+        "modern Indian Indie (Anuv Jain, Aditya Rikhari, The Local Train, Prateek Kuhad, AUR, Maanu, Kushagra, Abdul Hannan), soulful Hindi/Punjabi slowed+reverb, OR atmospheric English indie viral vocal"
         if language == "hi"
-        else "English indie / acoustic / soulful viral vocal"
+        else "English indie / acoustic / atmospheric viral vocal"
     )
+    avoid_parts = [*(exclude_queries or [])[:8], *sorted(exclude_song_keys or ())[:8]]
     avoid_clause = (
-        f"\nDO NOT repeat any of these already-tried queries: {', '.join(exclude_queries[:12])}."
-        if exclude_queries
+        f"\nDO NOT suggest any of these already-shown/recent songs or variants: {', '.join(avoid_parts)}."
+        if avoid_parts
         else ""
     )
     taste_block = _format_song_taste_context(song_taste_profile, top_performing_songs)
@@ -346,16 +613,15 @@ def _discover_trending_vocal_queries(
         f"Search Google for TOP 5 currently viral/trending Instagram Reels {lang_note} songs whose LYRIC MEANING or deep emotional atmosphere "
         f"fits this '{pillar}' quote: \"{quote_text}\".\n"
         f"{taste_block}"
-        f"REFERENCE RECOGNIZABLE VIRAL SOUNDS (pick genuinely fitting songs in this caliber — never obscure covers):\n"
-        f"- Emotional/Heartbreak/Betrayal: I Met Her Again, Alfaaz, Jo Tum Mere Ho, Husn Anuv Jain, Raanjhanaa slowed, Arijit Singh slowed, Tom Odell Another Love, Night We Met, Cigarettes After Sex\n"
-        f"- Love/Warmth/Nostalgia: Atif Aslam slowed, Jo Tum Mere Ho, Night We Met, Karan Aujla slowed, Cigarettes After Sex\n"
-        f"- Motivation/Attitude/Travel: Shubh slowed, Karan Aujla slowed, Diljit slowed, Night We Met\n"
-        f"STRICT SUBJECT-MATCHING RULES:\n"
+        f"STRICT VARIETY & QUALITY RULES:\n"
+        f"- Return 5 COMPLETELY DIFFERENT SONG TITLES from at least 4 DIFFERENT ARTISTS (never 2 versions of the same song!).\n"
+        f"- Blend modern Indian Indie + soulful Bollywood/Punjabi slowed + viral English Indie when fitting.\n"
         f"- If quote is about mother/parents/home ('maa', 'papa', 'ghar') -> pick ONLY family/home/warm nostalgia songs. NEVER breakup songs!\n"
         f"- If quote is about betrayal/fake people/two-faced loyalty -> pick betrayal/lonely-strength/regret songs.\n"
         f"- If quote is about old friends/school/memories -> pick friendship/memory songs.\n"
-        f"- Format EACH result strictly as 2 to 4 searchable words: 'Song Artist' or 'Artist slowed' or 'Song slowed' "
-        f"(never 1 generic word like 'afsos' or 'sad' which returns junk uploads!).{avoid_clause}\n"
+        f"- If quote is about life exhaustion, wanting peace, solo escape, missing carefree youth, or relatable burnout -> pick soulful indie/acoustic/peaceful slowed songs (e.g. Choo Lo, Alag Aasmaan, Faasle, Kasoor, Khaabon Ke Parinday, Co2, Safarnama, The Night We Met) — avoid loud party tracks or overplayed clichés.{avoid_clause}\n"
+        f"- Format EACH result strictly as 2 to 4 searchable words: 'Song Artist' or 'Song slowed' "
+        f"(never 1 generic word like 'afsos' or 'sad' which returns junk uploads!).\n"
         f"Return ONLY the 5 queries, comma-separated."
     )
     try:
@@ -365,11 +631,13 @@ def _discover_trending_vocal_queries(
             contents=prompt,
             config=types.GenerateContentConfig(
                 tools=[types.Tool(google_search=types.GoogleSearch())],
-                temperature=0.45,
+                temperature=0.55,
             ),
         )
         raw = (res.text or "").strip()
         seen_lower = {q.strip().lower() for q in (exclude_queries or []) if q.strip()}
+        blocked_keys = set(exclude_song_keys or ())
+        seen_new_keys: set[str] = set()
         queries: list[str] = []
         for part in re.split(r"[,\n;|]+", raw):
             clean = re.sub(r"^\d+[\).\s-]+", "", part.strip())
@@ -377,11 +645,16 @@ def _discover_trending_vocal_queries(
             words = clean.split()
             if 1 <= len(words) <= 5 and 3 <= len(clean) <= 38:
                 lower = clean.lower()
+                q_key = extract_song_family_key(clean)
                 if (
                     lower not in {"music", "instrumental", "hindi song", "trending song", "sad song", "love song"}
                     and lower not in seen_lower
+                    and not _matches_song_family(q_key, blocked_keys)
+                    and not _matches_song_family(q_key, seen_new_keys)
                 ):
                     seen_lower.add(lower)
+                    if q_key:
+                        seen_new_keys.add(q_key)
                     queries.append(clean)
             if len(queries) >= 5:
                 break
@@ -429,10 +702,11 @@ Candidate Instagram /ig_audio tracks:
 {chr(10).join(catalog_lines)}
 
 Strict selection rules:
-- STRONGLY PREFER recognizable studio / slowed+reverb Hindi, Punjabi, or English edits matching the quote's mood & subject (and owner's liked style / top-performing songs above when fitting).
+- STRONGLY PREFER recognizable studio / slowed+reverb Indian Indie (Anuv Jain, Aditya Rikhari, Prateek Kuhad, The Local Train, AUR), soulful Hindi/Punjabi, or viral English Indie matching the quote's mood & subject.
+- DIVERSITY REQUIREMENT: Unless user explicitly requested one specific song title above, EVERY track index you return MUST be a DIFFERENT SONG TITLE (never select two versions or uploads of the same song!). Blend Indian Indie + soulful Bollywood/Punjabi + English Indie across your top picks.
 - PREFER 10s–45s viral slowed Reel cuts (they usually start directly on the best chorus line).
 - CRITICAL SUBJECT MATCH: Unless user specifically requested a song title above, do NOT pick romantic/breakup tracks if the quote is about mother/family/maa, betrayal by fake people, friendship, travel, or self-growth.
-- REJECT anything marked remix, DNB, EDM, mashup, amateur cover ("My Version", guitar/piano cover), instrumental loop, or spoken monologue, plus any style consistently skipped by the owner.
+- REJECT anything marked remix, mashup ("X another song"), hip-hop beat edit, sped up, DNB, EDM, amateur cover ("My Version", guitar/piano/violin cover), instrumental loop, or spoken monologue, plus any style consistently skipped by the owner.
 - Prefer tracks with `has_stream=True` and duration >= 8s.
 Return ONLY comma-separated track indices in best-first order (e.g. `4, 1, 7, 2, 0, 5, 3, 6`).
 """
@@ -444,16 +718,30 @@ Return ONLY comma-separated track indices in best-first order (e.g. `4, 1, 7, 2,
             config=types.GenerateContentConfig(temperature=0.2),
         )
         nums = [int(m) for m in re.findall(r"\b\d+\b", res.text or "")]
-        picked: list[AudioTrack] = []
+        gemini_ordered: list[AudioTrack] = []
         seen_idx: set[int] = set()
         for idx in nums:
             if 0 <= idx < len(shortlist) and idx not in seen_idx:
-                picked.append(shortlist[idx])
+                gemini_ordered.append(shortlist[idx])
                 seen_idx.add(idx)
         for idx, tr in enumerate(tracks):
             if idx >= len(shortlist) or idx not in seen_idx:
-                picked.append(tr)
-        return picked
+                gemini_ordered.append(tr)
+        if music_query_override.strip():
+            return gemini_ordered
+        # Enforce 1st-pass diversity: place 1 track per unique song family upfront, duplicates as backups
+        unique_front: list[AudioTrack] = []
+        dup_backups: list[AudioTrack] = []
+        seen_families: set[str] = set()
+        for tr in gemini_ordered:
+            skey = extract_song_family_key(tr.title, tr.artist)
+            if _matches_song_family(skey, seen_families):
+                dup_backups.append(tr)
+            else:
+                if skey:
+                    seen_families.add(skey)
+                unique_front.append(tr)
+        return [*unique_front, *dup_backups]
     except Exception as exc:
         logger.debug("Gemini audio track ranking skipped: %s", exc)
         return tracks
@@ -498,11 +786,11 @@ Evaluate strictly:
 4. has_singing_vocals: True ONLY if a singer or melodic vocal/humming is singing (or iconic emotional humming like 'I met her again' when user explicitly requested that track). False if purely empty beat/piano with zero melody.
 5. is_spoken_monologue: True if it is spoken shayari recitation, podcast talking, vlog narration, comedy dialogue, or ad speech without singing.
 6. is_studio_or_clean_slowed_edit: True ONLY if the audio sounds like a clean commercial release or clean viral slowed+reverb edit (good studio mix, smooth reverb, no heavy phone-mic echo, no clipping distortion).
-7. is_amateur_cover_or_remix: True if it sounds like an amateur bathroom/bedroom karaoke cover, off-key singing, or a fast club/EDM/DNB/DJ bass-boosted remix.
-8. audio_quality_score (1.0 to 10.0): Rate mix clarity, studio polish, and emotional Instagram Reel suitability. Amateur covers or harsh remixes MUST score <= 4.0.
+7. is_amateur_cover_or_remix: True if it sounds like an amateur bathroom/bedroom karaoke cover, off-key singing, a two-song DJ mashup, hip-hop beat remix, or a fast club/EDM/DNB/bass-boosted edit.
+8. audio_quality_score (1.0 to 10.0): Rate mix clarity, studio polish, and emotional Instagram Reel suitability. Amateur covers, two-song mashups, or harsh remixes MUST score <= 4.0.
 9. mood_fit_score (1.0 to 10.0): Strictly score BOTH musical vibe AND `subject_match`. If `subject_match` is False and user didn't explicitly request this song, score MUST be <= 4.0.
 10. best_start_sec: Pick the exact timestamp in seconds (between 0.0 and {max_start}) where the MOST ICONIC, EMOTIONAL, MEMORABLE LINE / CHORUS / HOOK DROP starts (skip long dead intros/silence!). Prefer clean vocal starts; if the iconic line already starts at 0.0s, pick 0.0.
-11. lyric_snippet: Write down the 1-2 lines of sung lyrics heard starting right at best_start_sec (in Romanized Hinglish or English, or brief melodic motif description if wordless vocalizing).
+11. lyric_snippet: TRANSCRIBE ONLY the actual sung words you literally hear in the uploaded audio file starting right at best_start_sec (in Romanized Hinglish or English). NEVER copy, echo, or paraphrase the "Quote on screen" text into lyric_snippet! If only wordless humming/melody is heard, write "(melodic humming)".
 12. approved: Set True ONLY IF `has_singing_vocals` is True, `is_spoken_monologue` is False, `is_amateur_cover_or_remix` is False, `is_studio_or_clean_slowed_edit` is True, `subject_match` is True, `audio_quality_score >= 7.5`, and `mood_fit_score >= 7.5`.
 """
         res = genai_client.models.generate_content(
@@ -550,12 +838,18 @@ def _collect_ig_candidates(
     music_query_override: str = "",
     exclude_audio_ids: set[str] | None = None,
     exclude_queries: list[str] | None = None,
+    exclude_song_keys: set[str] | None = None,
     out_queries: list[str] | None = None,
     song_taste_profile: dict[str, list[str]] | None = None,
     top_performing_songs: list[dict] | None = None,
 ) -> list[AudioTrack]:
     searches: list[tuple[str, str]] = []
     override_clean = music_query_override.strip()
+    recent_titles = db.get_recent_audio_titles(limit=10) if not override_clean else []
+    recent_title_keys = {k for t in recent_titles if (k := extract_song_family_key(t))}
+    explicit_blocked_keys = {k for k in (exclude_song_keys or ()) if k}
+    all_blocked_keys = explicit_blocked_keys | recent_title_keys
+
     if override_clean:
         searches.append(("original_sound", override_clean))
         if "slowed" not in override_clean.lower():
@@ -567,22 +861,31 @@ def _collect_ig_candidates(
             language=language,
             quote_text=quote_text,
             exclude_queries=exclude_queries,
+            exclude_song_keys=all_blocked_keys,
             song_taste_profile=song_taste_profile,
             top_performing_songs=top_performing_songs,
         )
-        fav_queries = list((song_taste_profile or {}).get("favorite_queries", []))[:2]
+        pillar_pool = list(PILLAR_IG_AUDIO_QUERIES.get(pillar, ["Alag Aasmaan Anuv Jain", "Choo Lo The Local Train"]))
+        random.shuffle(pillar_pool)
         seen_q: set[str] = {q.strip().lower() for q in (exclude_queries or []) if q.strip()}
+        seen_q_keys: set[str] = set()
         for raw_q in [
-            *trend_queries,
-            *fav_queries,
-            *PILLAR_IG_AUDIO_QUERIES.get(pillar, ["Arijit Singh slowed", "Atif Aslam slowed"]),
+            *trend_queries[:3],
             music_search_query.strip(),
+            *trend_queries[3:],
+            *pillar_pool,
             mood_hint.strip(),
         ]:
             clean = raw_q.strip()
-            if clean and clean.lower() not in seen_q:
-                seen_q.add(clean.lower())
-                searches.append(("original_sound", clean))
+            if not clean or clean.lower() in seen_q:
+                continue
+            q_key = extract_song_family_key(clean)
+            if _matches_song_family(q_key, all_blocked_keys) or _matches_song_family(q_key, seen_q_keys):
+                continue
+            seen_q.add(clean.lower())
+            if q_key:
+                seen_q_keys.add(q_key)
+            searches.append(("original_sound", clean))
             if len(searches) >= 6:
                 break
 
@@ -590,9 +893,11 @@ def _collect_ig_candidates(
         out_queries.extend(q for _atype, q in searches)
 
     by_id: dict[str, AudioTrack] = {}
+    per_query_tracks: list[list[AudioTrack]] = []
     ig_client = InstagramClient(settings, db=db)
     try:
         for audio_type, q in searches:
+            q_list: list[AudioTrack] = []
             try:
                 fetched = ig_client.fetch_trending_audio(audio_type=audio_type, search_query=q)
                 if fetched:
@@ -605,8 +910,11 @@ def _collect_ig_candidates(
                     existing = by_id.get(tr.audio_id)
                     if existing is None or (tr.download_url and not existing.download_url):
                         by_id[tr.audio_id] = tr
+                    q_list.append(tr)
             except Exception as exc:
                 logger.warning("IG audio query (%s, %r) failed: %s", audio_type, q, exc)
+            if q_list:
+                per_query_tracks.append(q_list)
 
         dl_count = sum(1 for t in by_id.values() if t.download_url)
         if override_clean and dl_count == 0:
@@ -624,31 +932,98 @@ def _collect_ig_candidates(
 
         dl_count = sum(1 for t in by_id.values() if t.download_url)
         if dl_count < 3:
-            supp_q = override_clean or PILLAR_IG_AUDIO_QUERIES.get(pillar, ["Atif Aslam slowed"])[0]
+            supp_q = override_clean or PILLAR_IG_AUDIO_QUERIES.get(pillar, ["Alag Aasmaan Anuv Jain"])[0]
             try:
                 fetched = ig_client.fetch_trending_audio(audio_type="music", search_query=supp_q)
                 if fetched:
                     db.upsert_audio_tracks(fetched)
+                q_supp: list[AudioTrack] = []
                 for tr in fetched:
                     if tr.duration_ms >= 8000 and tr.audio_id not in by_id:
                         if not (exclude_audio_ids and tr.audio_id in exclude_audio_ids):
                             by_id[tr.audio_id] = tr
+                            q_supp.append(tr)
+                if q_supp:
+                    per_query_tracks.append(q_supp)
             except Exception as exc:
                 logger.warning("Supplementary IG music query %r failed: %s", supp_q, exc)
     finally:
         ig_client.close()
 
     recent_ids = db.get_recent_audio_ids(limit=12)
-    tracks = list(by_id.values())
-    fresh_downloadable = [t for t in tracks if t.audio_id not in recent_ids and t.download_url]
-    if not override_clean and len(fresh_downloadable) >= 3:
-        tracks = [t for t in tracks if t.audio_id not in recent_ids]
+    if override_clean:
+        tracks = list(by_id.values())
+        clean_tracks = [t for t in tracks if not _is_junk_ig_audio_title(t.title, t.artist)]
+        if sum(1 for t in clean_tracks if t.download_url) >= 2:
+            tracks = clean_tracks
+        tracks.sort(key=lambda t: (1 if t.download_url else 0), reverse=True)
+        return tracks
 
-    clean_tracks = [t for t in tracks if not _is_junk_ig_audio_title(t.title, t.artist)]
-    if sum(1 for t in clean_tracks if t.download_url) >= 2:
-        tracks = clean_tracks
+    # Non-override mode: cap tracks per query & round-robin interleave so Gemini sees diverse songs
+    def _build_interleaved(
+        *,
+        blocked_keys: set[str],
+        blocked_ids: set[str],
+        drop_junk: bool,
+        max_per_query: int = 2,
+    ) -> list[AudioTrack]:
+        filtered_pools: list[list[AudioTrack]] = []
+        for q_list in per_query_tracks:
+            sorted_q = sorted(q_list, key=lambda t: (1 if t.download_url else 0), reverse=True)
+            accepted_q: list[AudioTrack] = []
+            seen_q_local_keys: dict[str, int] = {}
+            for tr in sorted_q:
+                if tr.audio_id in blocked_ids:
+                    continue
+                if drop_junk and _is_junk_ig_audio_title(tr.title, tr.artist):
+                    continue
+                skey = extract_song_family_key(tr.title, tr.artist)
+                if _matches_song_family(skey, blocked_keys):
+                    continue
+                if skey and seen_q_local_keys.get(skey, 0) >= 1 and len(accepted_q) >= 1:
+                    continue
+                if skey:
+                    seen_q_local_keys[skey] = seen_q_local_keys.get(skey, 0) + 1
+                accepted_q.append(tr)
+                if len(accepted_q) >= max_per_query:
+                    break
+            if accepted_q:
+                filtered_pools.append(accepted_q)
 
-    tracks.sort(key=lambda t: (1 if t.download_url else 0), reverse=True)
+        interleaved: list[AudioTrack] = []
+        seen_tr_ids: set[str] = set()
+        family_counts: dict[str, int] = {}
+        max_len = max((len(p) for p in filtered_pools), default=0)
+        for idx in range(max_len):
+            for pool in filtered_pools:
+                if idx >= len(pool):
+                    continue
+                tr = pool[idx]
+                if tr.audio_id in seen_tr_ids:
+                    continue
+                skey = extract_song_family_key(tr.title, tr.artist)
+                if skey and family_counts.get(skey, 0) >= 2:
+                    continue
+                seen_tr_ids.add(tr.audio_id)
+                if skey:
+                    family_counts[skey] = family_counts.get(skey, 0) + 1
+                interleaved.append(tr)
+        return interleaved
+
+    tracks = _build_interleaved(
+        blocked_keys=all_blocked_keys,
+        blocked_ids=recent_ids,
+        drop_junk=True,
+    )
+    if sum(1 for t in tracks if t.download_url) < 3:
+        # Fallback: relax past-reel memory while keeping explicit current-session exclusions + junk filter
+        tracks = _build_interleaved(
+            blocked_keys=explicit_blocked_keys,
+            blocked_ids=set(),
+            drop_junk=True,
+        )
+    if sum(1 for t in tracks if t.download_url) < 2:
+        tracks = sorted(by_id.values(), key=lambda t: (1 if t.download_url else 0), reverse=True)
     return tracks
 
 
@@ -668,10 +1043,11 @@ def select_audio_candidates(
     max_results: int = 3,
     exclude_audio_ids: set[str] | None = None,
     exclude_queries: list[str] | None = None,
+    exclude_song_keys: set[str] | None = None,
     out_queries: list[str] | None = None,
     target_duration_sec: float = 7.0,
 ) -> list[tuple[AudioTrack, AudioLyricAnalysis]]:
-    """Return top `max_results` downloaded & Gemini-verified IG audio tracks with start timestamps."""
+    """Return top `max_results` distinct, downloaded & Gemini-verified IG audio tracks with chorus timestamps."""
     del trend_brief
     work_dir = temp_dir or (settings.output_dir / "_tmp_audio")
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -684,6 +1060,7 @@ def select_audio_candidates(
     ):
         return []
 
+    has_override = bool(music_query_override.strip())
     song_taste_profile = db.get_song_taste_profile(pillar=pillar, liked_limit=8, disliked_limit=5)
     top_performing_songs = db.get_top_performing_songs(min_reach=50, limit=5)
 
@@ -698,6 +1075,7 @@ def select_audio_candidates(
         music_query_override=music_query_override,
         exclude_audio_ids=exclude_audio_ids,
         exclude_queries=exclude_queries,
+        exclude_song_keys=exclude_song_keys if not has_override else None,
         out_queries=out_queries,
         song_taste_profile=song_taste_profile,
         top_performing_songs=top_performing_songs,
@@ -720,10 +1098,13 @@ def select_audio_candidates(
 
     evaluated: list[tuple[AudioTrack, AudioLyricAnalysis]] = []
     strong_approved = 0
-    has_override = bool(music_query_override.strip())
+    evaluated_good_song_keys: set[str] = set()
 
-    for track in ranked[:8]:
+    for track in ranked[:14]:
         if not track.download_url:
+            continue
+        skey = extract_song_family_key(track.title, track.artist) if not has_override else ""
+        if not has_override and _matches_song_family(skey, evaluated_good_song_keys):
             continue
         dl_path = work_dir / f"ig_audio_{track.audio_id}.mp4"
         local_audio = _download_ig_audio(track.download_url, dl_path)
@@ -756,6 +1137,15 @@ def select_audio_candidates(
         track.start_sec = clamped_start
         track.lyric_snippet = analysis.lyric_snippet.strip()
         evaluated.append((track, analysis))
+
+        is_usable_song = (
+            analysis.has_singing_vocals
+            and not analysis.is_spoken_monologue
+            and not analysis.is_amateur_cover_or_remix
+            and analysis.mood_fit_score >= 7.0
+        )
+        if not has_override and skey and (analysis.approved or is_usable_song):
+            evaluated_good_song_keys.add(skey)
 
         if (
             analysis.approved
@@ -808,7 +1198,23 @@ def select_audio_candidates(
         )
 
     evaluated.sort(key=_sort_key, reverse=True)
-    return evaluated[:max_results]
+    if has_override:
+        return evaluated[:max_results]
+
+    deduped: list[tuple[AudioTrack, AudioLyricAnalysis]] = []
+    chosen_keys: set[str] = set()
+    for tr, an in evaluated:
+        skey = extract_song_family_key(tr.title, tr.artist)
+        if _matches_song_family(skey, chosen_keys):
+            continue
+        if skey:
+            chosen_keys.add(skey)
+        deduped.append((tr, an))
+        if len(deduped) >= max_results:
+            break
+    if not deduped:
+        return evaluated[:max_results]
+    return deduped
 
 
 def select_audio_track(
@@ -824,6 +1230,7 @@ def select_audio_track(
     trend_brief: TrendBrief | None = None,
     temp_dir: Path | None = None,
     mock: bool = False,
+    target_duration_sec: float = 10.5,
 ) -> AudioTrack:
     """Choose a vocal-lyric IG song and locate its best sung chorus start timestamp."""
     work_dir = temp_dir or (settings.output_dir / "_tmp_audio")
@@ -843,6 +1250,7 @@ def select_audio_track(
         temp_dir=work_dir,
         mock=mock,
         max_results=1,
+        target_duration_sec=target_duration_sec,
     )
     if candidates:
         chosen_track, chosen_analysis = candidates[0]
@@ -877,6 +1285,7 @@ def select_audio_track(
                 pillar,
                 chosen,
                 quote_text=quote_text,
+                target_duration_sec=target_duration_sec,
             )
             if analysis and analysis.best_start_sec > 0:
                 local_track.start_sec = round(analysis.best_start_sec, 2)
@@ -903,3 +1312,118 @@ def select_audio_track(
         mood_tags=[pillar, "piano", "ambient"],
         local_path=str(synth_path),
     )
+
+
+def extract_ig_audio_id_from_text(text: str) -> str | None:
+    """Extract numeric Instagram audio_id from a pasted reel/audio URL or bare ID."""
+    raw = str(text or "").strip()
+    if not raw:
+        return None
+    url_match = re.search(r"instagram\.com/(?:reels?/)?audio/(\d{8,22})", raw, re.IGNORECASE)
+    if url_match:
+        return url_match.group(1)
+    if re.fullmatch(r"\d{12,22}", raw):
+        return raw
+    return None
+
+
+def resolve_audio_track_by_id(
+    settings: Settings,
+    db: Database,
+    audio_id: str,
+    pillar: Pillar,
+    *,
+    quote_text: str = "",
+    temp_dir: Path | None = None,
+    target_duration_sec: float = 10.5,
+    custom_start_sec: float | None = None,
+) -> AudioTrack | None:
+    """Fetch a specific Instagram audio_id, download stream, and locate chorus or clamp user timestamp."""
+    if not (settings.enable_native_ig_audio and settings.has_meta and settings.meta_auth_mode == "facebook_login"):
+        return None
+    work_dir = temp_dir or (settings.output_dir / "_tmp_audio")
+    work_dir.mkdir(parents=True, exist_ok=True)
+
+    ig_client = InstagramClient(settings, db=db)
+    try:
+        track = ig_client.fetch_audio_by_id(audio_id)
+    finally:
+        ig_client.close()
+    if track is None or not track.download_url:
+        return None
+
+    db.upsert_audio_tracks([track])
+    local_audio = _download_ig_audio(track.download_url, work_dir / f"ig_audio_{track.audio_id}.mp4")
+    if not local_audio:
+        return None
+    track.local_path = str(local_audio)
+
+    dur_sec = max(track.duration_ms / 1000.0, target_duration_sec)
+    max_start = max(0.0, dur_sec - target_duration_sec)
+    if custom_start_sec is not None and custom_start_sec >= 0.0:
+        track.start_sec = round(min(float(custom_start_sec), max_start), 2)
+    elif settings.has_gemini:
+        analysis = _gemini_analyze_song_segment(
+            settings,
+            track,
+            pillar,
+            local_audio,
+            quote_text=quote_text,
+            music_query_override=track.title,
+            target_duration_sec=target_duration_sec,
+        )
+        if analysis is not None:
+            track.start_sec = round(max(0.0, min(analysis.best_start_sec, max_start)), 2)
+            track.lyric_snippet = analysis.lyric_snippet.strip()
+    return track
+
+
+def _probe_audio_duration_sec(audio_path: Path, settings: Settings | None = None) -> float:
+    try:
+        ffmpeg_exe = resolve_ffmpeg_exe(settings)
+        proc = subprocess.run([ffmpeg_exe, "-i", str(audio_path)], capture_output=True, text=True, check=False)
+        m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", proc.stderr or "")
+        if m:
+            hrs, mins, secs = int(m.group(1)), int(m.group(2)), float(m.group(3))
+            return max(1.0, hrs * 3600 + mins * 60 + secs)
+    except Exception:
+        pass
+    return 30.0
+
+
+def prepare_custom_local_audio(
+    settings: Settings,
+    audio_path: Path,
+    pillar: Pillar,
+    *,
+    quote_text: str = "",
+    title: str = "Custom Audio",
+    target_duration_sec: float = 10.5,
+) -> AudioTrack:
+    """Wrap a user-uploaded Telegram MP3/voice clip as an AudioTrack and detect chorus start if longer."""
+    dur_sec = _probe_audio_duration_sec(audio_path, settings)
+    track = AudioTrack(
+        audio_id=f"tg_audio:{audio_path.stem}",
+        source="local",
+        title=title.strip() or "Custom Uploaded Song",
+        artist="Custom Upload",
+        duration_ms=int(round(dur_sec * 1000)),
+        mood_tags=[pillar, "custom_upload"],
+        local_path=str(audio_path),
+    )
+    if settings.has_gemini and dur_sec > (target_duration_sec + 3.0):
+        analysis = _gemini_analyze_song_segment(
+            settings,
+            track,
+            pillar,
+            audio_path,
+            quote_text=quote_text,
+            music_query_override=track.title,
+            target_duration_sec=target_duration_sec,
+        )
+        if analysis is not None:
+            max_start = max(0.0, dur_sec - target_duration_sec)
+            track.start_sec = round(max(0.0, min(analysis.best_start_sec, max_start)), 2)
+            track.lyric_snippet = analysis.lyric_snippet.strip()
+    return track
+

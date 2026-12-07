@@ -77,8 +77,9 @@ def test_pillar_weights_floor_and_winning_quotes(tmp_path: Path) -> None:
     assert "nostalgia" in ALL_PILLARS
     assert "love" in ALL_PILLARS
     assert "travel" in ALL_PILLARS
+    assert "relatable" in ALL_PILLARS
     initial_weights = db.get_pillar_weights()
-    assert len(initial_weights) == 7
+    assert len(initial_weights) == 8
     weights = db.update_pillar_weights(
         {
             "motivational": 100.0,
@@ -88,6 +89,7 @@ def test_pillar_weights_floor_and_winning_quotes(tmp_path: Path) -> None:
             "love": 0.0,
             "travel": 0.0,
             "betrayal": 0.0,
+            "relatable": 0.0,
         },
         min_floor=0.10,
     )
@@ -232,4 +234,33 @@ def test_song_taste_feedback_cap_and_top_performing_songs(tmp_path: Path) -> Non
     assert len(top_songs) == 2
     assert top_songs[0]["audio_title"] == "I met her again!"
     assert top_songs[0]["likes"] == 95
+
+
+def test_recent_video_ids_last_20_reels_window(tmp_path: Path) -> None:
+    db = Database(tmp_path / "video_hist.db")
+    reel_ids: list[int] = []
+    for i in range(1, 26):
+        rid = db.create_reel(
+            _sample_candidate(f"Quote {i}", ""),
+            _sample_audio(),
+            critic_score=8.5,
+            status="PUBLISHED",
+        )
+        db.record_reel_visual_clips(rid, [f"pixabay:{i}"])
+        reel_ids.append(rid)
+
+    # Mark reel #23 as FAILED -> should be excluded from the last 20 non-failed window
+    db.update_reel(reel_ids[22], status="FAILED", error_message="render failed")
+
+    recent = db.get_recent_video_ids(last_n_reels=20)
+    # Non-failed reels are 1..22, 24, 25 (24 total). Last 20 non-failed are 5..22, 24, 25.
+    assert "pixabay:23" not in recent
+    assert "pixabay:25" in recent
+    assert "pixabay:24" in recent
+    assert "pixabay:5" in recent
+    # Older reels (1..4) naturally recycle once outside the 20-Reel window
+    assert "pixabay:1" not in recent
+    assert "pixabay:4" not in recent
+    assert len(recent) == 20
+
 

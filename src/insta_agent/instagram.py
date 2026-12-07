@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import logging
+import re
 import time
 from typing import Any
 
@@ -11,6 +13,8 @@ import httpx
 from insta_agent.config import Settings
 from insta_agent.db import Database
 from insta_agent.models import AudioTrack, ReelInsights
+
+logger = logging.getLogger(__name__)
 
 
 class InstagramAPIError(RuntimeError):
@@ -96,6 +100,41 @@ class InstagramClient:
                 )
             )
         return tracks
+
+    def fetch_audio_by_id(self, audio_id: str) -> AudioTrack | None:
+        """Fetch metadata and fresh stream URL for a specific Instagram audio_id."""
+        self._require_credentials()
+        if self.settings.meta_auth_mode != "facebook_login":
+            return None
+        clean_id = re.sub(r"\D", "", str(audio_id or "").strip())
+        if len(clean_id) < 8:
+            return None
+        try:
+            data = self._request(
+                "GET",
+                f"{self.base_url}/{clean_id}",
+                params={
+                    "user_id": self.settings.ig_user_id,
+                    "access_token": self.settings.meta_access_token,
+                },
+            )
+            resolved_id = str(data.get("audio_id") or data.get("id") or clean_id).strip()
+            return AudioTrack(
+                audio_id=resolved_id,
+                source="ig_audio",
+                title=str(data.get("title") or f"IG Audio {resolved_id}"),
+                artist=str(data.get("display_artist") or "Unknown"),
+                duration_ms=int(data.get("duration_in_ms") or 0),
+                mood_tags=["custom_pick"],
+                download_url=data.get("download_url"),
+                preview_link=(
+                    str(data.get("on_platform_audio_preview_link") or "").strip()
+                    or f"https://www.instagram.com/reels/audio/{resolved_id}/"
+                ),
+            )
+        except Exception as exc:
+            logger.warning("Direct Meta audio lookup failed for %s: %s", clean_id, exc)
+            return None
 
     # --- Trend Radar: Business Discovery & Hashtag Top Media ---
 

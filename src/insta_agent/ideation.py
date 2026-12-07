@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import difflib
 import logging
+import random
 import re
 from typing import Iterable
 
@@ -20,8 +21,16 @@ from insta_agent.models import (
     Language,
     Pillar,
     QuoteCandidate,
+    ReelTemplate,
     StylePreset,
     TrendBrief,
+)
+
+ALL_TEMPLATES: tuple[ReelTemplate, ...] = (
+    "minimal_single",
+    "scenic_montage",
+    "black_drop",
+    "cinema_letterbox",
 )
 
 logger = logging.getLogger(__name__)
@@ -231,6 +240,21 @@ MOCK_CANDIDATES: dict[Pillar, list[QuoteCandidate]] = {
             style_preset="dark_minimal",
         ),
     ],
+    "relatable": [
+        QuoteCandidate(
+            pillar="relatable",
+            hook="Sometimes you'll never know the value of a moment until it becomes a memory.",
+            payoff="",
+            visual_prompt="Golden hour mountain ridge with drifting mist, clean sky space, zero text",
+            video_search_query="golden hour mountain clouds",
+            music_search_query="night we met",
+            audio_mood="peaceful indie longing",
+            caption="Slow down and breathe today in.",
+            hashtags=["relatable", "peace", "mountains", "deepquotes"],
+            style_preset="poetic_serif",
+            template="scenic_montage",
+        ),
+    ],
 }
 
 MOCK_CANDIDATES_HI: dict[Pillar, list[QuoteCandidate]] = {
@@ -338,6 +362,21 @@ MOCK_CANDIDATES_HI: dict[Pillar, list[QuoteCandidate]] = {
             style_preset="dark_minimal",
         ),
     ],
+    "relatable": [
+        QuoteCandidate(
+            pillar="relatable",
+            hook="Kabhi kabhi lagta hai,\nbas sabse door kahin nikal jaun.",
+            payoff="",
+            visual_prompt="Misty pine mountains and foggy valley road at dawn, clean atmospheric sky, zero text",
+            video_search_query="foggy mountain road mist",
+            music_search_query="i met her again",
+            audio_mood="soulful escape indie lofi",
+            caption="Kisko aaj bas sab kuch chhod ke pahadon mein jaane ka mann kar raha hai? 🏔️",
+            hashtags=["relatable", "hindiquotes", "sukoon", "pahad", "dilkibaat"],
+            style_preset="poetic_serif",
+            template="scenic_montage",
+        ),
+    ],
 }
 
 
@@ -385,6 +424,7 @@ def sanitize_hashtags(tags: Iterable[str], pillar: Pillar, language: Language = 
             "travel": ["travel", "wanderlust", "solotravel"],
             "love": ["love", "lovequotes", "romance"],
             "betrayal": ["betrayal", "realization", "deepquotes"],
+            "relatable": ["relatable", "peace", "deepquotes"],
         },
         "hi": {
             "motivational": ["hindiquotes", "relatablequotes", "mindset", "lifequotes", "selfgrowth"],
@@ -394,6 +434,7 @@ def sanitize_hashtags(tags: Iterable[str], pillar: Pillar, language: Language = 
             "travel": ["hindiquotes", "safar", "dost", "travelindia", "relatablequotes"],
             "love": ["hindiquotes", "dilkibaat", "lovequotes", "relatablequotes", "sukoon"],
             "betrayal": ["hindiquotes", "betrayal", "dilkibaat", "fakelog", "relatablequotes"],
+            "relatable": ["relatable", "hindiquotes", "sukoon", "dilkibaat", "zindagi"],
         },
     }
     defaults = defaults_map[language][pillar]
@@ -492,9 +533,10 @@ def _search_google_quotes(
             "motivational": "quiet self-respect, moving in silence, letting results answer doubters",
             "nostalgia": "old friends drifting apart, missing carefree evening talks, school/college memories",
             "travel": "spontaneous road trips with close friends, escaping to mountains for peace",
+            "relatable": "raw everyday relatable burnout, quiet mountain/sunset escape, ultra-short real life truths ('sab thik hone tak dil hi mar gaya toh', 'bas sabse door kahin nikal jaun')",
         }
         theme_line = (
-            "a balanced MIX of viral everyday Hinglish categories (love, heartbreak, betrayal, emotional, nostalgia, motivational, travel)"
+            "a MIX of 5 'relatable' life-escape/burnout quotes + 5 across other categories (love, heartbreak, betrayal, emotional, nostalgia, motivational, travel)"
             if pillar is None
             else f"'{pillar}' ({pillar_focus_map.get(pillar, PILLAR_CONFIG[pillar]['description'])})"
         )
@@ -547,21 +589,44 @@ def _collect_valid_candidates(
     past_quotes: list[tuple[str, str]],
     language: Language,
     forced_style: StylePreset | None,
+    recent_styles: list[str] | None = None,
+    recent_templates: list[str] | None = None,
 ) -> tuple[list[QuoteCandidate], list[str]]:
-    """Sanitize, validate, and intra-batch deduplicate a list of draft candidates."""
+    """Sanitize, validate, deduplicate, and enforce font/template rotation."""
     valid_candidates: list[QuoteCandidate] = []
     rejection_reasons: list[str] = []
     seen_quotes = list(past_quotes)
+    all_styles = list(STYLE_PRESETS.keys())
+    avoid_styles = set((recent_styles or [])[:2])
+    avoid_templates = set((recent_templates or [])[:2])
+    used_batch_styles: set[str] = set()
+    used_batch_templates: set[str] = set()
+
     for c in raw_candidates:
         if pillar is not None:
             c.pillar = pillar
         elif c.pillar not in ALL_PILLARS:
             c.pillar = "emotional"
         c.hashtags = sanitize_hashtags(c.hashtags, c.pillar, language=language)
+
         if forced_style:
             c.style_preset = forced_style
-        elif c.style_preset not in STYLE_PRESETS:
-            c.style_preset = "dark_minimal"
+        else:
+            preferred_styles = [s for s in all_styles if s not in avoid_styles and s not in used_batch_styles]
+            if not preferred_styles:
+                preferred_styles = [s for s in all_styles if s not in avoid_styles] or all_styles
+            if c.style_preset not in STYLE_PRESETS or c.style_preset in avoid_styles or c.style_preset in used_batch_styles:
+                c.style_preset = random.choice(preferred_styles)  # type: ignore[assignment]
+            used_batch_styles.add(c.style_preset)
+
+        has_split = bool(c.payoff.strip() and not c.payoff.strip().startswith(("—", "-", "~"))) or ("\n" in c.hook.strip())
+        allowed_tpls = list(ALL_TEMPLATES) if has_split else ["minimal_single", "scenic_montage", "cinema_letterbox"]
+        preferred_tpls = [t for t in allowed_tpls if t not in avoid_templates and t not in used_batch_templates]
+        if not preferred_tpls:
+            preferred_tpls = [t for t in allowed_tpls if t not in avoid_templates] or allowed_tpls
+        if c.template not in allowed_tpls or c.template in avoid_templates or c.template in used_batch_templates:
+            c.template = random.choice(preferred_tpls)  # type: ignore[assignment]
+        used_batch_templates.add(c.template)
 
         ok, reason = validate_candidate(c, seen_quotes, language=language)
         if ok:
@@ -594,6 +659,7 @@ def generate_ranked_candidates(
     top_winners = db.get_top_winning_quotes(min_reach=50, limit=5)
     taste_profile = db.get_taste_profile(pillar=pillar, liked_limit=8, disliked_limit=5)
     pillar_weights = db.get_pillar_weights()
+    recent_styles, recent_templates = db.get_recent_styles_and_templates(limit=4)
 
     ctx = google_quotes_context or ""
     prior_feedback = ""
@@ -638,6 +704,8 @@ def generate_ranked_candidates(
             past_quotes=past_quotes,
             language=language,
             forced_style=forced_style,
+            recent_styles=recent_styles,
+            recent_templates=recent_templates,
         )
 
         if not valid_candidates and (mock or not settings.has_gemini):
@@ -851,8 +919,8 @@ def _call_gemini_ideation(
 ) -> list[QuoteCandidate]:
     client = genai.Client(api_key=settings.gemini_api_key)
     pillar_info = PILLAR_CONFIG[pillar] if pillar is not None else {
-        "description": "Balanced MIX across all 7 categories: love, heartbreak, betrayal, emotional, nostalgia, motivational, and travel.",
-        "visual_tone": "moody dawn, rain window at night, warm candlelight, scenic mountain highway, twilight city bokeh",
+        "description": "MIX of 5 raw aesthetic 'relatable' quotes + 5 across love, heartbreak, betrayal, emotional, nostalgia, motivational, and travel.",
+        "visual_tone": "rain-streaked train window dusk, rainy cafe bokeh, solitary bonfire embers, twilight ocean waves, foggy pine forest road, golden rooftop sunset clouds",
         "audio_mood": "soulful Hindi/Punjabi/English lofi vocal",
     }
     recent_lines = [f"- {h.replace(chr(10), ' ')} {p}" for h, p in past_quotes[:25]]
@@ -888,23 +956,27 @@ def _call_gemini_ideation(
 
     if language == "hi":
         taste_examples = (
-            "GOLD-STANDARD TASTE EXAMPLES (make viewers FEEL this & DM it — NEVER copy these verbatim):\n"
-            "FORMAT A — ULTRA-SHORT 1-PUNCH HITS (`payoff = \"\"`, 35–95 chars):\n"
+            "GOLD-STANDARD TASTE EXAMPLES (short, raw, shareable aesthetic Reels — NEVER copy verbatim):\n"
+            "FORMAT A — ULTRA-SHORT 1-LINE RELATABLE/LIFE HITS (`payoff = \"\"`, 20–85 chars, template minimal_single / scenic_montage / cinema_letterbox):\n"
+            "- relatable: \"Sab theek hone tak, dil hi mar gaya toh?\"\n"
+            "- relatable: \"Kabhi kabhi lagta hai, bas sabse door kahin nikal jaun.\"\n"
+            "- relatable: \"Apni kya fikr karein, zinda hain wahi kaafi hai.\"\n"
             "- emotional: \"Sab theek hai, lekin achha kuch nahi lag raha.\"\n"
             "- love: \"Baat agar sukoon ki karu to tera dikh jana hi kaafi hai.\"\n"
-            "- betrayal: \"Aaj samajh aaya, jise apna maana woh kabhi hamare the hi nahi.\"\n"
-            "- love: \"Din bhar ki saari tension khatam ho jaati hai,\\nJab tumse 5 minute baat ho jaati hai.\"\n"
-            "- nostalgia: \"Mere paas zyada dost nahi hain,\\nPar jo ek hai, woh poori duniya ke barabar hai.\"\n\n"
-            "FORMAT B — 2-PART TIMED REVEAL REELS (`hook` at 0s -> `payoff` fades in at 2.4s):\n"
+            "- betrayal: \"Aaj samajh aaya, jise apna maana woh kabhi hamare the hi nahi.\"\n\n"
+            "FORMAT B — 2-PART TIMED REVEAL OR BLACK-SCREEN QUESTION -> SCENIC DROP (`black_drop` / `scenic_montage` / `minimal_single`):\n"
+            "- relatable (black_drop): hook=\"Cigarettes or Alcohol?\" | payoff=\"Pahadon ki subah aur thandi hawa.\"\n"
+            "- relatable (black_drop): hook=\"Log poochte hain sukoon kya hai?\" | payoff=\"Khamoshi aur ek lambi drive.\"\n"
+            "- relatable (minimal_single): hook=\"Kya plan hai aage ka?\" | payoff=\"Bas kahin door sukoon se jeena hai.\"\n"
             "- heartbreak: hook=\"Usse lagta hai mujhe uski yaad nahi aati...\" | payoff=\"Kaise bataun ki din mein ek minute bhi aisa nahi jab woh dimaag mein na ho.\"\n"
             "- betrayal: hook=\"Bharosa toh sab par kiya tha...\" | payoff=\"Par peeth peeche khanzar hamesha apno ke haath mein dekha.\"\n"
-            "- emotional: hook=\"Sabko lagta hai main bahut strong hoon...\" | payoff=\"Bas apna dard kisi ko dikhana nahi aata.\"\n"
-            "- love: hook=\"Poori duniya ke liye busy rehta hoon...\" | payoff=\"Par tumhara ek 'Free ho?' aate hi sab chhod deta hoon.\"\n"
         )
+        rel_n = max(1, num_candidates // 2)
+        mix_n = max(0, num_candidates - rel_n)
         category_mix_rule = (
-            f"- CATEGORY MIX: Spread these candidates across a balanced MIX of love, heartbreak, betrayal, emotional, nostalgia, motivational, and travel (set each item's `pillar` accurately from those 7 names; skew slightly toward high-share feelings: love, betrayal, heartbreak, emotional).{weights_guide}\n"
+            f"- STRICT CATEGORY SPLIT: Generate EXACTLY {rel_n} quotes with `pillar=\"relatable\"` (modeled on the aesthetic escape, burnout, peace & relatable truths in the examples above) AND {mix_n} quotes spread across `love`, `heartbreak`, `betrayal`, `emotional`, `nostalgia`, `travel`, `motivational`.{weights_guide}\n"
             if pillar is None
-            else f"- Keep every candidate focused on pillar '{pillar}'.\n"
+            else f"- Keep EVERY candidate focused 100% on pillar '{pillar}' (and if pillar=='relatable', write all {num_candidates} in that exact aesthetic mountain/escape/life-truth relatable vibe!).\n"
         )
         half_n = max(1, num_candidates // 2)
         lang_rules = (
@@ -946,7 +1018,7 @@ def _call_gemini_ideation(
         if audio_track is not None
         else ""
     )
-    target_label = "MIXED categories (love, heartbreak, betrayal, emotional, nostalgia, motivational, travel)" if pillar is None else f"pillar '{pillar}'"
+    target_label = "MIXED (5 relatable + 5 across love, heartbreak, betrayal, emotional, nostalgia, motivational, travel)" if pillar is None else f"pillar '{pillar}'"
 
     prompt = f"""
 Curate {num_candidates} distinct, emotionally powerful Instagram Quote-Reel concepts (attempt #{attempt}) for {target_label}.
@@ -968,12 +1040,13 @@ Strict rules per candidate:
 {hook_rule_line}
 {payoff_rule_line}
 3. visual_prompt: Detailed 9:16 portrait scene in English matching the quote mood ({pillar_info['visual_tone']}), explicitly asking for clean dark negative space in the center and ZERO text/letters/watermarks.
-4. video_search_query: 2-3 simple English stock-video keywords (e.g. "rain window night", "dark ocean waves", "golden hour sunset", "misty mountain dawn").
+4. video_search_query: 2-3 simple English stock-video keywords matching THIS quote's unique mood — VARY scenes across candidates (e.g. "rain window night", "train window dusk", "bonfire night embers", "ocean sunset waves", "highway headlights night", "foggy forest road", "rooftop clouds sunset", "rainy street bokeh") — DO NOT repeat "mountain" on every quote.
 5. music_search_query: 1-2 simple English keywords to search Instagram Music (/ig_audio) choosing Hindi, Punjabi, OR English vibe that makes the viewer FEEL this quote most deeply (e.g. "lofi hindi song", "punjabi slowed", "billie eilish slowed", "cigarettes after sex", "night changes slowed", "sad piano").
 6. audio_mood: 2-3 word emotional audio mood phrase.
 7. caption: Natural, conversational 1-2 line reflection + low-friction CTA inviting viewers to save, DM a friend/partner, or drop a quick comment/emoji.
 8. hashtags: 4 to 5 surgical, niche-aligned tags (without #; no generic spam like fyp/viral/explorepage).
-9. style_preset: choose one of dark_minimal, cinematic_film, midnight_glow.
+9. style_preset: rotate across ALL 8 presets based on vibe: whisper_minimal, poetic_serif, golden_editorial, typewriter_indie, diary_handwritten, dark_minimal, cinematic_film, midnight_glow (NEVER use the same style for consecutive candidates!).
+10. template: rotate across ALL 4 visual formats: minimal_single, scenic_montage, black_drop (use ONLY with a hook+payoff question->punchline!), cinema_letterbox.
 """
     response = client.models.generate_content(
         model=settings.gemini_text_model,
@@ -1055,3 +1128,133 @@ Candidates:
         ),
     )
     return CriticEvaluation.model_validate_json(response.text)
+
+
+def build_custom_quote_candidate(
+    settings: Settings,
+    db: Database,
+    raw_quote: str,
+    *,
+    pillar: Pillar | None = None,
+    language: Language = "hi",
+    forced_style: StylePreset | None = None,
+    mock: bool = False,
+) -> tuple[QuoteCandidate, CriticScore]:
+    """Turn a user-written custom quote verbatim into a full Reel concept with caption, tags, style, and mood."""
+    text = raw_quote.strip()
+    if "|" in text:
+        left, right = text.split("|", 1)
+        hook = left.strip()
+        payoff = right.strip()
+    elif "\n\n" in text:
+        left, right = text.split("\n\n", 1)
+        hook = left.strip()
+        payoff = right.strip()
+    else:
+        hook = text
+        payoff = ""
+
+    recent_styles, recent_templates = db.get_recent_styles_and_templates(limit=4)
+    avoid_styles = set(recent_styles[:2])
+    avoid_templates = set(recent_templates[:2])
+    preferred_styles = [s for s in STYLE_PRESETS.keys() if s not in avoid_styles] or list(STYLE_PRESETS.keys())
+    has_split = bool(payoff) or ("\n" in hook)
+    allowed_tpls: list[ReelTemplate] = list(ALL_TEMPLATES) if has_split else ["minimal_single", "scenic_montage", "cinema_letterbox"]
+    preferred_tpls = [t for t in allowed_tpls if t not in avoid_templates] or allowed_tpls
+
+    chosen_pillar: Pillar = pillar if pillar in ALL_PILLARS else "relatable"  # type: ignore[assignment]
+    chosen_style: StylePreset = forced_style or random.choice(preferred_styles)  # type: ignore[assignment]
+    chosen_template: ReelTemplate = random.choice(preferred_tpls)
+
+    if not mock and settings.has_gemini:
+        try:
+            client = genai.Client(api_key=settings.gemini_api_key)
+            pillar_rule = (
+                f"Keep `pillar` strictly equal to {pillar!r}."
+                if pillar in ALL_PILLARS
+                else f"Pick the single best matching `pillar` from: {', '.join(ALL_PILLARS)}."
+            )
+            prompt = f"""
+Package this owner-written quote into a complete Instagram Reels production metadata object WITHOUT altering the quote text itself.
+
+Owner's exact hook (0s): {hook!r}
+Owner's exact payoff (2.4s reveal, if any): {payoff!r}
+Language profile: {'Hinglish (English letters only)' if language == 'hi' else 'English'}
+
+Rules:
+1. Return `hook` and `payoff` EXACTLY character-for-character as given above.
+2. {pillar_rule}
+3. `caption`: Write 1–2 natural conversational lines matching the quote's emotion + a low-friction save/DM CTA.
+4. `hashtags`: 4 to 5 niche hashtags without '#'.
+5. `visual_prompt`: Moody 9:16 atmospheric scene prompt matching this exact quote (zero text).
+6. `video_search_query`: 2–3 concise English stock-video keywords matching THIS quote's mood.
+7. `music_search_query`: 2–4 concise words for an Indian Indie / slowed+reverb / English Indie song fitting THIS quote.
+8. `audio_mood`: 2–3 word emotional music mood phrase.
+9. `style_preset`: Choose one from: {', '.join(preferred_styles)}.
+10. `template`: Choose one from: {', '.join(preferred_tpls)}.
+"""
+            res = client.models.generate_content(
+                model=settings.gemini_utility_model,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    response_schema=QuoteCandidate,
+                    temperature=0.45,
+                ),
+            )
+            cand = QuoteCandidate.model_validate_json(res.text)
+            cand.hook = hook
+            cand.payoff = payoff
+            if pillar in ALL_PILLARS:
+                cand.pillar = pillar
+            elif cand.pillar not in ALL_PILLARS:
+                cand.pillar = "relatable"
+            cand.hashtags = sanitize_hashtags(cand.hashtags, cand.pillar, language=language)
+            if forced_style:
+                cand.style_preset = forced_style
+            elif cand.style_preset not in STYLE_PRESETS or cand.style_preset in avoid_styles:
+                cand.style_preset = chosen_style
+            if cand.template not in allowed_tpls or cand.template in avoid_templates:
+                cand.template = chosen_template
+            return cand, CriticScore(
+                candidate_index=0,
+                scroll_stop=9.5,
+                anti_cliche=9.5,
+                shareability=9.5,
+                audio_visual_fit=9.5,
+                overall_score=9.5,
+                reasoning="Custom owner-written quote.",
+                approved=True,
+            )
+        except Exception as exc:
+            logger.warning("Custom quote AI enrichment failed (%s); using clean defaults.", exc)
+
+    fallback_caption = (
+        "Agar yeh line dil tak pahunchi toh save karke rakhna, aur uss ek insaan ko bhejna."
+        if language == "hi"
+        else "Save this for the days you need the reminder."
+    )
+    fallback_tags = sanitize_hashtags(["relatable", "deepthoughts", "hindiquotes" if language == "hi" else "deepquotes"], chosen_pillar, language=language)
+    cand = QuoteCandidate(
+        pillar=chosen_pillar,
+        hook=hook,
+        payoff=payoff,
+        visual_prompt="Moody atmospheric night sky overcast clouds, clean negative space, zero text",
+        video_search_query="rain night window",
+        music_search_query="Alag Aasmaan Anuv Jain",
+        audio_mood="soulful atmospheric indie",
+        caption=fallback_caption,
+        hashtags=fallback_tags,
+        style_preset=chosen_style,
+        template=chosen_template,
+    )
+    return cand, CriticScore(
+        candidate_index=0,
+        scroll_stop=9.5,
+        anti_cliche=9.5,
+        shareability=9.5,
+        audio_visual_fit=9.5,
+        overall_score=9.5,
+        reasoning="Custom owner-written quote.",
+        approved=True,
+    )

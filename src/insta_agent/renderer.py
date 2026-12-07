@@ -8,11 +8,12 @@ import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Sequence
 
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageStat
 
 from insta_agent.config import STYLE_PRESETS, Settings, resolve_ffmpeg_exe
-from insta_agent.models import Language, StylePreset
+from insta_agent.models import Language, ReelTemplate, StylePreset
 
 logger = logging.getLogger(__name__)
 
@@ -20,13 +21,20 @@ REEL_WIDTH = 1080
 REEL_HEIGHT = 1920
 REEL_DURATION_SEC = 6.8
 REEL_REVEAL_DURATION_SEC = 10.0
+REEL_MONTAGE_DURATION_SEC = 10.5
 REEL_FPS = 30
 SAFE_TEXT_MAX_WIDTH = 780  # Leaves horizontal room for IG right-side icons & margins
 DEVANAGARI_RE = re.compile(r"[\u0900-\u097F]")
 
 
-def get_reel_duration_sec(hook: str, payoff: str = "") -> float:
-    """Return 10.0s for 2-part timed reveal Reels and 6.8s for single-block Reels."""
+def get_reel_duration_sec(
+    hook: str,
+    payoff: str = "",
+    template: ReelTemplate = "minimal_single",
+) -> float:
+    """Return 10.5s for montage/drop/letterbox, 10.0s for 2-part reveals, and 6.8s for single-block."""
+    if template in {"scenic_montage", "black_drop", "cinema_letterbox"}:
+        return REEL_MONTAGE_DURATION_SEC
     if _is_reveal_payoff(payoff) and not DEVANAGARI_RE.search(f"{hook} {payoff}"):
         return REEL_REVEAL_DURATION_SEC
     return REEL_DURATION_SEC
@@ -48,6 +56,12 @@ def _find_font_path(settings: Settings, role: str, *, italic: bool = False) -> P
         "lora": ("Lora-SemiBold.ttf", "Lora-SemiBoldItalic.ttf"),
         "poppins": ("Poppins-SemiBold.ttf", "Poppins-SemiBoldItalic.ttf"),
         "sans": ("Poppins-SemiBold.ttf", "Poppins-SemiBoldItalic.ttf"),
+        "dmsans": ("DMSans-Medium.ttf", "DMSans-Medium.ttf"),
+        "garamond": ("EBGaramond-Medium.ttf", "EBGaramond-Italic.ttf"),
+        "oswald": ("Oswald-Medium.ttf", "Oswald-Medium.ttf"),
+        "courier": ("CourierPrime-Regular.ttf", "CourierPrime-Italic.ttf"),
+        "caveat": ("Caveat-SemiBold.ttf", "Caveat-SemiBold.ttf"),
+        "montserrat": ("Montserrat-Medium.ttf", "Montserrat-Medium.ttf"),
     }
     if fonts_dir.exists():
         if norm_role in explicit_map:
@@ -108,7 +122,25 @@ def _load_font(
     font_path = _find_font_path(settings, role, italic=italic)
     if font_path:
         try:
-            return ImageFont.truetype(str(font_path), size=size)
+            font = ImageFont.truetype(str(font_path), size=size)
+            # Ensure Google variable fonts render at crisp Medium/SemiBold rather than Thin/Regular default
+            try:
+                axes = font.get_variation_axes()
+                if axes:
+                    target_w = 580 if "caveat" in role.lower() else 500
+                    vals: list[float] = []
+                    for ax in axes:
+                        tag = ax.get("tag")
+                        mn = float(ax.get("minimum", 400))
+                        mx = float(ax.get("maximum", 700))
+                        if tag == b"wght" or str(ax.get("name", "")).lower() == "weight":
+                            vals.append(max(mn, min(mx, float(target_w))))
+                        else:
+                            vals.append(float(ax.get("default", mn)))
+                    font.set_variation_by_axes(vals)
+            except Exception:
+                pass
+            return font
         except Exception as exc:
             logger.warning("Could not load font %s: %s", font_path, exc)
     return ImageFont.load_default()
@@ -173,6 +205,98 @@ def _wrap_text(
     return lines
 
 
+def _sample_bg_stats(
+    bg_images: Sequence[Path],
+    *,
+    center_x: int = 525,
+    center_y: int = 860,
+) -> tuple[float, float, tuple[float, float, float]]:
+    """Sample mean luminance, busyness std-dev, and RGB behind the quote text box."""
+    if not bg_images:
+        return 70.0, 22.0, (65.0, 68.0, 75.0)
+    lumas: list[float] = []
+    stds: list[float] = []
+    rs: list[float] = []
+    gs: list[float] = []
+    bs: list[float] = []
+    x0 = max(0, center_x - 360)
+    x1 = min(REEL_WIDTH, center_x + 360)
+    y0 = max(0, center_y - 160)
+    y1 = min(REEL_HEIGHT, center_y + 160)
+    for p in bg_images:
+        try:
+            if not p.exists():
+                continue
+            with Image.open(p) as raw:
+                im = raw.convert("RGB")
+                if im.size != (REEL_WIDTH, REEL_HEIGHT):
+                    im = im.resize((REEL_WIDTH, REEL_HEIGHT), Image.Resampling.BILINEAR)
+                crop = im.crop((x0, y0, x1, y1))
+                st = ImageStat.Stat(crop)
+                mr, mg, mb = st.mean[:3]
+                luma = 0.299 * mr + 0.587 * mg + 0.114 * mb
+                luma_std = sum(st.stddev[:3]) / 3.0
+                lumas.append(luma)
+                stds.append(luma_std)
+                rs.append(mr)
+                gs.append(mg)
+                bs.append(mb)
+        except Exception:
+            continue
+    if not lumas:
+        return 70.0, 22.0, (65.0, 68.0, 75.0)
+    n = len(lumas)
+    return (
+        sum(lumas) / n,
+        sum(stds) / n,
+        (sum(rs) / n, sum(gs) / n, sum(bs) / n),
+    )
+
+
+def _choose_adaptive_text_style(
+    base_hook_color: tuple[int, int, int, int],
+    base_payoff_color: tuple[int, int, int, int],
+    bg_stats: tuple[float, float, tuple[float, float, float]] | None,
+) -> tuple[
+    tuple[int, int, int, int],
+    tuple[int, int, int, int],
+    int,
+    tuple[int, int, int, int],
+    int,
+]:
+    """Choose text fill, contrast outline, and soft local scrim from background brightness & clutter."""
+    if bg_stats is None:
+        return base_hook_color, base_payoff_color, 1, (6, 8, 14, 195), 55
+
+    mean_luma, std_luma, (mr, mg, mb) = bg_stats
+    is_base_gold = base_hook_color[0] > 230 and base_hook_color[1] > 185 and base_hook_color[2] < 160
+
+    # 1. Very bright & calm background (fog, snow, bright daylight clouds): switch to dark ink
+    if mean_luma >= 182 and std_luma < 45:
+        return (18, 22, 30, 255), (38, 44, 54, 255), 1, (255, 255, 255, 165), 0
+
+    # 2. High-clutter / busy highlights (city lights, illuminated trees, glittering water): boost contrast
+    if std_luma >= 40:
+        if is_base_gold:
+            hook_c = base_hook_color
+        elif mb > mr + 10:
+            hook_c = (255, 230, 132, 255)
+        else:
+            hook_c = (255, 255, 255, 255)
+        payoff_c = (242, 236, 220, 255)
+        return hook_c, payoff_c, 2, (8, 10, 14, 230), 130
+
+    # 3. Cool twilight / blue dusk scene: warm ivory / soft gold pops nicely
+    if mean_luma < 182 and mb > mr + 15:
+        hook_c = base_hook_color if is_base_gold else (255, 240, 188, 255)
+        payoff_c = (242, 236, 220, 255)
+        return hook_c, payoff_c, 1, (6, 8, 14, 205), 75
+
+    # 4. Warm sunset / dark moody background: crisp white or golden preset with light outline & gentle halo
+    hook_c = base_hook_color if is_base_gold else (255, 255, 255, 255)
+    return hook_c, base_payoff_color, 1, (6, 8, 14, 205), 75
+
+
 def _draw_centered_block(
     canvas: Image.Image,
     text: str,
@@ -183,8 +307,11 @@ def _draw_centered_block(
     max_width: int = SAFE_TEXT_MAX_WIDTH,
     line_spacing: int = 18,
     center_x: int = 515,
+    stroke_width: int = 1,
+    stroke_fill: tuple[int, int, int, int] = (6, 8, 14, 200),
+    local_scrim_alpha: int = 0,
 ) -> int:
-    """Draw word-wrapped text with a soft multi-pass drop shadow; returns bottom Y."""
+    """Draw word-wrapped text with optional tight local scrim, 2-pass shadow, and outline; returns bottom Y."""
     shadow_layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
     sdraw = ImageDraw.Draw(shadow_layer)
     lines = _wrap_text(sdraw, text, font, max_width)
@@ -201,20 +328,45 @@ def _draw_centered_block(
     total_h = sum(line_heights) + line_spacing * max(len(lines) - 1, 0)
     y = center_y - total_h // 2
 
+    if local_scrim_alpha > 0:
+        max_lw = max(line_widths, default=200)
+        scrim = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+        scrim_draw = ImageDraw.Draw(scrim)
+        sx0 = max(0, center_x - max_lw // 2 - 65)
+        sx1 = min(canvas.width, center_x + max_lw // 2 + 65)
+        sy0 = max(0, y - 45)
+        sy1 = min(canvas.height, y + total_h + 45)
+        scrim_draw.ellipse((sx0, sy0, sx1, sy1), fill=(4, 6, 12, int(local_scrim_alpha)))
+        scrim = scrim.filter(ImageFilter.GaussianBlur(radius=42))
+        canvas.alpha_composite(scrim)
+
+    # 2-pass feathered local shadow so text reads crisply over bright skies without darkening the frame
+    halo_layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    hdraw = ImageDraw.Draw(halo_layer)
     cur_y = y
     for line, lw, lh in zip(lines, line_widths, line_heights):
         x = center_x - lw // 2
-        sdraw.text((x, cur_y + 4), line, font=font, fill=(0, 0, 0, 215))
+        hdraw.text((x, cur_y + 2), line, font=font, fill=(0, 0, 0, 185))
+        sdraw.text((x, cur_y + 3), line, font=font, fill=(0, 0, 0, 230))
         cur_y += lh + line_spacing
 
-    shadow_layer = shadow_layer.filter(ImageFilter.GaussianBlur(radius=6))
+    halo_layer = halo_layer.filter(ImageFilter.GaussianBlur(radius=10))
+    shadow_layer = shadow_layer.filter(ImageFilter.GaussianBlur(radius=3))
+    canvas.alpha_composite(halo_layer)
     canvas.alpha_composite(shadow_layer)
 
     fdraw = ImageDraw.Draw(canvas)
     cur_y = y
     for line, lw, lh in zip(lines, line_widths, line_heights):
         x = center_x - lw // 2
-        fdraw.text((x, cur_y), line, font=font, fill=fill)
+        fdraw.text(
+            (x, cur_y),
+            line,
+            font=font,
+            fill=fill,
+            stroke_width=stroke_width,
+            stroke_fill=stroke_fill,
+        )
         cur_y += lh + line_spacing
 
     return y + total_h
@@ -353,6 +505,15 @@ try {{
     return out_png
 
 
+def _resolve_preset_font_size(preset: dict[str, object], text_len: int) -> int:
+    base = int(preset.get("font_size", 42))  # type: ignore[arg-type]
+    if text_len <= 60:
+        return base
+    if text_len <= 125:
+        return max(base - 3, 30)
+    return max(base - 6, 28)
+
+
 def _render_single_quote_overlay(
     settings: Settings,
     quote_text: str,
@@ -360,81 +521,83 @@ def _render_single_quote_overlay(
     out_png: Path,
     *,
     style_preset: StylePreset = "dark_minimal",
-    center_x: int = 515,
+    center_x: int = 525,
+    center_y_override: int | None = None,
     work_dir: Path | None = None,
+    bg_stats: tuple[float, float, tuple[float, float, float]] | None = None,
 ) -> Path:
-    """Render the complete quote + optional author attribution onto one transparent 9:16 PNG."""
+    """Render clean minimal/editorial quote overlay adapted to background brightness & clutter."""
     preset = STYLE_PRESETS.get(style_preset, STYLE_PRESETS["dark_minimal"])
     clean_quote = quote_text.strip()
     clean_author = author_text.strip()
+    y_ratio = float(preset.get("text_y_ratio", 0.46))  # type: ignore[arg-type]
+    default_center_y = center_y_override if center_y_override is not None else int(REEL_HEIGHT * y_ratio)
+
+    hook_fill, payoff_fill, stroke_w, stroke_c, scrim_a = _choose_adaptive_text_style(
+        preset["hook_color"],  # type: ignore[arg-type]
+        preset["payoff_color"],  # type: ignore[arg-type]
+        bg_stats,
+    )
 
     if DEVANAGARI_RE.search(f"{clean_quote} {clean_author}"):
         combined = f"{clean_quote}\n\n{clean_author}" if clean_author else clean_quote
-        font_sz = 50 if len(combined) <= 100 else 44
+        font_sz = 44 if len(combined) <= 100 else 38
         return _render_wpf_text_overlay(
             combined,
             out_png,
             font_size=font_sz,
-            color_rgba=preset["hook_color"],  # type: ignore[arg-type]
-            center_y=930,
+            color_rgba=hook_fill,
+            center_y=default_center_y,
             center_x=center_x,
             work_dir=work_dir or out_png.parent,
         )
 
     canvas = Image.new("RGBA", (REEL_WIDTH, REEL_HEIGHT), (0, 0, 0, 0))
-    # Subtle soft feathered radial scrim behind quote center so text pops cleanly over bright frames
-    scrim = Image.new("RGBA", (REEL_WIDTH, REEL_HEIGHT), (0, 0, 0, 0))
-    scrim_draw = ImageDraw.Draw(scrim)
-    scrim_y = 920 if clean_author else 950
-    scrim_draw.ellipse(
-        (center_x - 450, scrim_y - 310, center_x + 450, scrim_y + 340),
-        fill=(4, 6, 12, 100),
-    )
-    scrim = scrim.filter(ImageFilter.GaussianBlur(radius=95))
-    canvas.alpha_composite(scrim)
-
     font_role = str(preset["font_role"])
-    if len(clean_quote) <= 75:
-        quote_size = 56
-    elif len(clean_quote) <= 135:
-        quote_size = 50
-    else:
-        quote_size = 44
+    italic = bool(preset.get("italic", False))
+    quote_size = _resolve_preset_font_size(preset, len(clean_quote))
+    line_sp = max(14, int(quote_size * 0.40))
 
-    quote_font = _load_font(settings, font_role, size=quote_size, italic=False)
-    quote_center_y = 900 if clean_author else 950
+    quote_font = _load_font(settings, font_role, size=quote_size, italic=italic)
+    quote_center_y = default_center_y - 26 if clean_author else default_center_y
     quote_bottom = _draw_centered_block(
         canvas,
         clean_quote,
         font=quote_font,
-        fill=preset["hook_color"],  # type: ignore[arg-type]
+        fill=hook_fill,
         center_y=quote_center_y,
-        line_spacing=24,
+        line_spacing=line_sp,
         center_x=center_x,
+        stroke_width=stroke_w,
+        stroke_fill=stroke_c,
+        local_scrim_alpha=scrim_a,
     )
 
     if clean_author:
         if preset.get("accent_line"):
             draw = ImageDraw.Draw(canvas)
-            line_y = quote_bottom + 30
-            draw.line([(center_x - 65, line_y), (center_x + 65, line_y)], fill=(255, 255, 255, 130), width=2)
-            author_y = line_y + 52
+            line_y = quote_bottom + 24
+            draw.line([(center_x - 45, line_y), (center_x + 45, line_y)], fill=(255, 255, 255, 130), width=2)
+            author_y = line_y + 44
         else:
-            author_y = quote_bottom + 56
-        author_font = _load_font(settings, font_role, size=36, italic=True)
+            author_y = quote_bottom + 42
+        author_font = _load_font(settings, font_role, size=max(quote_size - 8, 28), italic=True)
         _draw_centered_block(
             canvas,
             clean_author,
             font=author_font,
-            fill=preset["payoff_color"],  # type: ignore[arg-type]
+            fill=payoff_fill,
             center_y=author_y,
             line_spacing=12,
             center_x=center_x,
+            stroke_width=stroke_w,
+            stroke_fill=stroke_c,
+            local_scrim_alpha=0,
         )
     elif preset.get("accent_line"):
         draw = ImageDraw.Draw(canvas)
-        line_y = quote_bottom + 34
-        draw.line([(center_x - 32, line_y), (center_x + 32, line_y)], fill=(255, 255, 255, 115), width=2)
+        line_y = quote_bottom + 26
+        draw.line([(center_x - 28, line_y), (center_x + 28, line_y)], fill=(255, 255, 255, 115), width=2)
 
     out_png.parent.mkdir(parents=True, exist_ok=True)
     canvas.save(out_png, format="PNG")
@@ -469,35 +632,40 @@ def _render_reveal_overlays(
     payoff_png: Path,
     *,
     style_preset: StylePreset = "dark_minimal",
-    center_x: int = 515,
+    center_x: int = 525,
+    center_y_override: int | None = None,
+    bg_stats: tuple[float, float, tuple[float, float, float]] | None = None,
 ) -> tuple[Path, Path]:
-    """Render separate 0s hook PNG and 2.4s reveal payoff PNG centered cleanly together."""
+    """Render separate hook PNG and reveal payoff PNG adapted to background brightness & clutter."""
     preset = STYLE_PRESETS.get(style_preset, STYLE_PRESETS["dark_minimal"])
     clean_hook = hook_text.strip()
     clean_payoff = payoff_text.strip()
 
-    hook_canvas = Image.new("RGBA", (REEL_WIDTH, REEL_HEIGHT), (0, 0, 0, 0))
-    scrim = Image.new("RGBA", (REEL_WIDTH, REEL_HEIGHT), (0, 0, 0, 0))
-    scrim_draw = ImageDraw.Draw(scrim)
-    scrim_draw.ellipse(
-        (center_x - 450, 940 - 330, center_x + 450, 940 + 360),
-        fill=(4, 6, 12, 108),
+    hook_fill, payoff_fill, stroke_w, stroke_c, scrim_a = _choose_adaptive_text_style(
+        preset["hook_color"],  # type: ignore[arg-type]
+        preset["payoff_color"],  # type: ignore[arg-type]
+        bg_stats,
     )
-    scrim = scrim.filter(ImageFilter.GaussianBlur(radius=95))
-    hook_canvas.alpha_composite(scrim)
 
+    hook_canvas = Image.new("RGBA", (REEL_WIDTH, REEL_HEIGHT), (0, 0, 0, 0))
     font_role = str(preset["font_role"])
-    hook_size = 54 if len(clean_hook) <= 75 else (48 if len(clean_hook) <= 135 else 44)
-    payoff_size = max(hook_size - 4, 40)
-    hook_font = _load_font(settings, font_role, size=hook_size, italic=False)
-    payoff_font = _load_font(settings, font_role, size=payoff_size, italic=False)
+    italic = bool(preset.get("italic", False))
+    hook_size = _resolve_preset_font_size(preset, len(clean_hook))
+    payoff_size = max(_resolve_preset_font_size(preset, len(clean_payoff)) - 2, 28)
+    line_sp = max(14, int(hook_size * 0.38))
+
+    hook_font = _load_font(settings, font_role, size=hook_size, italic=italic)
+    payoff_font = _load_font(settings, font_role, size=payoff_size, italic=italic)
+
+    y_ratio = float(preset.get("text_y_ratio", 0.46))  # type: ignore[arg-type]
+    anchor_y = center_y_override if center_y_override is not None else int(REEL_HEIGHT * y_ratio)
 
     probe_draw = ImageDraw.Draw(hook_canvas)
-    hook_h = _measure_block_height(probe_draw, clean_hook, hook_font, SAFE_TEXT_MAX_WIDTH, 22)
-    payoff_h = _measure_block_height(probe_draw, clean_payoff, payoff_font, SAFE_TEXT_MAX_WIDTH, 22)
-    gap = 72
+    hook_h = _measure_block_height(probe_draw, clean_hook, hook_font, SAFE_TEXT_MAX_WIDTH, line_sp)
+    payoff_h = _measure_block_height(probe_draw, clean_payoff, payoff_font, SAFE_TEXT_MAX_WIDTH, line_sp)
+    gap = 56
     total_h = hook_h + gap + payoff_h
-    top_y = max(320, 940 - total_h // 2)
+    top_y = max(300, anchor_y - total_h // 2)
     hook_center_y = top_y + hook_h // 2
     payoff_center_y = top_y + hook_h + gap + payoff_h // 2
 
@@ -505,26 +673,91 @@ def _render_reveal_overlays(
         hook_canvas,
         clean_hook,
         font=hook_font,
-        fill=preset["hook_color"],  # type: ignore[arg-type]
+        fill=hook_fill,
         center_y=hook_center_y,
-        line_spacing=22,
+        line_spacing=line_sp,
         center_x=center_x,
+        stroke_width=stroke_w,
+        stroke_fill=stroke_c,
+        local_scrim_alpha=scrim_a,
     )
     hook_png.parent.mkdir(parents=True, exist_ok=True)
     hook_canvas.save(hook_png, format="PNG")
 
     payoff_canvas = Image.new("RGBA", (REEL_WIDTH, REEL_HEIGHT), (0, 0, 0, 0))
-    pdraw = ImageDraw.Draw(payoff_canvas)
-    line_y = hook_bottom + 32
-    pdraw.line([(center_x - 36, line_y), (center_x + 36, line_y)], fill=(255, 255, 255, 130), width=2)
+    if preset.get("accent_line"):
+        pdraw = ImageDraw.Draw(payoff_canvas)
+        line_y = hook_bottom + 26
+        pdraw.line([(center_x - 32, line_y), (center_x + 32, line_y)], fill=(255, 255, 255, 130), width=2)
     _draw_centered_block(
         payoff_canvas,
         clean_payoff,
         font=payoff_font,
-        fill=preset["payoff_color"],  # type: ignore[arg-type]
+        fill=payoff_fill,
         center_y=payoff_center_y,
-        line_spacing=22,
+        line_spacing=line_sp,
         center_x=center_x,
+        stroke_width=stroke_w,
+        stroke_fill=stroke_c,
+        local_scrim_alpha=scrim_a,
+    )
+    payoff_png.parent.mkdir(parents=True, exist_ok=True)
+    payoff_canvas.save(payoff_png, format="PNG")
+    return hook_png, payoff_png
+
+
+def _render_black_drop_overlays(
+    settings: Settings,
+    hook_text: str,
+    payoff_text: str,
+    hook_png: Path,
+    payoff_png: Path,
+    *,
+    style_preset: StylePreset = "golden_editorial",
+    center_x: int = 525,
+    bg_stats: tuple[float, float, tuple[float, float, float]] | None = None,
+) -> tuple[Path, Path]:
+    """Render Part 1 crisp question PNG (for black screen) & Part 2 punchline PNG (for scenic drop)."""
+    preset = STYLE_PRESETS.get(style_preset, STYLE_PRESETS["golden_editorial"])
+    font_role = str(preset["font_role"])
+    italic = bool(preset.get("italic", False))
+
+    hook_canvas = Image.new("RGBA", (REEL_WIDTH, REEL_HEIGHT), (0, 0, 0, 0))
+    hook_font = _load_font(settings, "garamond", size=44, italic=False)
+    _draw_centered_block(
+        hook_canvas,
+        hook_text.strip(),
+        font=hook_font,
+        fill=(248, 248, 250, 255),
+        center_y=940,
+        line_spacing=18,
+        center_x=REEL_WIDTH // 2,
+        stroke_width=0,
+        local_scrim_alpha=0,
+    )
+    hook_png.parent.mkdir(parents=True, exist_ok=True)
+    hook_canvas.save(hook_png, format="PNG")
+
+    payoff_fill, _pf, stroke_w, stroke_c, scrim_a = _choose_adaptive_text_style(
+        preset["hook_color"],  # type: ignore[arg-type]
+        preset["payoff_color"],  # type: ignore[arg-type]
+        bg_stats,
+    )
+    payoff_canvas = Image.new("RGBA", (REEL_WIDTH, REEL_HEIGHT), (0, 0, 0, 0))
+    payoff_sz = _resolve_preset_font_size(preset, len(payoff_text.strip()))
+    payoff_font = _load_font(settings, font_role, size=payoff_sz, italic=italic)
+    y_ratio = float(preset.get("text_y_ratio", 0.44))  # type: ignore[arg-type]
+    _draw_centered_block(
+        payoff_canvas,
+        payoff_text.strip(),
+        font=payoff_font,
+        fill=payoff_fill,
+        center_y=int(REEL_HEIGHT * min(y_ratio, 0.45)),
+        line_spacing=max(14, int(payoff_sz * 0.36)),
+        center_x=center_x,
+        stroke_width=stroke_w,
+        stroke_fill=stroke_c,
+        local_scrim_alpha=scrim_a,
     )
     payoff_png.parent.mkdir(parents=True, exist_ok=True)
     payoff_canvas.save(payoff_png, format="PNG")
@@ -540,18 +773,41 @@ def render_cover_image(
     language: Language = "en",
     work_dir: Path | None = None,
     author: str = "",
+    template: ReelTemplate = "minimal_single",
+    bg_stats: tuple[float, float, tuple[float, float, float]] | None = None,
 ) -> Path:
-    """Render a crisp 1080x1920 grid cover featuring the complete quote + optional author/reveal centered."""
+    """Render a crisp 1080x1920 grid cover matching the reel's typography and framing."""
     del language
     preset = STYLE_PRESETS.get(style_preset, STYLE_PRESETS["dark_minimal"])
-    bg = Image.open(background_path).convert("RGBA")
-    if bg.size != (REEL_WIDTH, REEL_HEIGHT):
-        bg = bg.resize((REEL_WIDTH, REEL_HEIGHT), Image.Resampling.LANCZOS)
+    src = Image.open(background_path).convert("RGBA")
+    if src.size != (REEL_WIDTH, REEL_HEIGHT):
+        src = src.resize((REEL_WIDTH, REEL_HEIGHT), Image.Resampling.LANCZOS)
 
-    tint = Image.new("RGBA", bg.size, preset["overlay_tint"])  # type: ignore[arg-type]
-    bg = Image.alpha_composite(bg, tint)
+    if template == "cinema_letterbox":
+        bg = Image.new("RGBA", (REEL_WIDTH, REEL_HEIGHT), (0, 0, 0, 255))
+        win_w, win_h = REEL_WIDTH, 680
+        cw = win_w
+        ch = int(src.height * (win_w / src.width))
+        resized = src.resize((cw, ch), Image.Resampling.LANCZOS)
+        top = max((ch - win_h) // 2, 0)
+        window_img = resized.crop((0, top, win_w, top + win_h))
+        tint = Image.new("RGBA", window_img.size, preset["overlay_tint"])  # type: ignore[arg-type]
+        window_img = Image.alpha_composite(window_img, tint)
+        bg.paste(window_img, (0, 620))
+    else:
+        tint = Image.new("RGBA", src.size, preset["overlay_tint"])  # type: ignore[arg-type]
+        bg = Image.alpha_composite(src, tint)
 
     tmp_dir = work_dir or cover_path.parent
+    center_override = 1435 if template == "cinema_letterbox" else None
+    y_ratio = float(preset.get("text_y_ratio", 0.46))  # type: ignore[arg-type]
+    sample_y = center_override if center_override is not None else int(REEL_HEIGHT * y_ratio)
+    effective_stats = (
+        (10.0, 2.0, (8.0, 8.0, 10.0))
+        if template == "cinema_letterbox"
+        else (bg_stats or _sample_bg_stats([background_path], center_x=REEL_WIDTH // 2, center_y=sample_y))
+    )
+
     if _is_reveal_payoff(author) and not DEVANAGARI_RE.search(f"{hook} {author}"):
         cover_hook_ov = tmp_dir / "_cover_hook_overlay.png"
         cover_payoff_ov = tmp_dir / "_cover_payoff_overlay.png"
@@ -563,6 +819,8 @@ def render_cover_image(
             cover_payoff_ov,
             style_preset=style_preset,
             center_x=REEL_WIDTH // 2,
+            center_y_override=center_override,
+            bg_stats=effective_stats,
         )
         bg = Image.alpha_composite(bg, Image.open(cover_hook_ov).convert("RGBA"))
         bg = Image.alpha_composite(bg, Image.open(cover_payoff_ov).convert("RGBA"))
@@ -575,7 +833,9 @@ def render_cover_image(
             cover_overlay,
             style_preset=style_preset,
             center_x=REEL_WIDTH // 2,
+            center_y_override=center_override,
             work_dir=tmp_dir,
+            bg_stats=effective_stats,
         )
         bg = Image.alpha_composite(bg, Image.open(cover_overlay).convert("RGBA"))
     cover_path.parent.mkdir(parents=True, exist_ok=True)
@@ -625,11 +885,65 @@ def _probe_audio_duration_sec(ffmpeg_exe: str, audio_path: Path) -> float:
     return int(h) * 3600 + int(m) * 60 + float(s)
 
 
+def _build_bg_stage(
+    ffmpeg_exe: str,
+    *,
+    video_clips: list[Path],
+    bg_2x_path: Path | None,
+    target_w: int,
+    target_h: int,
+    stage_dur: float,
+    start_input_idx: int,
+    label: str,
+) -> tuple[list[str], str, int, str]:
+    """Build normalized FFmpeg background inputs and filter string for 1+ video clips or static image."""
+    out_label = f"{label}_bg"
+    if video_clips:
+        k = len(video_clips)
+        seg_dur = round(stage_dur / k, 3)
+        input_args: list[str] = []
+        filter_parts: list[str] = []
+        for idx, clip in enumerate(video_clips):
+            clip_dur = _probe_audio_duration_sec(ffmpeg_exe, clip)
+            seek_arg = ["-ss", "0.5"] if clip_dur > (seg_dur + 1.0) else []
+            seg_t = round(seg_dur + 0.15, 3) if idx == k - 1 else seg_dur
+            input_args.extend(["-stream_loop", "-1", *seek_arg, "-t", f"{seg_t:.3f}", "-i", str(clip)])
+            in_idx = start_input_idx + idx
+            filter_parts.append(
+                f"[{in_idx}:v]scale={target_w}:{target_h}:force_original_aspect_ratio=increase,"
+                f"crop={target_w}:{target_h},setsar=1,fps={REEL_FPS},"
+                f"eq=brightness=-0.04:contrast=1.08:saturation=1.06,vignette=PI/6.0,format=rgba[{label}_c{idx}];"
+            )
+        if k > 1:
+            concat_ins = "".join(f"[{label}_c{i}]" for i in range(k))
+            filter_parts.append(
+                f"{concat_ins}concat=n={k}:v=1:a=0,trim=duration={stage_dur:.3f},setpts=PTS-STARTPTS[{out_label}];"
+            )
+        else:
+            filter_parts.append(
+                f"[{label}_c0]trim=duration={stage_dur:.3f},setpts=PTS-STARTPTS[{out_label}];"
+            )
+        return input_args, "".join(filter_parts), start_input_idx + k, out_label
+
+    assert bg_2x_path is not None
+    frames_cnt = max(1, int(round(stage_dur * REEL_FPS)))
+    z_step = round(0.15 / frames_cnt, 6)
+    input_args = ["-i", str(bg_2x_path)]
+    filter_str = (
+        f"[{start_input_idx}:v]zoompan=z='min(zoom+{z_step},1.15)':"
+        f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
+        f"d={frames_cnt}:s={target_w}x{target_h}:fps={REEL_FPS},"
+        f"vignette=PI/5.5,format=rgba[{out_label}];"
+    )
+    return input_args, filter_str, start_input_idx + 1, out_label
+
+
 def render_reel_video(
     settings: Settings,
     *,
     background_path: Path | None = None,
     background_video_path: Path | None = None,
+    background_video_paths: Sequence[Path] | None = None,
     hook: str,
     payoff: str = "",
     output_video_path: Path,
@@ -640,127 +954,234 @@ def render_reel_video(
     fade_in_start: float = 0.25,
     duration_sec: float | None = None,
     style_preset: StylePreset = "dark_minimal",
+    template: ReelTemplate = "minimal_single",
     language: Language = "en",
     work_dir: Path | None = None,
 ) -> RenderArtifacts:
-    """Assemble a 1080x1920 30fps H.264/AAC MP4 Reel showing the complete quote all at once (or 2-part 10s reveal)."""
-    if background_path is None and background_video_path is None:
-        raise ValueError("Either background_path or background_video_path must be provided.")
+    """Assemble a 1080x1920 30fps H.264/AAC MP4 Reel using 4 viral templates & multi-clip video."""
+    video_clips: list[Path] = (
+        [Path(p) for p in background_video_paths if p]
+        if background_video_paths
+        else ([background_video_path] if background_video_path is not None else [])
+    )
+    if background_path is None and not video_clips:
+        raise ValueError("Either background_path or background_video_path(s) must be provided.")
 
     resolved_duration = (
-        float(duration_sec) if duration_sec is not None else get_reel_duration_sec(hook, payoff)
+        float(duration_sec)
+        if duration_sec is not None
+        else get_reel_duration_sec(hook, payoff, template=template)
     )
     output_video_path.parent.mkdir(parents=True, exist_ok=True)
     tmp = work_dir or (output_video_path.parent / "_render_tmp")
     tmp.mkdir(parents=True, exist_ok=True)
 
-    frames = int(round(resolved_duration * REEL_FPS))
-    zoom_step = round(0.15 / max(frames, 1), 6)
     fade_out_start = round(max(resolved_duration - 0.9, 0.5), 2)
-
     ffmpeg_exe = resolve_ffmpeg_exe(settings)
 
-    # 1. Background prep + Grid Cover
-    if background_video_path is not None:
-        cover_base = tmp / "video_cover_frame.png"
-        _extract_video_cover_frame(ffmpeg_exe, background_video_path, cover_base)
-        render_cover_image(
-            settings,
-            cover_base,
-            hook,
-            output_cover_path,
-            style_preset,
-            language=language,
-            work_dir=tmp,
-            author=payoff,
-        )
-        bg_input_args = ["-stream_loop", "-1", "-t", str(resolved_duration), "-i", str(background_video_path)]
-        bg_filter = (
-            f"[0:v]scale={REEL_WIDTH}:{REEL_HEIGHT}:force_original_aspect_ratio=increase,"
-            f"crop={REEL_WIDTH}:{REEL_HEIGHT},fps={REEL_FPS},"
-            f"eq=brightness=-0.16:contrast=1.12:saturation=0.82,vignette=PI/4.0,format=rgba[bg];"
-        )
+    # Determine whether black_drop can cleanly split into Part 1 (black screen) & Part 2 (scenic drop)
+    has_ascii_reveal = _is_reveal_payoff(payoff) and not DEVANAGARI_RE.search(f"{hook} {payoff}")
+    active_template: ReelTemplate = template
+    drop_hook = hook.strip()
+    drop_payoff = payoff.strip()
+    if active_template == "black_drop":
+        if has_ascii_reveal:
+            pass
+        elif "\n" in drop_hook and not DEVANAGARI_RE.search(drop_hook):
+            first, rest = drop_hook.split("\n", 1)
+            drop_hook, drop_payoff = first.strip(), rest.strip()
+        else:
+            active_template = "minimal_single"
+
+    # 1. Cover frame prep & background brightness/busyness sampling across up to 3 clips
+    bg_2x_path: Path | None = None
+    sample_frames: list[Path] = []
+    if video_clips:
+        for ci, clip in enumerate(video_clips[:3]):
+            sf = tmp / f"sample_frame_{ci}.png"
+            _extract_video_cover_frame(ffmpeg_exe, clip, sf)
+            sample_frames.append(sf)
+        cover_bg_src = sample_frames[0]
     else:
         assert background_path is not None
         bg_2x_path = tmp / "bg_2x.png"
         _prepare_styled_background(background_path, bg_2x_path, style_preset, upscale_2x=True)
-        render_cover_image(
-            settings,
-            background_path,
-            hook,
-            output_cover_path,
-            style_preset,
-            language=language,
-            work_dir=tmp,
-            author=payoff,
-        )
-        bg_input_args = ["-i", str(bg_2x_path)]
-        bg_filter = (
-            f"[0:v]zoompan=z='min(zoom+{zoom_step},1.15)':"
-            f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
-            f"d={frames}:s={REEL_WIDTH}x{REEL_HEIGHT}:fps={REEL_FPS},"
-            f"vignette=PI/4.5,format=rgba[bg];"
-        )
+        cover_bg_src = background_path
+        sample_frames = [background_path]
 
-    # 2. Single-block or 2-part (0s -> 2.8s in 10s Reel) timed reveal overlay(s)
-    reveal_mode = _is_reveal_payoff(payoff) and not DEVANAGARI_RE.search(f"{hook} {payoff}")
-    if reveal_mode:
-        hook_overlay = tmp / "hook_overlay.png"
-        payoff_overlay = tmp / "payoff_overlay.png"
-        _render_reveal_overlays(
+    preset_cfg = STYLE_PRESETS.get(style_preset, STYLE_PRESETS["dark_minimal"])
+    sample_y = 1435 if active_template == "cinema_letterbox" else int(REEL_HEIGHT * float(preset_cfg.get("text_y_ratio", 0.46)))  # type: ignore[arg-type]
+    bg_stats = (
+        (10.0, 2.0, (8.0, 8.0, 10.0))
+        if active_template == "cinema_letterbox"
+        else _sample_bg_stats(sample_frames, center_x=525, center_y=sample_y)
+    )
+
+    render_cover_image(
+        settings,
+        cover_bg_src,
+        hook,
+        output_cover_path,
+        style_preset,
+        language=language,
+        work_dir=tmp,
+        author=payoff,
+        template=active_template,
+        bg_stats=bg_stats,
+    )
+
+    # 2. Build template-specific background + overlay inputs & filters
+    cmd_inputs: list[str] = []
+    filter_parts: list[str] = []
+
+    if active_template == "black_drop":
+        black_dur = 2.60
+        scene_dur = round(max(resolved_duration - black_dur, 4.0), 3)
+        hook_overlay = tmp / "drop_hook_overlay.png"
+        payoff_overlay = tmp / "drop_payoff_overlay.png"
+        _render_black_drop_overlays(
             settings,
-            hook,
-            payoff,
+            drop_hook,
+            drop_payoff,
             hook_overlay,
             payoff_overlay,
             style_preset=style_preset,
-            center_x=515,
+            center_x=525,
+            bg_stats=bg_stats,
         )
-        overlay_inputs = [
-            "-loop",
-            "1",
-            "-t",
-            str(resolved_duration),
-            "-i",
-            str(hook_overlay),
-            "-loop",
-            "1",
-            "-t",
-            str(resolved_duration),
-            "-i",
-            str(payoff_overlay),
-        ]
-        audio_idx = 3
-        overlay_filter = (
-            f"[1:v]format=rgba,fade=t=in:st={fade_in_start}:d=0.40:alpha=1[qh];"
-            f"[2:v]format=rgba,fade=t=in:st=2.80:d=0.45:alpha=1[qp];"
-            f"[bg][qh]overlay=0:0:shortest=1[bg1];"
-            f"[bg1][qp]overlay=0:0:shortest=1,format=yuv420p[vout];"
+        cmd_inputs.extend(
+            [
+                "-loop",
+                "1",
+                "-t",
+                f"{black_dur:.2f}",
+                "-i",
+                str(hook_overlay),
+                "-loop",
+                "1",
+                "-t",
+                f"{scene_dur:.3f}",
+                "-i",
+                str(payoff_overlay),
+            ]
+        )
+        bg_args, bg_flt, audio_idx, scene_lbl = _build_bg_stage(
+            ffmpeg_exe,
+            video_clips=video_clips,
+            bg_2x_path=bg_2x_path,
+            target_w=REEL_WIDTH,
+            target_h=REEL_HEIGHT,
+            stage_dur=scene_dur,
+            start_input_idx=2,
+            label="bd",
+        )
+        cmd_inputs.extend(bg_args)
+        filter_parts.append(bg_flt)
+        filter_parts.append(
+            f"color=c=black:s={REEL_WIDTH}x{REEL_HEIGHT}:d={black_dur:.2f}:r={REEL_FPS},format=rgba[bd_blk];"
+            f"[0:v]format=rgba,fade=t=in:st=0.20:d=0.35:alpha=1[qh];"
+            f"[bd_blk][qh]overlay=0:0:shortest=1[part1];"
+            f"[1:v]format=rgba,fade=t=in:st=0.18:d=0.40:alpha=1[qp];"
+            f"[{scene_lbl}][qp]overlay=0:0:shortest=1[part2];"
+            f"[part1][part2]concat=n=2:v=1:a=0,trim=duration={resolved_duration:.3f},setpts=PTS-STARTPTS,format=yuv420p[vout];"
         )
     else:
-        quote_overlay = tmp / "quote_overlay.png"
-        _render_single_quote_overlay(
-            settings,
-            hook,
-            payoff,
-            quote_overlay,
-            style_preset=style_preset,
-            center_x=515,
-            work_dir=tmp,
-        )
-        overlay_inputs = ["-loop", "1", "-t", str(resolved_duration), "-i", str(quote_overlay)]
-        audio_idx = 2
-        overlay_filter = (
-            f"[1:v]format=rgba,fade=t=in:st={fade_in_start}:d=0.45:alpha=1[q];"
-            f"[bg][q]overlay=0:0:shortest=1,format=yuv420p[vout];"
-        )
+        if active_template == "cinema_letterbox":
+            bg_args, bg_flt, ov_idx, cine_lbl = _build_bg_stage(
+                ffmpeg_exe,
+                video_clips=video_clips,
+                bg_2x_path=bg_2x_path,
+                target_w=REEL_WIDTH,
+                target_h=680,
+                stage_dur=resolved_duration,
+                start_input_idx=0,
+                label="cin",
+            )
+            cmd_inputs.extend(bg_args)
+            filter_parts.append(bg_flt)
+            filter_parts.append(
+                f"color=c=black:s={REEL_WIDTH}x{REEL_HEIGHT}:d={resolved_duration:.3f}:r={REEL_FPS},format=rgba[base];"
+                f"[base][{cine_lbl}]overlay=0:620:shortest=1[bg];"
+            )
+            center_override = 1435
+        else:
+            bg_args, bg_flt, ov_idx, vid_lbl = _build_bg_stage(
+                ffmpeg_exe,
+                video_clips=video_clips,
+                bg_2x_path=bg_2x_path,
+                target_w=REEL_WIDTH,
+                target_h=REEL_HEIGHT,
+                stage_dur=resolved_duration,
+                start_input_idx=0,
+                label="vid",
+            )
+            cmd_inputs.extend(bg_args)
+            filter_parts.append(bg_flt)
+            filter_parts.append(f"[{vid_lbl}]copy[bg];")
+            center_override = None
+
+        if has_ascii_reveal:
+            hook_overlay = tmp / "hook_overlay.png"
+            payoff_overlay = tmp / "payoff_overlay.png"
+            _render_reveal_overlays(
+                settings,
+                hook,
+                payoff,
+                hook_overlay,
+                payoff_overlay,
+                style_preset=style_preset,
+                center_x=525,
+                center_y_override=center_override,
+                bg_stats=bg_stats,
+            )
+            cmd_inputs.extend(
+                [
+                    "-loop",
+                    "1",
+                    "-t",
+                    str(resolved_duration),
+                    "-i",
+                    str(hook_overlay),
+                    "-loop",
+                    "1",
+                    "-t",
+                    str(resolved_duration),
+                    "-i",
+                    str(payoff_overlay),
+                ]
+            )
+            audio_idx = ov_idx + 2
+            filter_parts.append(
+                f"[{ov_idx}:v]format=rgba,fade=t=in:st={fade_in_start}:d=0.40:alpha=1[qh];"
+                f"[{ov_idx + 1}:v]format=rgba,fade=t=in:st=2.80:d=0.45:alpha=1[qp];"
+                f"[bg][qh]overlay=0:0:shortest=1[bg1];"
+                f"[bg1][qp]overlay=0:0:shortest=1,format=yuv420p[vout];"
+            )
+        else:
+            quote_overlay = tmp / "quote_overlay.png"
+            _render_single_quote_overlay(
+                settings,
+                hook,
+                payoff,
+                quote_overlay,
+                style_preset=style_preset,
+                center_x=525,
+                center_y_override=center_override,
+                work_dir=tmp,
+                bg_stats=bg_stats,
+            )
+            cmd_inputs.extend(["-loop", "1", "-t", str(resolved_duration), "-i", str(quote_overlay)])
+            audio_idx = ov_idx + 1
+            filter_parts.append(
+                f"[{ov_idx}:v]format=rgba,fade=t=in:st={fade_in_start}:d=0.45:alpha=1[q];"
+                f"[bg][q]overlay=0:0:shortest=1,format=yuv420p[vout];"
+            )
 
     # 3. FFmpeg composition + music track + strict Instagram MP4
     cmd: list[str] = [
         ffmpeg_exe,
         "-y",
-        *bg_input_args,
-        *overlay_inputs,
+        *cmd_inputs,
     ]
 
     if use_silent_audio or audio_path is None:
@@ -792,11 +1213,7 @@ def render_reel_video(
             f"afade=t=in:st=0:d=0.35,afade=t=out:st={fade_out_start}:d=0.85[aout]"
         )
 
-    filter_complex = (
-        f"{bg_filter}"
-        f"{overlay_filter}"
-        f"{audio_filter}"
-    )
+    filter_complex = "".join(filter_parts) + audio_filter
 
     cmd.extend(
         [

@@ -8,13 +8,27 @@ import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 
-from insta_agent.audio import select_audio_candidates, select_audio_track, slice_audio_preview_clip
+from insta_agent.audio import (
+    extract_song_family_key,
+    prepare_custom_local_audio,
+    resolve_audio_track_by_id,
+    select_audio_candidates,
+    select_audio_track,
+    slice_audio_preview_clip,
+)
 from insta_agent.config import Settings
 from insta_agent.db import Database
-from insta_agent.ideation import format_caption, generate_ranked_candidates, generate_winning_quote, sanitize_hashtags
+from insta_agent.ideation import (
+    build_custom_quote_candidate,
+    format_caption,
+    generate_ranked_candidates,
+    generate_winning_quote,
+    sanitize_hashtags,
+)
 from insta_agent.instagram import InstagramAPIError, InstagramClient
-from insta_agent.models import AudioLyricAnalysis, AudioTrack, Pillar, StylePreset
+from insta_agent.models import AudioLyricAnalysis, AudioTrack, Pillar, ReelTemplate, StylePreset
 from insta_agent.notifier import (
+    request_telegram_category_selection,
     request_telegram_quote_selection,
     request_telegram_song_selection,
     send_telegram_message,
@@ -208,6 +222,7 @@ def run_reel_pipeline(
     *,
     pillar: Pillar | None = None,
     style_preset: StylePreset | None = None,
+    template: ReelTemplate | None = None,
     dry_run: bool = True,
     mock: bool = False,
     is_trial: bool | None = None,
@@ -234,64 +249,108 @@ def run_reel_pipeline(
     else:
         brief_id, trend_brief = build_daily_trend_brief(settings, db, mock=mock)
 
-    # 2. Google-grounded quote retrieval + Critic Gate (or 10-Quote Mixed Telegram Picker)
+    # 2. Telegram Category Picker FIRST (if interactive & not forced via --pillar) -> 10 Quotes Picker
     if use_picker:
         timeout = (
             approval_timeout_sec
             if approval_timeout_sec is not None
             else settings.telegram_approval_timeout_sec
         )
+        selected_pillar = pillar
+        chosen_pair = None
+        if selected_pillar is None:
+            cat_action, cat_val = request_telegram_category_selection(
+                settings,
+                timeout_sec=min(timeout, settings.telegram_category_timeout_sec),
+            )
+            if cat_action == "custom" and isinstance(cat_val, str) and cat_val.strip():
+                custom_cand, custom_score = build_custom_quote_candidate(
+                    settings,
+                    db,
+                    cat_val,
+                    pillar=None,
+                    language=language,
+                    forced_style=style_preset,
+                    mock=mock,
+                )
+                chosen_pair = (custom_cand, custom_score)
+                db.record_taste_feedback(custom_cand.pillar, custom_cand.hook, custom_cand.payoff, liked=True)
+                send_telegram_message(
+                    settings,
+                    f"✅ Custom quote ready [{custom_cand.pillar}]! Moving to song selection...",
+                )
+            else:
+                selected_pillar = cat_val  # type: ignore[assignment]
+
         max_rounds = max(1, settings.telegram_approval_max_rounds)
         google_ctx: str | None = None
         excluded: list[tuple[str, str]] = []
-        chosen_pair = None
-        for round_num in range(1, max_rounds + 1):
-            google_ctx, ranked = generate_ranked_candidates(
-                settings,
-                db,
-                pillar=pillar,
-                trend_brief=trend_brief,
-                audio_track=None,
-                language=language,
-                forced_style=style_preset,
-                mock=mock,
-                num_candidates=10,
-                extra_excluded_quotes=excluded,
-                google_quotes_context=google_ctx,
-            )
-            action, picked_idx = request_telegram_quote_selection(
-                settings,
-                pillar or "mixed",
-                ranked,
-                round_num=round_num,
-                max_rounds=max_rounds,
-                timeout_sec=timeout,
-            )
-            if action == "more" and round_num < max_rounds:
-                for c, _s in ranked:
-                    excluded.append((c.hook, c.payoff))
-                    db.record_taste_feedback(c.pillar, c.hook, c.payoff, liked=False)
-                continue
-            safe_idx = max(0, min(picked_idx, len(ranked) - 1))
-            chosen_pair = ranked[safe_idx]
-            if action == "pick":
-                picked_cand = chosen_pair[0]
-                db.record_taste_feedback(picked_cand.pillar, picked_cand.hook, picked_cand.payoff, liked=True)
-                has_ig_song_picker = (
-                    settings.enable_native_ig_audio
-                    and settings.has_meta
-                    and settings.meta_auth_mode == "facebook_login"
-                )
-                status_note = (
-                    "🎧 Searching top trending IG songs & slicing 7s previews for you to listen..."
-                    if has_ig_song_picker
-                    else "🎬 Matching song & rendering your Reel..."
-                )
-                send_telegram_message(
+        if chosen_pair is None:
+            for round_num in range(1, max_rounds + 1):
+                google_ctx, ranked = generate_ranked_candidates(
                     settings,
-                    f"✅ Picked #{safe_idx + 1} [{picked_cand.pillar}]! {status_note}",
+                    db,
+                    pillar=selected_pillar,
+                    trend_brief=trend_brief,
+                    audio_track=None,
+                    language=language,
+                    forced_style=style_preset,
+                    mock=mock,
+                    num_candidates=10,
+                    extra_excluded_quotes=excluded,
+                    google_quotes_context=google_ctx,
                 )
-            break
+                action, picked_val = request_telegram_quote_selection(
+                    settings,
+                    selected_pillar or "mixed",
+                    ranked,
+                    round_num=round_num,
+                    max_rounds=max_rounds,
+                    timeout_sec=timeout,
+                )
+                if action == "more" and round_num < max_rounds:
+                    for c, _s in ranked:
+                        excluded.append((c.hook, c.payoff))
+                        db.record_taste_feedback(c.pillar, c.hook, c.payoff, liked=False)
+                    continue
+                if action == "custom" and isinstance(picked_val, str) and picked_val.strip():
+                    custom_cand, custom_score = build_custom_quote_candidate(
+                        settings,
+                        db,
+                        picked_val,
+                        pillar=selected_pillar,
+                        language=language,
+                        forced_style=style_preset,
+                        mock=mock,
+                    )
+                    chosen_pair = (custom_cand, custom_score)
+                    db.record_taste_feedback(custom_cand.pillar, custom_cand.hook, custom_cand.payoff, liked=True)
+                    send_telegram_message(
+                        settings,
+                        f"✅ Custom quote ready [{custom_cand.pillar}]! Moving to song selection...",
+                    )
+                    break
+                picked_idx = int(picked_val) if isinstance(picked_val, int) else 0
+                safe_idx = max(0, min(picked_idx, len(ranked) - 1))
+                chosen_pair = ranked[safe_idx]
+                if action == "pick":
+                    picked_cand = chosen_pair[0]
+                    db.record_taste_feedback(picked_cand.pillar, picked_cand.hook, picked_cand.payoff, liked=True)
+                    has_ig_song_picker = (
+                        settings.enable_native_ig_audio
+                        and settings.has_meta
+                        and settings.meta_auth_mode == "facebook_login"
+                    )
+                    status_note = (
+                        "🎧 Searching top trending IG songs & slicing 7s previews for you to listen..."
+                        if has_ig_song_picker
+                        else "🎬 Matching song & rendering your Reel..."
+                    )
+                    send_telegram_message(
+                        settings,
+                        f"✅ Picked #{safe_idx + 1} [{picked_cand.pillar}]! {status_note}",
+                    )
+                break
         assert chosen_pair is not None
         candidate, critic_score = chosen_pair
         chosen_pillar = candidate.pillar
@@ -311,11 +370,19 @@ def run_reel_pipeline(
     # 3. Select quote-matched trending Instagram /ig_audio track (playable 3-clip Telegram picker when interactive)
     temp_root = settings.output_dir / "_tmp"
     temp_root.mkdir(parents=True, exist_ok=True)
+    chosen_template: ReelTemplate = template or candidate.template or "minimal_single"
+    candidate.template = chosen_template
+    # Always use multiple changing HD B-roll cuts for every Reel (2 scenic cuts + 2.6s black hook for black_drop; 3 scenic cuts otherwise)
+    clip_count = 2 if chosen_template == "black_drop" else 3
     full_quote_for_audio = f"{candidate.hook} {candidate.payoff}".strip()
     reel_duration = (
         float(duration_sec)
         if duration_sec is not None
-        else get_reel_duration_sec(candidate.hook, candidate.payoff)
+        else (
+            10.5
+            if clip_count >= 2
+            else get_reel_duration_sec(candidate.hook, candidate.payoff, template=chosen_template)
+        )
     )
     audio_track: AudioTrack | None = None
 
@@ -332,6 +399,7 @@ def run_reel_pipeline(
             settings.telegram_audio_timeout_sec,
         )
         seen_audio_ids: set[str] = set()
+        seen_song_keys: set[str] = set()
         used_queries: list[str] = []
         active_override = (music_query or "").strip()
         round_num = 1
@@ -354,6 +422,7 @@ def run_reel_pipeline(
                 max_results=3,
                 exclude_audio_ids=seen_audio_ids if not active_override else None,
                 exclude_queries=used_queries if not active_override else None,
+                exclude_song_keys=seen_song_keys if not active_override else None,
                 out_queries=round_queries,
                 target_duration_sec=reel_duration,
             )
@@ -390,9 +459,71 @@ def run_reel_pipeline(
                 timeout_sec=audio_timeout,
                 search_label=active_override,
                 clip_duration_sec=reel_duration,
+                download_dir=temp_root,
+                initial_search_query=candidate.music_search_query,
             )
+            if song_action == "audio_id" and custom_query.strip():
+                try:
+                    aid_info = json.loads(custom_query)
+                except (ValueError, TypeError):
+                    aid_info = {"audio_id": custom_query.strip(), "start_sec": -1}
+                raw_start = float(aid_info.get("start_sec", -1))
+                resolved = resolve_audio_track_by_id(
+                    settings,
+                    db,
+                    str(aid_info.get("audio_id") or ""),
+                    chosen_pillar,
+                    quote_text=full_quote_for_audio,
+                    temp_dir=temp_root,
+                    target_duration_sec=reel_duration,
+                    custom_start_sec=raw_start if raw_start >= 0 else None,
+                )
+                if resolved is not None:
+                    audio_track = resolved
+                    db.record_song_taste_feedback(
+                        chosen_pillar,
+                        audio_track.audio_id,
+                        audio_track.title,
+                        audio_track.artist,
+                        audio_track.title,
+                        liked=True,
+                    )
+                    send_telegram_message(
+                        settings,
+                        f"🎬 Using IG Song: {audio_track.title} (from {audio_track.start_sec:.1f}s) — rendering your Reel now!",
+                    )
+                    break
+                send_telegram_message(
+                    settings,
+                    "⚠️ Couldn't fetch stream for that Instagram audio ID (it may be region/copyright locked). Pick another song or search below.",
+                )
+                search_hops += 1
+                continue
+            if song_action == "local_audio" and custom_query.strip():
+                local_path = Path(custom_query.strip())
+                if local_path.exists():
+                    audio_track = prepare_custom_local_audio(
+                        settings,
+                        local_path,
+                        chosen_pillar,
+                        quote_text=full_quote_for_audio,
+                        target_duration_sec=reel_duration,
+                    )
+                    send_telegram_message(
+                        settings,
+                        f"🎬 Using uploaded audio (from {audio_track.start_sec:.1f}s) — rendering your Reel now!",
+                    )
+                    break
             if song_action == "more" and round_num < audio_max_rounds:
+                recorded_neg_keys: set[str] = set()
                 for tr, _an, _p in options:
+                    skey = extract_song_family_key(tr.title, tr.artist)
+                    if skey:
+                        seen_song_keys.add(skey)
+                    if skey and skey in recorded_neg_keys:
+                        continue
+                    if skey:
+                        recorded_neg_keys.add(skey)
                     q_tag = active_override or (tr.mood_tags[0] if tr.mood_tags else "")
                     db.record_song_taste_feedback(
                         chosen_pillar,
@@ -444,6 +575,7 @@ def run_reel_pipeline(
             trend_brief=trend_brief,
             temp_dir=temp_root,
             mock=mock,
+            target_duration_sec=reel_duration,
         )
 
     reel_id = db.create_reel(
@@ -464,7 +596,8 @@ def run_reel_pipeline(
     meta_path = reel_dir / "metadata.json"
 
     try:
-        # 4. Acquire 9:16 visual asset (Pixabay/Pexels B-roll, Cloudflare FLUX, Gemini Image, or Imagen)
+        # 4. Acquire multiple real moving HD B-roll clips (or fallback AI image) matched to quote
+        visual_orient = "landscape" if chosen_template == "cinema_letterbox" else "portrait"
         visual_asset = acquire_visual_asset(
             settings,
             prompt=candidate.visual_prompt,
@@ -475,9 +608,15 @@ def run_reel_pipeline(
             mock=mock,
             visual_provider_override=visual_provider,
             video_search_query=candidate.video_search_query,
+            clip_count=clip_count,
+            orientation=visual_orient,
+            quote_text=full_quote_for_audio,
+            audio_mood=f"{audio_track.title} ({candidate.audio_mood})",
         )
+        if visual_asset.clip_ids:
+            db.record_reel_visual_clips(reel_id, visual_asset.clip_ids)
 
-        # 5. Render 1080x1920 MP4 showing the complete quote at once + chorus-synced vocal track
+        # 5. Render 1080x1920 MP4 using chosen template + font preset + chorus-synced audio
         use_native_ig_audio = (
             (not dry_run)
             and (audio_track.source == "ig_audio")
@@ -487,6 +626,7 @@ def run_reel_pipeline(
             settings,
             background_path=visual_asset.path if visual_asset.kind == "image" else None,
             background_video_path=visual_asset.path if visual_asset.kind == "video" else None,
+            background_video_paths=visual_asset.clip_paths if visual_asset.kind == "video" else None,
             hook=candidate.hook,
             payoff=candidate.payoff,
             output_video_path=video_path,
@@ -496,6 +636,7 @@ def run_reel_pipeline(
             audio_start_sec=audio_track.start_sec,
             duration_sec=reel_duration,
             style_preset=candidate.style_preset,
+            template=chosen_template,
             language=language,
             work_dir=reel_dir / "_tmp",
         )
@@ -509,8 +650,11 @@ def run_reel_pipeline(
             "language": language,
             "pillar": chosen_pillar,
             "style_preset": candidate.style_preset,
+            "template": chosen_template,
             "visual_kind": visual_asset.kind,
             "visual_source": visual_asset.source,
+            "visual_clips": len(visual_asset.clip_paths),
+            "visual_clip_ids": list(visual_asset.clip_ids),
             "video_search_query": candidate.video_search_query,
             "music_search_query": candidate.music_search_query,
             "hook": candidate.hook,
@@ -545,7 +689,7 @@ def run_reel_pipeline(
                 send_telegram_video(
                     settings,
                     video_path,
-                    caption=f"[DRY-RUN #{reel_id} | {chosen_pillar}]\n{candidate.hook}\n{candidate.payoff}".strip(),
+                    caption=f"[DRY-RUN #{reel_id} | {chosen_pillar} | {chosen_template} | {candidate.style_preset}]\n{candidate.hook}\n{candidate.payoff}".strip(),
                 )
             return {
                 "reel_id": reel_id,
@@ -554,6 +698,7 @@ def run_reel_pipeline(
                 "status": "DRY_RUN",
                 "pillar": chosen_pillar,
                 "style_preset": candidate.style_preset,
+                "template": chosen_template,
                 "visual_kind": visual_asset.kind,
                 "visual_source": visual_asset.source,
                 "has_voice": False,

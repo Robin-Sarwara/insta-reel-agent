@@ -9,10 +9,20 @@ from typing import Literal
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-PillarName = Literal["motivational", "emotional", "heartbreak", "nostalgia", "travel", "love", "betrayal"]
+PillarName = Literal["motivational", "emotional", "heartbreak", "nostalgia", "travel", "love", "betrayal", "relatable"]
 LanguageName = Literal["en", "hi"]
 AccountKey = Literal["en", "hi"]
-StylePresetName = Literal["dark_minimal", "cinematic_film", "midnight_glow"]
+StylePresetName = Literal[
+    "dark_minimal",
+    "cinematic_film",
+    "midnight_glow",
+    "whisper_minimal",
+    "poetic_serif",
+    "golden_editorial",
+    "typewriter_indie",
+    "diary_handwritten",
+]
+ReelTemplateName = Literal["minimal_single", "scenic_montage", "black_drop", "cinema_letterbox"]
 
 PILLAR_CONFIG: dict[str, dict[str, str]] = {
     "motivational": {
@@ -78,12 +88,25 @@ PILLAR_CONFIG: dict[str, dict[str, str]] = {
         "visual_tone": "dark rainy city crossing at midnight, cold neon reflections on wet asphalt, solitary moody shadows",
         "audio_mood": "dark betrayal realization lofi vocal",
     },
+    "relatable": {
+        "schedule_time": "15:15",
+        "description": (
+            "Raw everyday relatable life truths, quiet burnout, missing carefree peace, escaping to the mountains, "
+            "and late-night introspection (e.g. 'Sit and stare?', 'Sab thik hone tak dil hi mar gaya toh?', "
+            "'Apni kya fikr karein zinda hain wahi kaafi hai', 'Kabhi kabhi lagta hai bas sabse door kahin nikal jaun')."
+        ),
+        "visual_tone": "rain-streaked train window at dusk, warm rooftop sunset clouds, lonely night highway bokeh, solitary bonfire embers, misty forest trail, calm twilight ocean waves",
+        "audio_mood": "soulful indie acoustic or slowed hindi lofi vocal",
+    },
 }
 
 STYLE_PRESETS: dict[str, dict[str, object]] = {
     "dark_minimal": {
         "font_role": "poppins",
-        "overlay_tint": (6, 8, 14, 115),
+        "font_size": 40,
+        "text_y_ratio": 0.48,
+        "italic": False,
+        "overlay_tint": (4, 6, 12, 42),
         "hook_color": (248, 250, 252, 255),
         "payoff_color": (212, 220, 232, 255),
         "accent_line": False,
@@ -91,7 +114,10 @@ STYLE_PRESETS: dict[str, dict[str, object]] = {
     },
     "cinematic_film": {
         "font_role": "playfair",
-        "overlay_tint": (12, 10, 8, 125),
+        "font_size": 44,
+        "text_y_ratio": 0.46,
+        "italic": False,
+        "overlay_tint": (10, 8, 6, 48),
         "hook_color": (250, 245, 236, 255),
         "payoff_color": (235, 218, 185, 255),
         "accent_line": True,
@@ -99,11 +125,69 @@ STYLE_PRESETS: dict[str, dict[str, object]] = {
     },
     "midnight_glow": {
         "font_role": "lora",
-        "overlay_tint": (8, 10, 22, 130),
+        "font_size": 42,
+        "text_y_ratio": 0.47,
+        "italic": False,
+        "overlay_tint": (6, 8, 18, 48),
         "hook_color": (255, 255, 255, 255),
         "payoff_color": (186, 214, 255, 255),
         "accent_line": True,
         "grain_strength": 8,
+    },
+    "whisper_minimal": {
+        "font_role": "dmsans",
+        "font_size": 40,
+        "text_y_ratio": 0.43,
+        "italic": False,
+        "overlay_tint": (0, 0, 0, 28),
+        "hook_color": (250, 250, 252, 255),
+        "payoff_color": (235, 240, 245, 255),
+        "accent_line": False,
+        "grain_strength": 4,
+    },
+    "poetic_serif": {
+        "font_role": "garamond",
+        "font_size": 48,
+        "text_y_ratio": 0.42,
+        "italic": True,
+        "overlay_tint": (0, 0, 0, 32),
+        "hook_color": (255, 253, 247, 255),
+        "payoff_color": (245, 232, 200, 255),
+        "accent_line": False,
+        "grain_strength": 8,
+    },
+    "golden_editorial": {
+        "font_role": "oswald",
+        "font_size": 50,
+        "text_y_ratio": 0.48,
+        "italic": False,
+        "overlay_tint": (0, 0, 0, 25),
+        "hook_color": (245, 215, 110, 255),
+        "payoff_color": (255, 248, 220, 255),
+        "accent_line": False,
+        "grain_strength": 6,
+    },
+    "typewriter_indie": {
+        "font_role": "courier",
+        "font_size": 40,
+        "text_y_ratio": 0.49,
+        "italic": False,
+        "overlay_tint": (0, 0, 0, 35),
+        "hook_color": (244, 241, 234, 255),
+        "payoff_color": (220, 216, 206, 255),
+        "accent_line": False,
+        "grain_strength": 10,
+    },
+    "diary_handwritten": {
+        "font_role": "caveat",
+        "font_size": 54,
+        "text_y_ratio": 0.45,
+        "italic": False,
+        "overlay_tint": (0, 0, 0, 30),
+        "hook_color": (255, 250, 240, 255),
+        "payoff_color": (242, 224, 188, 255),
+        "accent_line": False,
+        "grain_strength": 6,
     },
 }
 
@@ -125,9 +209,9 @@ class Settings(BaseSettings):
     imagen_model: str = "imagen-4.0-fast-generate-001"
     gemini_image_fallback_model: str = "gemini-2.5-flash-image"
 
-    # Visual provider: cloudflare_flux | pixabay_video | gemini_image | imagen | pexels_video | mix
+    # Visual provider: cloudflare_flux | pixabay_video | coverr_video | gemini_image | imagen | pexels_video | mix
     visual_provider: Literal[
-        "cloudflare_flux", "pixabay_video", "gemini_image", "imagen", "pexels_video", "mix"
+        "cloudflare_flux", "pixabay_video", "coverr_video", "gemini_image", "imagen", "pexels_video", "mix"
     ] = "mix"
 
     # Cloudflare Workers AI (FREE 10k Neurons/day; hard daily safety cap keeps usage free)
@@ -140,6 +224,8 @@ class Settings(BaseSettings):
     # Optional external B-roll providers
     pexels_api_key: str = ""
     pixabay_api_key: str = ""
+    coverr_api_key: str = ""
+    video_repeat_window_reels: int = 20
 
     # Meta / Instagram Graph API
     meta_auth_mode: Literal["facebook_login", "instagram_login"] = "facebook_login"
@@ -178,8 +264,11 @@ class Settings(BaseSettings):
     require_telegram_approval: bool = False
     telegram_approval_timeout_sec: int = 600
     telegram_approval_max_rounds: int = 3
+    telegram_category_timeout_sec: int = 180
     telegram_audio_timeout_sec: int = 300
     telegram_audio_max_rounds: int = 3
+    audio_picker_url: str = ""
+    audio_picker_secret: str = ""
 
     # Paths & runtime
     ffmpeg_path: str = ""
@@ -238,12 +327,20 @@ class Settings(BaseSettings):
         return bool(self.telegram_bot_token.strip() and self.telegram_chat_id.strip())
 
     @property
+    def has_audio_picker_webapp(self) -> bool:
+        return bool(self.audio_picker_url.strip() and self.audio_picker_secret.strip())
+
+    @property
     def has_pexels(self) -> bool:
         return bool(self.pexels_api_key.strip())
 
     @property
     def has_pixabay(self) -> bool:
         return bool(self.pixabay_api_key.strip())
+
+    @property
+    def has_coverr(self) -> bool:
+        return bool(self.coverr_api_key.strip())
 
     @property
     def has_cloudflare_ai(self) -> bool:
@@ -254,7 +351,7 @@ class Settings(BaseSettings):
         self.output_dir.mkdir(parents=True, exist_ok=True)
         (self.assets_dir / "fonts").mkdir(parents=True, exist_ok=True)
         (self.assets_dir / "music").mkdir(parents=True, exist_ok=True)
-        for p in ("motivational", "emotional", "heartbreak", "nostalgia", "travel", "love", "betrayal"):
+        for p in ("motivational", "emotional", "heartbreak", "nostalgia", "travel", "love", "betrayal", "relatable"):
             (self.assets_dir / "videos" / p).mkdir(parents=True, exist_ok=True)
             (self.assets_dir / "music" / p).mkdir(parents=True, exist_ok=True)
 

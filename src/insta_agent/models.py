@@ -6,10 +6,20 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-Pillar = Literal["motivational", "emotional", "heartbreak", "nostalgia", "travel", "love", "betrayal"]
+Pillar = Literal["motivational", "emotional", "heartbreak", "nostalgia", "travel", "love", "betrayal", "relatable"]
 Language = Literal["en", "hi"]
 AccountKey = Literal["en", "hi"]
-StylePreset = Literal["dark_minimal", "cinematic_film", "midnight_glow"]
+StylePreset = Literal[
+    "dark_minimal",
+    "cinematic_film",
+    "midnight_glow",
+    "whisper_minimal",
+    "poetic_serif",
+    "golden_editorial",
+    "typewriter_indie",
+    "diary_handwritten",
+]
+ReelTemplate = Literal["minimal_single", "scenic_montage", "black_drop", "cinema_letterbox"]
 AudioSource = Literal["ig_audio", "local", "synthetic"]
 ReelStatus = Literal["IDEATED", "RENDERED", "UPLOADED", "PUBLISHED", "FAILED", "DRY_RUN"]
 
@@ -85,6 +95,7 @@ class QuoteCandidate(BaseModel):
     caption: str = Field(description="Conversational line-1 question to trigger shares/comments")
     hashtags: list[str] = Field(default_factory=list, description="3 to 5 niche hashtags")
     style_preset: StylePreset = "dark_minimal"
+    template: ReelTemplate = "minimal_single"
 
 
 class CandidateBatch(BaseModel):
@@ -127,3 +138,23 @@ class ReelInsights(BaseModel):
     total_view_time_ms: int = 0
     replay_ratio: float = 0.0
     engagement_score: float = 0.0
+
+
+class VisualScenePlan(BaseModel):
+    """AI-planned sequence of distinct stock-video search queries for one quote Reel."""
+
+    queries: list[str] = Field(
+        default_factory=list,
+        description="3 distinct 2-3 word English stock-video search queries progressing the quote's mood.",
+    )
+
+
+class VisualClipSelection(BaseModel):
+    """AI-curated ranking of the best stock video candidates for a quote Reel."""
+
+    selected_indices: list[int] = Field(
+        default_factory=list,
+        description="Zero-based candidate indices in exact playback order (Clip 1 -> Clip 2 -> Clip 3).",
+    )
+    reasoning: str = Field(default="", description="Brief rationale for why these clips fit the quote & song.")
+

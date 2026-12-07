@@ -253,6 +253,208 @@ def test_telegram_picker_button_and_timeout(monkeypatch, tmp_path: Path) -> None
     assert _run_scenario("timeout") == ("timeout", 0)
 
 
+def test_telegram_category_picker_button_text_and_timeout(monkeypatch, tmp_path: Path) -> None:
+    from insta_agent import notifier
+
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        output_dir=tmp_path / "out",
+        telegram_bot_token="123:fake",
+        telegram_chat_id="999",
+    )
+
+    class _Resp:
+        def __init__(self, status_code: int, payload: dict) -> None:
+            self.status_code = status_code
+            self._payload = payload
+            self.text = ""
+
+        def json(self) -> dict:
+            return self._payload
+
+    def _run_cat(mode: str):
+        captured = {"pick_id": ""}
+        ticks = {"t": 0.0}
+
+        def fake_monotonic() -> float:
+            ticks["t"] += 0.6
+            return ticks["t"]
+
+        class _FakeClient:
+            def __init__(self, *args, **kwargs) -> None:
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args) -> None:
+                return None
+
+            def post(self, url: str, json: dict | None = None):
+                if url.endswith("/sendMessage") and json and "reply_markup" in json:
+                    cb_data = json["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+                    captured["pick_id"] = cb_data.split(":")[1]
+                    return _Resp(200, {"ok": True, "result": {"message_id": 88}})
+                return _Resp(200, {"ok": True})
+
+            def get(self, url: str, params: dict | None = None):
+                if (params or {}).get("timeout") == 0:
+                    return _Resp(200, {"ok": True, "result": []})
+                pid = captured["pick_id"]
+                if mode == "relatable":
+                    return _Resp(
+                        200,
+                        {
+                            "ok": True,
+                            "result": [
+                                {
+                                    "update_id": 30,
+                                    "callback_query": {
+                                        "id": "cb1",
+                                        "data": f"cat:{pid}:relatable",
+                                        "message": {"chat": {"id": 999}},
+                                    },
+                                }
+                            ],
+                        },
+                    )
+                if mode == "mixed":
+                    return _Resp(
+                        200,
+                        {
+                            "ok": True,
+                            "result": [
+                                {
+                                    "update_id": 31,
+                                    "callback_query": {
+                                        "id": "cb2",
+                                        "data": f"cat:{pid}:mixed",
+                                        "message": {"chat": {"id": 999}},
+                                    },
+                                }
+                            ],
+                        },
+                    )
+                if mode == "friends_text":
+                    return _Resp(
+                        200,
+                        {
+                            "ok": True,
+                            "result": [
+                                {
+                                    "update_id": 32,
+                                    "message": {"chat": {"id": 999}, "text": "friends"},
+                                }
+                            ],
+                        },
+                    )
+                return _Resp(200, {"ok": True, "result": []})
+
+        monkeypatch.setattr(notifier.httpx, "Client", _FakeClient)
+        monkeypatch.setattr(notifier.time, "monotonic", fake_monotonic)
+        return notifier.request_telegram_category_selection(settings, timeout_sec=1)
+
+    assert _run_cat("relatable") == ("pick", "relatable")
+    assert _run_cat("mixed") == ("pick", None)
+    assert _run_cat("friends_text") == ("pick", "nostalgia")
+    assert _run_cat("timeout") == ("timeout", None)
+
+
+def test_telegram_custom_quote_and_builder(monkeypatch, tmp_path: Path) -> None:
+    from insta_agent import notifier
+    from insta_agent.ideation import build_custom_quote_candidate
+
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        output_dir=tmp_path / "out",
+        telegram_bot_token="123:fake",
+        telegram_chat_id="999",
+    )
+    db = Database(settings.for_account("hi").db_path)
+
+    class _Resp:
+        def __init__(self, status_code: int, payload: dict) -> None:
+            self.status_code = status_code
+            self._payload = payload
+            self.text = ""
+
+        def json(self) -> dict:
+            return self._payload
+
+    captured = {"pick_id": ""}
+    step = {"poll": 0}
+
+    class _FakeCatCustomClient:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args) -> None:
+            return None
+
+        def post(self, url: str, json: dict | None = None):
+            if url.endswith("/sendMessage") and json and "reply_markup" in json:
+                cb_data = json["reply_markup"]["inline_keyboard"][-1][0]["callback_data"]
+                captured["pick_id"] = cb_data.split(":")[1]
+                return _Resp(200, {"ok": True, "result": {"message_id": 91}})
+            return _Resp(200, {"ok": True})
+
+        def get(self, url: str, params: dict | None = None):
+            if (params or {}).get("timeout") == 0:
+                return _Resp(200, {"ok": True, "result": []})
+            step["poll"] += 1
+            if step["poll"] == 1:
+                return _Resp(
+                    200,
+                    {
+                        "ok": True,
+                        "result": [
+                            {
+                                "update_id": 40,
+                                "callback_query": {
+                                    "id": "cb_cat",
+                                    "data": f"catcustom:{captured['pick_id']}",
+                                    "message": {"chat": {"id": 999}},
+                                },
+                            }
+                        ],
+                    },
+                )
+            return _Resp(
+                200,
+                {
+                    "ok": True,
+                    "result": [
+                        {
+                            "update_id": 41,
+                            "message": {
+                                "chat": {"id": 999},
+                                "text": "Kya plan hai? | Bas kahin door sukoon chahiye.",
+                            },
+                        }
+                    ],
+                },
+            )
+
+    monkeypatch.setattr(notifier.httpx, "Client", _FakeCatCustomClient)
+    action, custom_text = notifier.request_telegram_category_selection(settings, timeout_sec=5)
+    assert action == "custom"
+    assert custom_text == "Kya plan hai? | Bas kahin door sukoon chahiye."
+
+    cand_two, score_two = build_custom_quote_candidate(settings, db, str(custom_text), language="hi", mock=True)
+    assert cand_two.hook == "Kya plan hai?"
+    assert cand_two.payoff == "Bas kahin door sukoon chahiye."
+    assert score_two.approved is True
+
+    cand_one, _ = build_custom_quote_candidate(settings, db, "Apni kya fikr karein zinda hain wahi kaafi hai.", language="hi", mock=True)
+    assert cand_one.hook == "Apni kya fikr karein zinda hain wahi kaafi hai."
+    assert cand_one.payoff == ""
+    assert cand_one.template != "black_drop"
+
+
+
 def CriticScore_for_test(idx: int, score: float):
     from insta_agent.models import CriticScore
 

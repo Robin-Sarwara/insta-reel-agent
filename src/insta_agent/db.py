@@ -22,6 +22,7 @@ ALL_PILLARS: tuple[Pillar, ...] = (
     "love",
     "travel",
     "betrayal",
+    "relatable",
 )
 
 
@@ -159,6 +160,8 @@ class Database:
                 ("has_voice", "INTEGER NOT NULL DEFAULT 0"),
                 ("voice_name", "TEXT"),
                 ("voice_engine", "TEXT"),
+                ("template", "TEXT NOT NULL DEFAULT 'minimal_single'"),
+                ("visual_clip_ids_json", "TEXT NOT NULL DEFAULT '[]'"),
             ):
                 if col_name not in existing_cols:
                     conn.execute(f"ALTER TABLE reels ADD COLUMN {col_name} {col_def}")
@@ -217,16 +220,17 @@ class Database:
             cur = conn.execute(
                 """
                 INSERT INTO reels (
-                    created_at, pillar, style_preset, status, hook, payoff,
+                    created_at, pillar, style_preset, template, status, hook, payoff,
                     visual_prompt, caption, hashtags_json, audio_source,
                     audio_id, audio_title, critic_score, is_trial, trend_brief_id,
                     has_voice, voice_name, voice_engine
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     utc_now_iso(),
                     candidate.pillar,
                     candidate.style_preset,
+                    candidate.template,
                     status,
                     candidate.hook,
                     candidate.payoff,
@@ -261,6 +265,7 @@ class Database:
         voice_engine: str | None = None,
         caption: str | None = None,
         hashtags_json: str | None = None,
+        visual_clip_ids_json: str | None = None,
     ) -> None:
         fields: list[str] = []
         values: list[object] = []
@@ -276,6 +281,7 @@ class Database:
             "voice_engine": voice_engine,
             "caption": caption,
             "hashtags_json": hashtags_json,
+            "visual_clip_ids_json": visual_clip_ids_json,
         }
         for col, val in updates.items():
             if val is not None:
@@ -311,6 +317,56 @@ class Database:
                 (limit,),
             ).fetchall()
             return [(str(r["hook"]), str(r["payoff"])) for r in rows]
+
+    def get_recent_styles_and_templates(self, limit: int = 4) -> tuple[list[str], list[str]]:
+        """Return recent `style_preset` and `template` values from non-failed Reels for rotation."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT style_preset, COALESCE(template, 'minimal_single') AS template
+                FROM reels
+                WHERE status != 'FAILED'
+                ORDER BY id DESC LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+            return (
+                [str(r["style_preset"]) for r in rows if r["style_preset"]],
+                [str(r["template"]) for r in rows if r["template"]],
+            )
+
+    def record_reel_visual_clips(self, reel_id: int, clip_ids: Sequence[str]) -> None:
+        """Persist canonical visual clip IDs used to render `reel_id` for anti-repeat tracking."""
+        cleaned = [str(cid).strip() for cid in clip_ids if str(cid).strip()]
+        self.update_reel(reel_id, visual_clip_ids_json=json.dumps(cleaned))
+
+    def get_recent_video_ids(self, last_n_reels: int = 20) -> set[str]:
+        """Return canonical clip IDs used in the last `last_n_reels` non-failed Reels."""
+        if last_n_reels <= 0:
+            return set()
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT visual_clip_ids_json FROM reels
+                WHERE status != 'FAILED'
+                  AND COALESCE(visual_clip_ids_json, '[]') != '[]'
+                ORDER BY id DESC
+                LIMIT ?
+                """,
+                (last_n_reels,),
+            ).fetchall()
+        used: set[str] = set()
+        for row in rows:
+            try:
+                items = json.loads(str(row["visual_clip_ids_json"] or "[]"))
+                if isinstance(items, list):
+                    for item in items:
+                        val = str(item).strip()
+                        if val:
+                            used.add(val)
+            except (ValueError, TypeError):
+                continue
+        return used
 
     def get_published_reels_since(self, days: int = 14) -> list[dict]:
         cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
@@ -454,6 +510,19 @@ class Database:
                 (limit,),
             ).fetchall()
             return {str(r["audio_id"]) for r in rows if r["audio_id"]}
+
+    def get_recent_audio_titles(self, limit: int = 10) -> list[str]:
+        """Return audio titles used in the most recent non-failed Reels for song-family dedup."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT audio_title FROM reels
+                WHERE status != 'FAILED' AND audio_title IS NOT NULL AND audio_title != ''
+                ORDER BY id DESC LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+            return [str(r["audio_title"]).strip() for r in rows if str(r["audio_title"] or "").strip()]
 
     # --- Hashtag Quota Guard (30 unique hashtags per rolling 7 days) ---
 

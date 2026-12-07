@@ -177,3 +177,340 @@ def test_telegram_song_picker_pick_more_search_and_timeout(monkeypatch, tmp_path
     assert _run_scenario("more") == ("more", 0, "")
     assert _run_scenario("search") == ("search", 0, "i met her again")
     assert _run_scenario("timeout") == ("timeout", 0, "")
+
+
+def test_collect_ig_candidates_prioritizes_quote_music_search_query(monkeypatch, tmp_path: Path) -> None:
+    from insta_agent import audio
+    from insta_agent.db import Database
+
+    cfg = Settings(
+        data_dir=tmp_path / "data",
+        output_dir=tmp_path / "out",
+        meta_access_token="tok",
+        ig_user_id="123",
+    )
+    db = Database(tmp_path / "data" / "test.db")
+    queried: list[str] = []
+
+    class _FakeIGClient:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        def fetch_trending_audio(self, *, audio_type: str, search_query: str) -> list[AudioTrack]:
+            queried.append(search_query)
+            return [
+                AudioTrack(
+                    audio_id=f"aud_{len(queried)}",
+                    source="ig_audio",
+                    title=f"Track {search_query}",
+                    artist="Artist",
+                    duration_ms=20000,
+                    download_url="https://cdn.ig/a.mp4",
+                )
+            ]
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(
+        audio,
+        "_discover_trending_vocal_queries",
+        lambda *args, **kwargs: ["Trend 1", "Trend 2", "Trend 3", "Trend 4", "Trend 5"],
+    )
+    monkeypatch.setattr(audio, "InstagramClient", _FakeIGClient)
+
+    out_queries: list[str] = []
+    audio._collect_ig_candidates(
+        cfg,
+        db,
+        "relatable",
+        quote_text="Sab theek hone tak dil hi mar gaya toh?",
+        language="hi",
+        mood_hint="soulful lofi",
+        music_search_query="Kun Faya Kun slowed",
+        out_queries=out_queries,
+    )
+
+    assert "Kun Faya Kun slowed" in out_queries[:6]
+    assert out_queries[:4] == ["Trend 1", "Trend 2", "Trend 3", "Kun Faya Kun slowed"]
+
+
+def test_extract_song_family_key_collapses_variants() -> None:
+    from insta_agent.audio import _matches_song_family, extract_song_family_key
+
+    kabira_variants = [
+        "Kabira - Arijit Singh",
+        "Kabira (Encore) . ArijitSingh",
+        "Kabira (Unreleased - Arijit Singh)",
+        "Kabira x slowed 🫀",
+        "Kabira [ slowed + reverb ]",
+        "Kabira (Slowed Reverb+lofi+Hip Hop) vikonthebeat",
+    ]
+    for title in kabira_variants:
+        assert extract_song_family_key(title) == "kabira", f"Failed on {title!r}"
+
+    assert _matches_song_family(extract_song_family_key("Kabir Arijit Singh"), {"kabira"}) is True
+    assert _matches_song_family(extract_song_family_key("AUR-TU HAIN KAHAN"), {"tu hai kahan"}) is True
+    assert _matches_song_family(extract_song_family_key("Faasle - Aditya Rikhari"), {"tu hai kahan"}) is False
+    assert extract_song_family_key("The Night We Met - Lord Huron") == "night we met"
+    assert extract_song_family_key("Lord Huron - The Night We Met") == "night we met"
+    assert extract_song_family_key("Choo Lo - The Local Train") == "choo lo"
+    assert extract_song_family_key("Alag Aasmaan - Anuv Jain") == "alag aasmaan"
+
+
+def test_junk_and_mashup_filter_rejects_mashups_and_hiphop_edits() -> None:
+    assert _is_junk_ig_audio_title("Channa mereya 💔 X maine roya 💔 [slowed]") is True
+    assert _is_junk_ig_audio_title("Bikosmanna _The night we met Guitar version") is True
+    assert _is_junk_ig_audio_title("Kabira (Slowed Reverb+lofi+Hip Hop) vikonthebeat") is True
+    assert _is_junk_ig_audio_title("Safarnama Sped Up + Reverb") is True
+
+    assert _is_junk_ig_audio_title("Kabira x slowed 🫀") is False
+    assert _is_junk_ig_audio_title("Alag Aasmaan - Anuv Jain") is False
+    assert _is_junk_ig_audio_title("Choo Lo (Slowed+Reverb) - The Local Train") is False
+
+
+def test_select_audio_candidates_guarantees_3_distinct_songs_across_rounds(monkeypatch, tmp_path: Path) -> None:
+    from insta_agent import audio
+    from insta_agent.db import Database
+
+    cfg = Settings(
+        data_dir=tmp_path / "data",
+        output_dir=tmp_path / "out",
+        meta_access_token="tok",
+        ig_user_id="123",
+    )
+    db = Database(tmp_path / "data" / "test.db")
+
+    pool = [
+        AudioTrack(audio_id="k1", source="ig_audio", title="Kabira - Arijit Singh", artist="Arijit Singh", duration_ms=22000, download_url="https://cdn/k1.mp4"),
+        AudioTrack(audio_id="k2", source="ig_audio", title="Kabira (Encore) . ArijitSingh", artist="Unknown", duration_ms=22000, download_url="https://cdn/k2.mp4"),
+        AudioTrack(audio_id="k3", source="ig_audio", title="Kabira [ slowed + reverb ]", artist="Unknown", duration_ms=22000, download_url="https://cdn/k3.mp4"),
+        AudioTrack(audio_id="s1", source="ig_audio", title="Choo Lo - The Local Train", artist="The Local Train", duration_ms=24000, download_url="https://cdn/s1.mp4"),
+        AudioTrack(audio_id="s2", source="ig_audio", title="Alag Aasmaan - Anuv Jain", artist="Anuv Jain", duration_ms=24000, download_url="https://cdn/s2.mp4"),
+        AudioTrack(audio_id="s3", source="ig_audio", title="Faasle - Aditya Rikhari", artist="Aditya Rikhari", duration_ms=24000, download_url="https://cdn/s3.mp4"),
+        AudioTrack(audio_id="s4", source="ig_audio", title="Kasoor - Prateek Kuhad", artist="Prateek Kuhad", duration_ms=24000, download_url="https://cdn/s4.mp4"),
+        AudioTrack(audio_id="s5", source="ig_audio", title="Sahiba - Aditya Rikhari", artist="Aditya Rikhari", duration_ms=24000, download_url="https://cdn/s5.mp4"),
+        AudioTrack(audio_id="s6", source="ig_audio", title="Finding Her - Kushagra", artist="Kushagra", duration_ms=24000, download_url="https://cdn/s6.mp4"),
+    ]
+
+    def _fake_collect(*args, **kwargs):
+        exclude_ids = kwargs.get("exclude_audio_ids") or set()
+        exclude_keys = kwargs.get("exclude_song_keys") or set()
+        out: list[AudioTrack] = []
+        for t in pool:
+            if t.audio_id in exclude_ids:
+                continue
+            skey = audio.extract_song_family_key(t.title, t.artist)
+            if audio._matches_song_family(skey, exclude_keys):
+                continue
+            out.append(t.model_copy())
+        return out
+
+    monkeypatch.setattr(audio, "_collect_ig_candidates", _fake_collect)
+    monkeypatch.setattr(audio, "_gemini_rank_audio_tracks", lambda settings, tracks, **kwargs: list(tracks))
+    monkeypatch.setattr(
+        audio,
+        "_download_ig_audio",
+        lambda url, out_path: (out_path.write_bytes(b"mp4"), out_path)[1],
+    )
+    monkeypatch.setattr(
+        audio,
+        "_gemini_analyze_song_segment",
+        lambda settings, track, pillar, local_audio, **kwargs: AudioLyricAnalysis(
+            has_singing_vocals=True,
+            is_spoken_monologue=False,
+            is_studio_or_clean_slowed_edit=True,
+            is_amateur_cover_or_remix=False,
+            subject_match=True,
+            mood_fit_score=9.2,
+            audio_quality_score=9.0,
+            best_start_sec=0.0,
+            lyric_snippet="Sample lyrics",
+            approved=True,
+        ),
+    )
+
+    r1 = audio.select_audio_candidates(cfg, db, "relatable", quote_text="Test quote", max_results=3)
+    r1_keys = {audio.extract_song_family_key(t.title, t.artist) for t, _ in r1}
+    assert len(r1) == 3
+    assert len(r1_keys) == 3
+
+    r2 = audio.select_audio_candidates(
+        cfg,
+        db,
+        "relatable",
+        quote_text="Test quote",
+        max_results=3,
+        exclude_audio_ids={t.audio_id for t, _ in r1},
+        exclude_song_keys=r1_keys,
+    )
+    r2_keys = {audio.extract_song_family_key(t.title, t.artist) for t, _ in r2}
+    assert len(r2) == 3
+    assert len(r2_keys) == 3
+    assert len(r1_keys & r2_keys) == 0
+
+
+def test_extract_ig_audio_id_and_webapp_hmac_url(tmp_path: Path) -> None:
+    import hashlib
+    import hmac
+    from urllib.parse import parse_qs, urlparse
+
+    from insta_agent import notifier
+    from insta_agent.audio import extract_ig_audio_id_from_text
+
+    assert extract_ig_audio_id_from_text("https://www.instagram.com/reels/audio/363277449418304/") == "363277449418304"
+    assert extract_ig_audio_id_from_text("https://instagram.com/audio/1050745043819751?igsh=abc") == "1050745043819751"
+    assert extract_ig_audio_id_from_text("363277449418304") == "363277449418304"
+    assert extract_ig_audio_id_from_text("choo lo slowed") is None
+
+    cfg = Settings(
+        data_dir=tmp_path,
+        output_dir=tmp_path,
+        audio_picker_url="https://insta-reel-audio.example.workers.dev",
+        audio_picker_secret="supersecret123",
+    )
+    signed = notifier.build_audio_picker_webapp_url(cfg, quote_text="Sample quote", initial_query="Choo Lo")
+    assert signed is not None
+    parsed = urlparse(signed)
+    qs = parse_qs(parsed.query)
+    expected_sig = hmac.new(b"supersecret123", qs["exp"][0].encode("utf-8"), hashlib.sha256).hexdigest()
+    assert qs["sig"][0] == expected_sig
+    assert qs["q"][0] == "Choo Lo"
+
+
+def test_telegram_song_picker_webapp_url_paste_and_mp3_upload(monkeypatch, tmp_path: Path) -> None:
+    import json
+
+    from insta_agent import notifier
+
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        output_dir=tmp_path / "out",
+        telegram_bot_token="123:fake",
+        telegram_chat_id="999",
+        audio_picker_url="https://insta-reel-audio.example.workers.dev",
+        audio_picker_secret="sec_key",
+    )
+    options = [
+        (
+            AudioTrack(audio_id="a1", source="ig_audio", title="Choo Lo", artist="The Local Train", duration_ms=20000),
+            AudioLyricAnalysis(
+                has_singing_vocals=True,
+                is_spoken_monologue=False,
+                mood_fit_score=9.0,
+                audio_quality_score=9.0,
+                approved=True,
+            ),
+            None,
+        )
+    ]
+
+    class _Resp:
+        def __init__(self, status_code: int, payload: dict | bytes = b"") -> None:
+            self.status_code = status_code
+            self._payload = payload if isinstance(payload, dict) else {}
+            self.content = payload if isinstance(payload, bytes) else b""
+            self.text = ""
+
+        def json(self) -> dict:
+            return self._payload
+
+    def _run(mode: str):
+        saw_webapp_kbd = {"val": False}
+
+        class _FakeClient:
+            def __init__(self, *args, **kwargs) -> None:
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args) -> None:
+                return None
+
+            def post(self, url: str, json: dict | None = None, data: dict | None = None, files: dict | None = None):
+                if url.endswith("/sendMessage") and json and "reply_markup" in json:
+                    rm = json["reply_markup"]
+                    if "keyboard" in rm and rm["keyboard"][0][0].get("web_app"):
+                        saw_webapp_kbd["val"] = True
+                    return _Resp(200, {"ok": True, "result": {"message_id": 50}})
+                return _Resp(200, {"ok": True})
+
+            def get(self, url: str, params: dict | None = None):
+                if (params or {}).get("timeout") == 0:
+                    return _Resp(200, {"ok": True, "result": []})
+                if url.endswith("/getFile"):
+                    return _Resp(200, {"ok": True, "result": {"file_path": "music/custom_song.mp3"}})
+                if "api.telegram.org/file/bot" in url:
+                    return _Resp(200, b"ID3" + b"\x00" * 3000)
+                if mode == "webapp":
+                    return _Resp(
+                        200,
+                        {
+                            "ok": True,
+                            "result": [
+                                {
+                                    "update_id": 70,
+                                    "message": {
+                                        "chat": {"id": 999},
+                                        "web_app_data": {
+                                            "data": json.dumps({"audio_id": "363277449418304", "title": "Choo Lo (slowed)", "start_sec": 12})
+                                        },
+                                    },
+                                }
+                            ],
+                        },
+                    )
+                if mode == "ig_url":
+                    return _Resp(
+                        200,
+                        {
+                            "ok": True,
+                            "result": [
+                                {
+                                    "update_id": 71,
+                                    "message": {"chat": {"id": 999}, "text": "https://www.instagram.com/reels/audio/363277449418304/"},
+                                }
+                            ],
+                        },
+                    )
+                return _Resp(
+                    200,
+                    {
+                        "ok": True,
+                        "result": [
+                            {
+                                "update_id": 72,
+                                "message": {"chat": {"id": 999}, "audio": {"file_id": "FILE_XYZ"}},
+                            }
+                        ],
+                    },
+                )
+
+        monkeypatch.setattr(notifier.httpx, "Client", _FakeClient)
+        res = notifier.request_telegram_song_selection(
+            settings,
+            "Sample quote",
+            "relatable",
+            options,
+            timeout_sec=5,
+            download_dir=tmp_path / "dl",
+        )
+        assert saw_webapp_kbd["val"] is True
+        return res
+
+    act_wa, _, payload_wa = _run("webapp")
+    assert act_wa == "audio_id"
+    assert json.loads(payload_wa)["audio_id"] == "363277449418304"
+    assert json.loads(payload_wa)["start_sec"] == 12
+
+    act_url, _, payload_url = _run("ig_url")
+    assert act_url == "audio_id"
+    assert json.loads(payload_url)["audio_id"] == "363277449418304"
+
+    act_mp3, _, payload_mp3 = _run("mp3")
+    assert act_mp3 == "local_audio"
+    assert Path(payload_mp3).exists()
+
+
+

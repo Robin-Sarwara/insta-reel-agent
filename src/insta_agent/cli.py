@@ -10,7 +10,7 @@ from typing import Sequence
 from rich.console import Console
 from rich.table import Table
 
-from insta_agent.config import get_settings, resolve_ffmpeg_exe
+from insta_agent.config import STYLE_PRESETS, get_settings, resolve_ffmpeg_exe
 from insta_agent.db import Database
 from insta_agent.insights import run_insights_sync
 from insta_agent.instagram import InstagramClient
@@ -23,7 +23,7 @@ from insta_agent.trends import build_daily_trend_brief
 
 SLOT_PILLARS: dict[str, tuple[Pillar, ...]] = {
     "morning": ("motivational", "travel"),
-    "afternoon": ("love", "nostalgia"),
+    "afternoon": ("love", "nostalgia", "relatable"),
     "night": ("emotional", "heartbreak", "betrayal"),
 }
 
@@ -69,10 +69,16 @@ def _build_parser() -> argparse.ArgumentParser:
     p_dry.add_argument("--account", choices=["en", "hi"], default="en", help="Target IG account profile")
     p_dry.add_argument(
         "--pillar",
-        choices=["motivational", "emotional", "heartbreak", "nostalgia", "travel", "love", "betrayal"],
+        choices=["motivational", "emotional", "heartbreak", "nostalgia", "travel", "love", "betrayal", "relatable"],
         default=None,
     )
-    p_dry.add_argument("--style", choices=["dark_minimal", "cinematic_film", "midnight_glow"], default=None)
+    p_dry.add_argument("--style", choices=list(STYLE_PRESETS.keys()), default=None)
+    p_dry.add_argument(
+        "--template",
+        choices=["minimal_single", "scenic_montage", "black_drop", "cinema_letterbox"],
+        default=None,
+        help="Override visual Reel layout template",
+    )
     p_dry.add_argument(
         "--music",
         default=None,
@@ -80,7 +86,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     p_dry.add_argument(
         "--visual",
-        choices=["cloudflare_flux", "pixabay_video", "gemini_image", "pexels_video", "mix"],
+        choices=["cloudflare_flux", "pixabay_video", "coverr_video", "gemini_image", "pexels_video", "mix"],
         default=None,
         help="Override VISUAL_PROVIDER for this run",
     )
@@ -97,10 +103,16 @@ def _build_parser() -> argparse.ArgumentParser:
     p_pub.add_argument("--account", choices=["en", "hi"], default="en", help="Target IG account profile")
     p_pub.add_argument(
         "--pillar",
-        choices=["motivational", "emotional", "heartbreak", "nostalgia", "travel", "love", "betrayal"],
+        choices=["motivational", "emotional", "heartbreak", "nostalgia", "travel", "love", "betrayal", "relatable"],
         default=None,
     )
-    p_pub.add_argument("--style", choices=["dark_minimal", "cinematic_film", "midnight_glow"], default=None)
+    p_pub.add_argument("--style", choices=list(STYLE_PRESETS.keys()), default=None)
+    p_pub.add_argument(
+        "--template",
+        choices=["minimal_single", "scenic_montage", "black_drop", "cinema_letterbox"],
+        default=None,
+        help="Override visual Reel layout template",
+    )
     p_pub.add_argument(
         "--music",
         default=None,
@@ -108,7 +120,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     p_pub.add_argument(
         "--visual",
-        choices=["cloudflare_flux", "pixabay_video", "gemini_image", "pexels_video", "mix"],
+        choices=["cloudflare_flux", "pixabay_video", "coverr_video", "gemini_image", "pexels_video", "mix"],
         default=None,
         help="Override VISUAL_PROVIDER for this run",
     )
@@ -257,6 +269,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             db,
             pillar=args.pillar,
             style_preset=args.style,
+            template=args.template,
             dry_run=True,
             mock=bool(args.mock),
             visual_provider=args.visual,
@@ -275,6 +288,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             db,
             pillar=args.pillar,
             style_preset=args.style,
+            template=args.template,
             dry_run=False,
             mock=False,
             is_trial=not args.no_trial,

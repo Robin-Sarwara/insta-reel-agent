@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import logging
 import math
 import random
@@ -17,7 +18,7 @@ from google.genai import types
 from PIL import Image, ImageDraw, ImageFilter
 
 from insta_agent.config import PILLAR_CONFIG, Settings
-from insta_agent.models import Pillar, StylePreset
+from insta_agent.models import Pillar, StylePreset, VisualClipSelection, VisualScenePlan
 
 if TYPE_CHECKING:
     from insta_agent.db import Database
@@ -31,11 +32,29 @@ SUPPORTED_VIDEO_EXTS = {".mp4", ".mov", ".m4v"}
 
 @dataclass(frozen=True)
 class VisualAsset:
-    """Resolved 9:16 visual background (either a static image or moving B-roll video)."""
+    """Resolved 9:16 visual background (either a static image or 1+ moving B-roll videos)."""
 
     kind: Literal["image", "video"]
     path: Path
     source: str
+    clip_paths: tuple[Path, ...] = ()
+    clip_ids: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class VideoCandidate:
+    """Canonical stock video candidate across Pexels, Coverr, and Pixabay."""
+
+    video_id: str
+    source: str
+    url: str
+    is_portrait: bool = True
+    title: str = ""
+    description: str = ""
+    tags: str = ""
+    duration_sec: float = 0.0
+    query: str = ""
+    thumbnail_url: str = ""
 
 
 def generate_mock_background(
@@ -57,6 +76,7 @@ def generate_mock_background(
         "travel": ((10, 24, 34), (22, 62, 74), (242, 178, 92)),
         "love": ((26, 12, 22), (68, 28, 44), (244, 174, 132)),
         "betrayal": ((12, 12, 18), (34, 24, 42), (186, 94, 118)),
+        "relatable": ((16, 22, 30), (42, 54, 68), (238, 176, 108)),
     }
     top_rgb, mid_rgb, glow_rgb = palettes.get(pillar, palettes["emotional"])
 
@@ -223,7 +243,12 @@ def generate_background_image(
     return generate_mock_background(output_path, pillar=pillar, style_preset=style_preset)
 
 
-def _find_local_broll_video(settings: Settings, pillar: Pillar) -> Path | None:
+def _find_local_broll_videos(
+    settings: Settings,
+    pillar: Pillar,
+    limit: int = 4,
+    exclude_ids: set[str] | None = None,
+) -> list[Path]:
     videos_root = settings.assets_dir / "videos"
     pillar_dir = videos_root / pillar
     candidates: list[Path] = []
@@ -235,7 +260,162 @@ def _find_local_broll_video(settings: Settings, pillar: Pillar) -> Path | None:
         candidates.extend(
             p for p in videos_root.iterdir() if p.is_file() and p.suffix.lower() in SUPPORTED_VIDEO_EXTS
         )
-    return random.choice(candidates) if candidates else None
+    if not candidates:
+        return []
+    blocked = exclude_ids or set()
+    fresh = [p for p in candidates if f"local:{p.name}" not in blocked]
+    if not fresh:
+        return []
+    random.shuffle(fresh)
+    return fresh[:limit]
+
+
+def _find_local_broll_video(settings: Settings, pillar: Pillar) -> Path | None:
+    clips = _find_local_broll_videos(settings, pillar, limit=1)
+    return clips[0] if clips else None
+
+
+def _download_video_url(url: str, output_path: Path) -> Path | None:
+    try:
+        with httpx.Client(timeout=35.0, follow_redirects=True) as client:
+            dl = client.get(url)
+            content_type = (dl.headers.get("content-type") or "").lower()
+            if "text/html" in content_type:
+                logger.debug("Skipping non-video HTML response (%s)", output_path.name)
+                return None
+            if dl.status_code == 200 and len(dl.content) > 40_000:
+                output_path.parent.mkdir(parents=True, exist_ok=True)
+                output_path.write_bytes(dl.content)
+                return output_path
+    except Exception as exc:
+        logger.debug("Video download failed (%s): %s", output_path.name, exc)
+    return None
+
+
+def fetch_pexels_video_candidates(
+    settings: Settings,
+    query: str,
+    *,
+    min_duration: int = 4,
+    orientation: str = "portrait",
+    limit: int = 8,
+    exclude_ids: set[str] | None = None,
+) -> list[VideoCandidate]:
+    """Return candidate HD/4K video clips from Pexels Videos API with random pagination."""
+    if not settings.has_pexels:
+        return []
+    blocked = exclude_ids or set()
+    page = random.choice([1, 1, 2, 3])
+    try:
+        with httpx.Client(timeout=25.0, follow_redirects=True) as client:
+            resp = client.get(
+                "https://api.pexels.com/videos/search",
+                headers={"Authorization": settings.pexels_api_key},
+                params={
+                    "query": query,
+                    "orientation": orientation,
+                    "size": "large",
+                    "per_page": 20,
+                    "page": page,
+                },
+            )
+            if resp.status_code != 200:
+                logger.warning("Pexels API returned %d: %s", resp.status_code, resp.text[:200])
+                return []
+            videos = resp.json().get("videos") or []
+            if not videos and page != 1:
+                resp = client.get(
+                    "https://api.pexels.com/videos/search",
+                    headers={"Authorization": settings.pexels_api_key},
+                    params={
+                        "query": query,
+                        "orientation": orientation,
+                        "size": "large",
+                        "per_page": 20,
+                        "page": 1,
+                    },
+                )
+                if resp.status_code == 200:
+                    videos = resp.json().get("videos") or []
+
+            fresh: list[VideoCandidate] = []
+            fallback: list[VideoCandidate] = []
+            for vid in videos:
+                if int(vid.get("duration") or 0) < min_duration:
+                    continue
+                files = vid.get("video_files") or []
+                if orientation == "portrait":
+                    matched = [
+                        f for f in files
+                        if int(f.get("height") or 0) > int(f.get("width") or 0)
+                        and int(f.get("width") or 0) >= 720
+                        and f.get("link")
+                    ]
+                else:
+                    matched = [
+                        f for f in files
+                        if int(f.get("width") or 0) >= 1280 and f.get("link")
+                    ]
+                if not matched:
+                    matched = [f for f in files if int(f.get("width") or 0) >= 720 and f.get("link")]
+                if matched:
+                    # Pick crisp HD (~1080px wide) without oversized 80MB 4K raw files
+                    preferred = sorted(
+                        matched,
+                        key=lambda x: abs(int(x.get("width") or 0) - 1080),
+                    )
+                    best = preferred[0]
+                    link = str(best["link"])
+                    vid_id = vid.get("id")
+                    canonical_id = (
+                        f"pexels:{vid_id}"
+                        if vid_id
+                        else f"pexels:{hashlib.sha1(link.encode('utf-8')).hexdigest()[:12]}"
+                    )
+                    is_port = int(best.get("height") or 0) > int(best.get("width") or 0)
+                    slug_title = str(vid.get("url") or "").rstrip("/").split("/")[-1].replace("-", " ")[:120]
+                    cand = VideoCandidate(
+                        video_id=canonical_id,
+                        source="pexels_video",
+                        url=link,
+                        is_portrait=is_port,
+                        title=slug_title,
+                        duration_sec=float(vid.get("duration") or 0.0),
+                        query=query,
+                        thumbnail_url=str(vid.get("image") or "").strip(),
+                    )
+                    if canonical_id in blocked:
+                        fallback.append(cand)
+                    else:
+                        fresh.append(cand)
+            random.shuffle(fresh)
+            random.shuffle(fallback)
+            combined = fresh if len(fresh) >= limit else [*fresh, *fallback]
+            return combined[:limit]
+    except Exception as exc:
+        logger.warning("Pexels URL search failed (%s)", exc)
+    return []
+
+
+def fetch_pexels_video_urls(
+    settings: Settings,
+    query: str,
+    *,
+    min_duration: int = 4,
+    orientation: str = "portrait",
+    limit: int = 8,
+) -> list[str]:
+    """Return candidate HD/4K video URLs from Pexels Videos API."""
+    return [
+        c.url
+        for c in fetch_pexels_video_candidates(
+            settings,
+            query,
+            min_duration=min_duration,
+            orientation=orientation,
+            limit=limit,
+        )
+    ]
 
 
 def fetch_pexels_vertical_video(
@@ -243,51 +423,13 @@ def fetch_pexels_vertical_video(
     query: str,
     output_path: Path,
     *,
-    min_duration: int = 6,
+    min_duration: int = 5,
 ) -> Path | None:
-    """Fetch a free 9:16 HD/4K vertical B-roll clip from Pexels Videos API."""
-    if not settings.has_pexels:
-        return None
-    try:
-        with httpx.Client(timeout=30.0, follow_redirects=True) as client:
-            resp = client.get(
-                "https://api.pexels.com/videos/search",
-                headers={"Authorization": settings.pexels_api_key},
-                params={
-                    "query": query,
-                    "orientation": "portrait",
-                    "size": "large",
-                    "per_page": 12,
-                },
-            )
-            if resp.status_code != 200:
-                logger.warning("Pexels API returned %d: %s", resp.status_code, resp.text[:200])
-                return None
-            videos = resp.json().get("videos") or []
-            choices: list[str] = []
-            for vid in videos:
-                if int(vid.get("duration") or 0) < min_duration:
-                    continue
-                portrait_files = [
-                    f
-                    for f in (vid.get("video_files") or [])
-                    if int(f.get("height") or 0) > int(f.get("width") or 0)
-                    and int(f.get("width") or 0) >= 720
-                    and f.get("link")
-                ]
-                if portrait_files:
-                    best = max(portrait_files, key=lambda x: int(x.get("width") or 0) * int(x.get("height") or 0))
-                    choices.append(str(best["link"]))
-            if not choices:
-                return None
-            chosen_url = random.choice(choices[:5])
-            dl = client.get(chosen_url)
-            if dl.status_code == 200 and dl.content:
-                output_path.parent.mkdir(parents=True, exist_ok=True)
-                output_path.write_bytes(dl.content)
-                return output_path
-    except Exception as exc:
-        logger.warning("Pexels B-roll fetch failed (%s)", exc)
+    """Fetch a free 9:16 HD B-roll clip from Pexels Videos API."""
+    for url in fetch_pexels_video_urls(settings, query, min_duration=min_duration, orientation="portrait", limit=5):
+        saved = _download_video_url(url, output_path)
+        if saved:
+            return saved
     return None
 
 
@@ -356,65 +498,538 @@ def generate_cloudflare_flux_image(
         return None
 
 
+def _pick_pixabay_tier(
+    videos_map: dict[str, dict],
+) -> tuple[str, bool] | None:
+    """Select the cleanest HD/portrait video tier (<= 30 MB) from a Pixabay hit."""
+    portrait_tiers: list[tuple[int, str]] = []
+    hd_tiers: list[tuple[int, str]] = []
+    for tier in ("large", "medium", "small"):
+        entry = videos_map.get(tier) or {}
+        w = int(entry.get("width") or 0)
+        h = int(entry.get("height") or 0)
+        size_bytes = int(entry.get("size") or 0)
+        link = str(entry.get("url") or "").strip()
+        if not link or w <= 0 or h <= 0 or size_bytes > 30_000_000:
+            continue
+        if h > w and w >= 720:
+            portrait_tiers.append((abs(w - 1080), link))
+        elif w >= 1280 and h >= 720:
+            hd_tiers.append((abs(h - 1080), link))
+
+    if portrait_tiers:
+        portrait_tiers.sort(key=lambda item: item[0])
+        return portrait_tiers[0][1], True
+    if hd_tiers:
+        hd_tiers.sort(key=lambda item: item[0])
+        return hd_tiers[0][1], False
+    return None
+
+
+def _parse_pixabay_hits(
+    hits: list[dict],
+    *,
+    min_duration: int,
+    exclude_ids: set[str],
+    seen_ids: set[str],
+    query: str = "",
+) -> tuple[list[VideoCandidate], list[VideoCandidate], list[VideoCandidate]]:
+    portrait_fresh: list[VideoCandidate] = []
+    hd_fresh: list[VideoCandidate] = []
+    excluded_fallback: list[VideoCandidate] = []
+    for hit in hits:
+        dur = float(hit.get("duration") or 0)
+        if dur < min_duration:
+            continue
+        videos_map = hit.get("videos") or {}
+        picked = _pick_pixabay_tier(videos_map)
+        if not picked:
+            continue
+        link, is_portrait = picked
+        hit_id = hit.get("id")
+        canonical_id = (
+            f"pixabay:{hit_id}"
+            if hit_id
+            else f"pixabay:{hashlib.sha1(link.encode('utf-8')).hexdigest()[:12]}"
+        )
+        if canonical_id in seen_ids:
+            continue
+        seen_ids.add(canonical_id)
+        thumb = str(((videos_map.get("small") or videos_map.get("medium") or {})).get("thumbnail") or "").strip()
+        cand = VideoCandidate(
+            video_id=canonical_id,
+            source="pixabay_video",
+            url=link,
+            is_portrait=is_portrait,
+            tags=str(hit.get("tags") or "").strip(),
+            duration_sec=dur,
+            query=query,
+            thumbnail_url=thumb,
+        )
+        if canonical_id in exclude_ids:
+            excluded_fallback.append(cand)
+        elif is_portrait:
+            portrait_fresh.append(cand)
+        else:
+            hd_fresh.append(cand)
+    return portrait_fresh, hd_fresh, excluded_fallback
+
+
+def fetch_pixabay_video_candidates(
+    settings: Settings,
+    query: str,
+    *,
+    min_duration: int = 4,
+    orientation: str = "portrait",
+    limit: int = 8,
+    exclude_ids: set[str] | None = None,
+) -> list[VideoCandidate]:
+    """Return diverse HD/4K video candidates from Pixabay across randomized pages/orders."""
+    if not settings.has_pixabay:
+        return []
+    blocked = exclude_ids or set()
+    page = random.choice([1, 1, 2, 3, 4])
+    order = random.choice(["popular", "popular", "latest"])
+    seen_ids: set[str] = set()
+    portrait_fresh: list[VideoCandidate] = []
+    hd_fresh: list[VideoCandidate] = []
+    excluded_fallback: list[VideoCandidate] = []
+
+    def _query_once(req_page: int, req_order: str) -> None:
+        resp = client.get(
+            "https://pixabay.com/api/videos/",
+            params={
+                "key": settings.pixabay_api_key,
+                "q": query,
+                "video_type": "film",
+                "per_page": 30,
+                "page": req_page,
+                "order": req_order,
+            },
+        )
+        if resp.status_code != 200:
+            logger.warning("Pixabay Videos API returned %d: %s", resp.status_code, resp.text[:200])
+            return
+        hits = resp.json().get("hits") or []
+        p_new, h_new, ex_new = _parse_pixabay_hits(
+            hits,
+            min_duration=min_duration,
+            exclude_ids=blocked,
+            seen_ids=seen_ids,
+            query=query,
+        )
+        portrait_fresh.extend(p_new)
+        hd_fresh.extend(h_new)
+        excluded_fallback.extend(ex_new)
+
+    try:
+        with httpx.Client(timeout=25.0, follow_redirects=True) as client:
+            _query_once(page, order)
+            if (len(portrait_fresh) + len(hd_fresh)) < 3 and (page != 1 or order != "popular"):
+                _query_once(1, "popular")
+
+        random.shuffle(portrait_fresh)
+        random.shuffle(hd_fresh)
+        random.shuffle(excluded_fallback)
+
+        ordered: list[VideoCandidate] = []
+        if orientation == "landscape":
+            ordered.extend(hd_fresh)
+            ordered.extend(portrait_fresh)
+        elif len(portrait_fresh) >= 6:
+            ordered.extend(portrait_fresh)
+            ordered.extend(hd_fresh)
+        else:
+            # Unlock full 500-clip library by interleaving portrait & crisp 16:9 HD clips (center-cropped cleanly to 9:16)
+            for idx in range(max(len(portrait_fresh), len(hd_fresh))):
+                if idx < len(portrait_fresh):
+                    ordered.append(portrait_fresh[idx])
+                if idx < len(hd_fresh):
+                    ordered.append(hd_fresh[idx])
+
+        if len(ordered) < limit:
+            ordered.extend(excluded_fallback)
+        return ordered[:limit]
+    except Exception as exc:
+        logger.warning("Pixabay URL search failed (%s)", exc)
+    return []
+
+
+def fetch_pixabay_video_urls(
+    settings: Settings,
+    query: str,
+    *,
+    min_duration: int = 4,
+    limit: int = 8,
+) -> list[str]:
+    """Return candidate HD/4K vertical (or HD fallback) B-roll URLs from Pixabay Videos API."""
+    return [
+        c.url
+        for c in fetch_pixabay_video_candidates(
+            settings,
+            query,
+            min_duration=min_duration,
+            limit=limit,
+        )
+    ]
+
+
+def fetch_coverr_video_candidates(
+    settings: Settings,
+    query: str,
+    *,
+    min_duration: int = 4,
+    orientation: str = "portrait",
+    limit: int = 8,
+    exclude_ids: set[str] | None = None,
+) -> list[VideoCandidate]:
+    """Return free HD/4K stock video candidates from Coverr Content API."""
+    if not settings.has_coverr:
+        return []
+    blocked = exclude_ids or set()
+    page = random.choice([0, 0, 1, 2])
+    headers = {"Authorization": f"Bearer {settings.coverr_api_key}"}
+
+    try:
+        with httpx.Client(timeout=25.0, follow_redirects=True) as client:
+            resp = client.get(
+                "https://api.coverr.co/videos",
+                headers=headers,
+                params={
+                    "query": query,
+                    "urls": "true",
+                    "page": page,
+                    "page_size": 20,
+                    "filter": "is_premium:false",
+                },
+            )
+            if resp.status_code != 200:
+                logger.warning("Coverr API returned %d: %s", resp.status_code, resp.text[:200])
+                return []
+            hits = resp.json().get("hits") or []
+            if not hits and page != 0:
+                resp = client.get(
+                    "https://api.coverr.co/videos",
+                    headers=headers,
+                    params={
+                        "query": query,
+                        "urls": "true",
+                        "page": 0,
+                        "page_size": 20,
+                        "filter": "is_premium:false",
+                    },
+                )
+                if resp.status_code == 200:
+                    hits = resp.json().get("hits") or []
+
+            preferred_fresh: list[VideoCandidate] = []
+            other_fresh: list[VideoCandidate] = []
+            fallback: list[VideoCandidate] = []
+            for hit in hits:
+                if hit.get("is_premium") is True:
+                    continue
+                dur = float(hit.get("duration") or 0)
+                if dur < min_duration:
+                    continue
+                urls_obj = hit.get("urls") or {}
+                mp4_url = str(urls_obj.get("mp4") or urls_obj.get("mp4_download") or "").strip()
+                if not mp4_url:
+                    continue
+                hit_id = hit.get("id")
+                canonical_id = (
+                    f"coverr:{hit_id}"
+                    if hit_id
+                    else f"coverr:{hashlib.sha1(mp4_url.encode('utf-8')).hexdigest()[:12]}"
+                )
+                is_portrait = bool(hit.get("is_vertical")) or (
+                    int(hit.get("max_height") or 0) > int(hit.get("max_width") or 0)
+                )
+                tags_list = hit.get("tags") or []
+                cand = VideoCandidate(
+                    video_id=canonical_id,
+                    source="coverr_video",
+                    url=mp4_url,
+                    is_portrait=is_portrait,
+                    title=str(hit.get("title") or "").strip(),
+                    description=str(hit.get("description") or "").strip()[:180],
+                    tags=", ".join(str(t) for t in tags_list[:12]),
+                    duration_sec=dur,
+                    query=query,
+                    thumbnail_url=str(hit.get("thumbnail") or "").strip(),
+                )
+                if canonical_id in blocked:
+                    fallback.append(cand)
+                elif (orientation == "portrait" and is_portrait) or (
+                    orientation == "landscape" and not is_portrait
+                ):
+                    preferred_fresh.append(cand)
+                else:
+                    other_fresh.append(cand)
+
+            random.shuffle(preferred_fresh)
+            random.shuffle(other_fresh)
+            random.shuffle(fallback)
+            combined = [*preferred_fresh, *other_fresh]
+            if len(combined) < limit:
+                combined.extend(fallback)
+            return combined[:limit]
+    except Exception as exc:
+        logger.warning("Coverr URL search failed (%s)", exc)
+    return []
+
+
 def fetch_pixabay_vertical_video(
     settings: Settings,
     query: str,
     output_path: Path,
     *,
-    min_duration: int = 6,
+    min_duration: int = 5,
 ) -> Path | None:
-    """Fetch a free HD/4K portrait (or fallback HD) B-roll clip from Pixabay Videos API."""
-    if not settings.has_pixabay:
-        return None
-    try:
-        with httpx.Client(timeout=30.0, follow_redirects=True) as client:
-            resp = client.get(
-                "https://pixabay.com/api/videos/",
-                params={
-                    "key": settings.pixabay_api_key,
-                    "q": query,
-                    "video_type": "film",
-                    "per_page": 30,
-                },
-            )
-            if resp.status_code != 200:
-                logger.warning("Pixabay Videos API returned %d: %s", resp.status_code, resp.text[:200])
-                return None
-            hits = resp.json().get("hits") or []
-            portrait_choices: list[str] = []
-            hd_fallback_choices: list[str] = []
-            for hit in hits:
-                if int(hit.get("duration") or 0) < min_duration:
-                    continue
-                videos_map = hit.get("videos") or {}
-                for tier in ("large", "medium", "small"):
-                    entry = videos_map.get(tier) or {}
-                    w = int(entry.get("width") or 0)
-                    h = int(entry.get("height") or 0)
-                    size_bytes = int(entry.get("size") or 0)
-                    link = str(entry.get("url") or "").strip()
-                    if not link or w <= 0 or h <= 0:
-                        continue
-                    if size_bytes > 25_000_000:
-                        continue
-                    if h > w and w >= 720:
-                        portrait_choices.append(link)
-                        break
-                    if w >= 1280 and not hd_fallback_choices:
-                        hd_fallback_choices.append(link)
-
-            pool = portrait_choices[:6] if portrait_choices else hd_fallback_choices[:6]
-            if not pool:
-                return None
-            chosen_url = random.choice(pool)
-            dl = client.get(chosen_url)
-            if dl.status_code == 200 and dl.content:
-                output_path.parent.mkdir(parents=True, exist_ok=True)
-                output_path.write_bytes(dl.content)
-                return output_path
-    except Exception as exc:
-        logger.warning("Pixabay B-roll fetch failed (%s)", exc)
+    """Fetch a free HD B-roll clip from Pixabay Videos API."""
+    for url in fetch_pixabay_video_urls(settings, query, min_duration=min_duration, limit=6):
+        saved = _download_video_url(url, output_path)
+        if saved:
+            return saved
     return None
+
+
+def _plan_visual_queries_with_ai(
+    settings: Settings,
+    *,
+    quote_text: str,
+    pillar: Pillar,
+    visual_prompt: str,
+    audio_mood: str,
+    primary_query: str,
+    count: int = 3,
+) -> list[str]:
+    """Stage 1 AI Visual Director: plan distinct progression-ordered stock-video search queries."""
+    if not (settings.has_gemini and quote_text.strip()):
+        return []
+    target_n = max(3, int(count))
+    try:
+        client = genai.Client(api_key=settings.gemini_api_key)
+        prompt = f"""
+You are the Visual Director for an aesthetic Instagram quote Reel ({pillar}).
+Plan {target_n} DISTINCT 2-3 word English stock-video search queries (used on Coverr and Pixabay) that visually tell the emotional progression of this exact quote and soundtrack.
+
+Quote on screen: "{quote_text.strip()}"
+Soundtrack mood: {audio_mood or PILLAR_CONFIG[pillar]['audio_mood']}
+Scene concept: {visual_prompt[:200]}
+Initial keyword hint: {primary_query or 'none'}
+
+Rules:
+- Clip 1 sets the opening emotional atmosphere, Clip 2 deepens the feeling, Clip 3 gives a poetic closing breath.
+- Return {target_n} DIFFERENT visual environments/lighting (never 3 variations of the same word).
+- Use concrete, filmable stock-video terms (2-3 words max per query), e.g. "rain night window", "train window dusk", "bonfire night embers", "city lights rain", "ocean waves sunset", "empty highway night", "foggy pine road", "rooftop sunset clouds", "coffee shop rain", "dark clouds twilight".
+- NEVER include words like text, quote, typography, talking, or watermark.
+- DO NOT default to "mountain" unless the quote itself is explicitly about mountains, hills, or escaping to nature.
+"""
+        resp = client.models.generate_content(
+            model=settings.gemini_utility_model,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_schema=VisualScenePlan,
+                temperature=0.55,
+            ),
+        )
+        plan = VisualScenePlan.model_validate_json(resp.text)
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for raw_q in plan.queries:
+            q = " ".join(str(raw_q).strip().split())
+            words = q.split()
+            if 1 <= len(words) <= 4 and 3 <= len(q) <= 40:
+                key = q.lower()
+                if key not in seen:
+                    seen.add(key)
+                    cleaned.append(q)
+            if len(cleaned) >= 4:
+                break
+        if cleaned:
+            logger.info("AI Visual Director planned queries (%s): %s", pillar, cleaned)
+        return cleaned
+    except Exception as exc:
+        logger.debug("AI Visual Director skipped (%s)", exc)
+        return []
+
+
+def _curate_video_candidates_with_ai(
+    settings: Settings,
+    candidates: list[VideoCandidate],
+    *,
+    count: int,
+    quote_text: str,
+    pillar: Pillar,
+    visual_prompt: str,
+    audio_mood: str,
+    orientation: str,
+) -> list[VideoCandidate]:
+    """Stage 2 AI Visual Curator: pick the most quote-matched, visually diverse clips in playback order."""
+    if not (settings.has_gemini and quote_text.strip()) or len(candidates) <= count:
+        return candidates
+    shortlist = candidates[:18]
+    want_n = min(len(shortlist), max(1, count) + 2)
+    lines = [
+        (
+            f"[{idx}] src={c.source} | orient={'portrait' if c.is_portrait else 'landscape'} "
+            f"| dur={c.duration_sec:.0f}s | q={c.query!r} | title={c.title[:80]!r} "
+            f"| tags={c.tags[:110]!r} | desc={c.description[:120]!r}"
+        )
+        for idx, c in enumerate(shortlist)
+    ]
+    try:
+        client = genai.Client(api_key=settings.gemini_api_key)
+        prompt = f"""
+You are the Film Editor selecting the exact {count} background video clips (+ backup indices) for an Instagram quote Reel ({pillar}).
+Return {want_n} zero-based indices from the candidate list below in exact playback order (Clip 1 -> Clip 2 -> Clip 3, then backups).
+
+Quote on screen: "{quote_text.strip()}"
+Soundtrack mood: {audio_mood or PILLAR_CONFIG[pillar]['audio_mood']}
+Target atmosphere: {visual_prompt[:200]}
+Preferred orientation: {orientation}
+
+Available unused stock clips (from Coverr & Pixabay):
+{chr(10).join(lines)}
+
+Strict selection rules:
+1. Pick clips whose title, tags, and description genuinely match THIS quote's emotion and visual poetry.
+2. Ensure strong scene variety across the first {count} clips (different subjects/shots, not repetitive angles of the exact same clip).
+3. Reject corporate offices, business meetings, people smiling at laptops, cartoons/3D animations, gym workouts, food ads, or bright harsh daytime stock clichés.
+4. Blend Coverr and Pixabay naturally whenever both offer strong cinematic mood; prefer `{orientation}` framing when quality is equal, though crisp 16:9 Coverr/Pixabay shots also look cinematic when cropped.
+"""
+        resp = client.models.generate_content(
+            model=settings.gemini_utility_model,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_schema=VisualClipSelection,
+                temperature=0.25,
+            ),
+        )
+        sel = VisualClipSelection.model_validate_json(resp.text)
+        reordered: list[VideoCandidate] = []
+        seen_idx: set[int] = set()
+        for idx in sel.selected_indices:
+            if 0 <= idx < len(shortlist) and idx not in seen_idx:
+                seen_idx.add(idx)
+                reordered.append(shortlist[idx])
+        if not reordered:
+            return candidates
+        for idx, cand in enumerate(candidates):
+            if idx >= len(shortlist) or idx not in seen_idx:
+                reordered.append(cand)
+        logger.info(
+            "AI Visual Curator selected %s | reason=%s",
+            [c.video_id for c in reordered[:count]],
+            sel.reasoning[:160],
+        )
+        return reordered
+    except Exception as exc:
+        logger.debug("AI Visual Curator skipped (%s)", exc)
+        return candidates
+
+
+def fetch_multiple_broll_videos(
+    settings: Settings,
+    queries: list[str],
+    out_dir: Path,
+    *,
+    count: int = 3,
+    pillar: Pillar = "emotional",
+    provider: str = "mix",
+    orientation: str = "portrait",
+    exclude_video_ids: set[str] | None = None,
+    quote_text: str = "",
+    visual_prompt: str = "",
+    audio_mood: str = "",
+) -> tuple[list[Path], str, list[str]]:
+    """Gather up to `count` distinct, AI-curated, non-repeating HD B-roll clips across `queries`."""
+    blocked = set(exclude_video_ids or ())
+    local_clips = _find_local_broll_videos(settings, pillar, limit=count, exclude_ids=blocked)
+    if len(local_clips) >= count:
+        selected_local = local_clips[:count]
+        return selected_local, "local_video", [f"local:{p.name}" for p in selected_local]
+
+    per_query_pools: list[list[VideoCandidate]] = []
+    for q in queries:
+        px_cands: list[VideoCandidate] = []
+        cv_cands: list[VideoCandidate] = []
+        pb_cands: list[VideoCandidate] = []
+        if provider in {"pexels_video", "mix"} and settings.has_pexels:
+            px_cands = fetch_pexels_video_candidates(
+                settings, q, min_duration=4, orientation=orientation, limit=5, exclude_ids=blocked
+            )
+        if provider in {"coverr_video", "mix"} and settings.has_coverr:
+            cv_cands = fetch_coverr_video_candidates(
+                settings, q, min_duration=4, orientation=orientation, limit=5, exclude_ids=blocked
+            )
+        if provider in {"pixabay_video", "mix"} and settings.has_pixabay:
+            pb_cands = fetch_pixabay_video_candidates(
+                settings, q, min_duration=4, orientation=orientation, limit=5, exclude_ids=blocked
+            )
+
+        q_pool: list[VideoCandidate] = []
+        max_len = max(len(px_cands), len(cv_cands), len(pb_cands), 0)
+        for idx in range(max_len):
+            for plist in (px_cands, cv_cands, pb_cands):
+                if idx < len(plist):
+                    q_pool.append(plist[idx])
+        if q_pool:
+            per_query_pools.append(q_pool)
+
+    # Round-robin across queries: pick 1st clip from query A, 1st from query B, 1st from query C, then 2nd round
+    seen_ids: set[str] = {f"local:{p.name}" for p in local_clips}
+    seen_urls: set[str] = set()
+    fresh_ordered: list[VideoCandidate] = []
+    fallback_ordered: list[VideoCandidate] = []
+    max_rounds = max((len(p) for p in per_query_pools), default=0)
+    for round_idx in range(max_rounds):
+        for q_pool in per_query_pools:
+            if round_idx >= len(q_pool):
+                continue
+            cand = q_pool[round_idx]
+            if cand.video_id in seen_ids or cand.url in seen_urls:
+                continue
+            seen_ids.add(cand.video_id)
+            seen_urls.add(cand.url)
+            if cand.video_id in blocked:
+                fallback_ordered.append(cand)
+            else:
+                fresh_ordered.append(cand)
+
+    remaining_needed = max(0, count - len(local_clips))
+    if len(fresh_ordered) > remaining_needed and quote_text.strip() and settings.has_gemini:
+        fresh_ordered = _curate_video_candidates_with_ai(
+            settings,
+            fresh_ordered,
+            count=max(1, remaining_needed),
+            quote_text=quote_text,
+            pillar=pillar,
+            visual_prompt=visual_prompt,
+            audio_mood=audio_mood,
+            orientation=orientation,
+        )
+
+    downloaded: list[Path] = list(local_clips)
+    sources_used: list[str] = ["local_video"] * len(local_clips)
+    clip_ids_used: list[str] = [f"local:{p.name}" for p in local_clips]
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for cand in [*fresh_ordered, *fallback_ordered]:
+        if len(downloaded) >= count:
+            break
+        clip_path = out_dir / f"broll_{len(downloaded)}.mp4"
+        saved = _download_video_url(cand.url, clip_path)
+        if saved:
+            downloaded.append(saved)
+            sources_used.append(cand.source)
+            clip_ids_used.append(cand.video_id)
+
+    if not downloaded:
+        return [], "", []
+    primary_source = sources_used[0] if len(set(sources_used)) == 1 else "+".join(sorted(set(sources_used)))
+    return downloaded, primary_source, clip_ids_used
 
 
 def acquire_visual_asset(
@@ -428,47 +1043,152 @@ def acquire_visual_asset(
     mock: bool = False,
     visual_provider_override: str | None = None,
     video_search_query: str = "",
+    clip_count: int = 1,
+    orientation: str = "portrait",
+    quote_text: str = "",
+    audio_mood: str = "",
 ) -> VisualAsset:
-    """Acquire vertical B-roll video or AI background image based on `visual_provider`."""
+    """Acquire real HD moving video(s) (or fallback image) matched to the quote & audio mood."""
     out_dir.mkdir(parents=True, exist_ok=True)
     provider = visual_provider_override or settings.visual_provider
+    has_video_api = settings.has_pexels or settings.has_pixabay or settings.has_coverr
     want_video = (
         not mock
         and (
-            provider in {"pixabay_video", "pexels_video"}
-            or (provider == "mix" and random.random() < 0.5)
+            provider in {"pixabay_video", "pexels_video", "coverr_video"}
+            or (provider == "mix" and (has_video_api or clip_count > 1))
         )
     )
 
     if want_video:
-        video_out = out_dir / "broll.mp4"
         query_map: dict[Pillar, list[str]] = {
-            "motivational": ["dark misty mountain sunrise", "night city street", "mountain mist dawn"],
-            "emotional": ["rain night window", "city lights rain night", "rain drops glass"],
-            "heartbreak": ["rain night", "ocean waves night", "lonely road night"],
-            "nostalgia": ["golden hour sunset", "sunset evening park", "sunset clouds warm"],
-            "travel": ["mountain road sunset", "ocean cliffs drone", "train window mountains", "misty mountains sunrise"],
-            "love": ["romantic sunset silhouette", "golden hour ocean sunset", "candlelight night aesthetic", "rain window warm lights"],
+            "motivational": [
+                "lonely road dawn",
+                "city skyline sunrise",
+                "ocean cliffs sunrise",
+                "runner silhouette dawn",
+                "foggy bridge morning",
+                "misty mountains sunrise",
+                "night city highway",
+                "golden horizon clouds",
+            ],
+            "emotional": [
+                "rain night window",
+                "foggy pine forest road",
+                "rainy street lights night",
+                "train window evening",
+                "calm ocean twilight",
+                "autumn leaves wind",
+                "empty bench park dusk",
+                "warm coffee rain window",
+            ],
+            "heartbreak": [
+                "rain night street",
+                "bonfire night embers",
+                "dark ocean waves night",
+                "empty highway twilight",
+                "wet asphalt neon lights",
+                "lonely railway tracks dusk",
+                "candle flame dark room",
+                "storm clouds dark sky",
+            ],
+            "nostalgia": [
+                "train window sunset",
+                "golden hour park trees",
+                "evening street lights warm",
+                "sunset beach silhouette",
+                "old bridge golden hour",
+                "foggy valley morning",
+                "warm clouds twilight",
+                "bicycle road sunset",
+            ],
+            "travel": [
+                "winding coastal road",
+                "train window valley",
+                "river valley forest aerial",
+                "desert highway sunset",
+                "ocean cliffs dusk",
+                "misty pine road",
+                "mountain pass clouds",
+                "open road golden hour",
+            ],
+            "love": [
+                "golden hour sunset sky",
+                "warm evening beach waves",
+                "candlelight rain window",
+                "sunset silhouette horizon",
+                "starry night sky clouds",
+                "soft fairy lights bokeh",
+                "twilight lake reflection",
+                "warm sunset clouds",
+            ],
+            "betrayal": [
+                "dark highway night drive",
+                "foggy forest dark",
+                "night rain bokeh street",
+                "stormy sea twilight",
+                "empty subway night",
+                "dark city lights rain",
+                "shadow alley streetlights",
+                "midnight clouds moon",
+            ],
+            "relatable": [
+                "train window evening",
+                "rainy cafe window night",
+                "night bonfire embers",
+                "highway headlights dusk",
+                "calm ocean sunset waves",
+                "foggy pine forest road",
+                "rooftop sunset clouds",
+                "peaceful river valley",
+                "misty mountain clouds",
+            ],
         }
-        fallback_query = random.choice(query_map.get(pillar, ["rain night"]))
+        fallback_queries = list(query_map.get(pillar, ["rainy cafe window night", "train window evening", "sunset sky"]))
+        random.shuffle(fallback_queries)
+        ai_queries = _plan_visual_queries_with_ai(
+            settings,
+            quote_text=quote_text,
+            pillar=pillar,
+            visual_prompt=prompt,
+            audio_mood=audio_mood,
+            primary_query=video_search_query.strip(),
+            count=max(3, int(clip_count)),
+        )
         candidate_queries: list[str] = []
-        if video_search_query.strip():
-            candidate_queries.append(video_search_query.strip())
-        if fallback_query not in candidate_queries:
-            candidate_queries.append(fallback_query)
+        seen_q_lower: set[str] = set()
+        for raw_q in [*ai_queries, video_search_query.strip(), *fallback_queries]:
+            q_clean = raw_q.strip()
+            if q_clean and q_clean.lower() not in seen_q_lower:
+                seen_q_lower.add(q_clean.lower())
+                candidate_queries.append(q_clean)
 
-        for query in candidate_queries:
-            if provider == "pixabay_video" or (provider == "mix" and settings.has_pixabay):
-                px_vid = fetch_pixabay_vertical_video(settings, query, video_out)
-                if px_vid:
-                    return VisualAsset(kind="video", path=px_vid, source="pixabay_video")
-            fetched = fetch_pexels_vertical_video(settings, query, video_out)
-            if fetched:
-                return VisualAsset(kind="video", path=fetched, source="pexels_video")
-
-        local_vid = _find_local_broll_video(settings, pillar)
-        if local_vid:
-            return VisualAsset(kind="video", path=local_vid, source="local_video")
+        exclude_ids = (
+            db.get_recent_video_ids(last_n_reels=settings.video_repeat_window_reels)
+            if db is not None
+            else set()
+        )
+        clips, src, clip_ids = fetch_multiple_broll_videos(
+            settings,
+            candidate_queries[:4],
+            out_dir,
+            count=max(1, int(clip_count)),
+            pillar=pillar,
+            provider=provider,
+            orientation=orientation,
+            exclude_video_ids=exclude_ids,
+            quote_text=quote_text,
+            visual_prompt=prompt,
+            audio_mood=audio_mood,
+        )
+        if clips:
+            return VisualAsset(
+                kind="video",
+                path=clips[0],
+                source=src or "pixabay_video",
+                clip_paths=tuple(clips),
+                clip_ids=tuple(clip_ids),
+            )
 
     bg_path = out_dir / "background.png"
     if not mock and provider in {"cloudflare_flux", "mix"} and settings.has_cloudflare_ai:
