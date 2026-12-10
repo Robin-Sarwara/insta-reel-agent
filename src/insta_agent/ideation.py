@@ -1204,7 +1204,7 @@ Strict rules per candidate:
 {payoff_rule_line}
 3. visual_prompt: Detailed 9:16 portrait scene in English matching the quote mood ({pillar_info['visual_tone']}), explicitly asking for clean dark negative space in the center and ZERO text/letters/watermarks.
 4. video_search_query: 2-3 simple English stock-video keywords matching THIS quote's unique mood — VARY scenes across candidates (e.g. "rain window night", "train window dusk", "bonfire night embers", "ocean sunset waves", "highway headlights night", "foggy forest road", "rooftop clouds sunset", "rainy street bokeh") — DO NOT repeat "mountain" on every quote.
-5. music_search_query: 1-2 simple English keywords to search Instagram Music (/ig_audio) choosing Hindi, Punjabi, OR English vibe that makes the viewer FEEL this quote most deeply (e.g. "lofi hindi song", "punjabi slowed", "billie eilish slowed", "cigarettes after sex", "night changes slowed", "sad piano").
+5. music_search_query: {'2-3 concise words for a HINDI / INDIAN INDIE / PUNJABI song ONLY matching THIS quote deeply (e.g. "Alag Aasmaan", "Ilahi Mohit", "Kun Faya Kun", "Choo Lo slowed", "Zara Sa KK") — ZERO English/Western songs!' if language == 'hi' else '2-3 concise words for an ENGLISH indie / acoustic / slowed+reverb song ONLY matching THIS quote deeply (e.g. "Sparks Coldplay", "Sunsetz slowed", "Night Changes slowed", "Another Love") — ZERO Hindi or Punjabi songs!'}
 6. audio_mood: 2-3 word emotional audio mood phrase.
 7. caption: Natural, conversational 1-2 line reflection + low-friction CTA inviting viewers to save, DM a friend/partner, or drop a quick comment/emoji.
 8. hashtags: 4 to 5 surgical, niche-aligned tags (without #; no generic spam like fyp/viral/explorepage).
@@ -1362,7 +1362,7 @@ Rules:
 4. `hashtags`: 4 to 5 niche hashtags without '#'.
 5. `visual_prompt`: Moody 9:16 atmospheric scene prompt matching this exact quote (zero text).
 6. `video_search_query`: 2–3 concise English stock-video keywords matching THIS quote's mood.
-7. `music_search_query`: 2–4 concise words for an Indian Indie / slowed+reverb / English Indie song fitting THIS quote.
+7. `music_search_query`: {'2–3 concise words for a Hindi / Indian Indie / Punjabi song fitting THIS quote (ZERO English/Western songs).' if language == 'hi' else '2–3 concise words for an English Indie / Acoustic / Pop song fitting THIS quote (ZERO Hindi/Punjabi songs).'}
 8. `audio_mood`: 2–3 word emotional music mood phrase.
 9. `style_preset`: Choose one from: {', '.join(preferred_styles)}.
 10. `template`: Choose one from: {', '.join(preferred_tpls)}.

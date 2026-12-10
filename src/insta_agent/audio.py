@@ -30,157 +30,155 @@ SUPPORTED_LOCAL_EXTS = {".mp3", ".wav", ".m4a", ".aac"}
 
 PILLAR_IG_AUDIO_QUERIES: dict[Pillar, list[str]] = {
     "love": [
-        "Jo Tum Mere Ho Anuv Jain",
-        "Sahiba Aditya Rikhari",
+        "Jo Tum Mere Ho",
+        "Sahiba Aditya",
         "Finding Her Kushagra",
         "Jhol Maanu",
-        "Paro Aditya Rikhari",
-        "Baarishein Anuv Jain",
-        "Iraaday Abdul Hannan",
+        "Paro Aditya",
+        "Baarishein Anuv",
+        "Iraaday slowed",
         "O Maahi slowed",
         "Ve Kamleya slowed",
         "Tera Fitoor slowed",
-        "Mera Mann Kehne Laga",
-        "Sunsetz Cigarettes After Sex",
+        "Mera Mann slowed",
+        "Tum Se Hi",
     ],
     "travel": [
         "Khaabon Ke Parinday",
-        "Ilahi slowed",
+        "Ilahi Mohit",
         "Safarnama slowed",
-        "Sooraj Dooba Hain slowed",
+        "Sooraj Dooba slowed",
         "Patakha Guddi slowed",
-        "Phir Se Ud Chala",
-        "Co2 Prateek Kuhad",
-        "Alag Aasmaan Anuv Jain",
+        "Phir Se Ud",
+        "Alag Aasmaan",
         "Matargashti slowed",
-        "Riptide slowed",
-        "The Night We Met",
-        "Midnight City slowed",
+        "Nadaan Parinde",
+        "Sham Amit",
+        "Hawaon Mein",
+        "Musafir slowed",
     ],
     "heartbreak": [
         "Choo Lo slowed",
-        "Aaoge Tum Kabhi slowed",
-        "Afsos Anuv Jain",
-        "Tu Hai Kahan AUR",
+        "Aaoge Tum Kabhi",
+        "Afsos Anuv",
+        "Tu Hai Kahan",
         "Bikhra Rovalio",
-        "Phir Le Aya Dil",
-        "Tune Jo Na Kaha",
+        "Phir Le Aya",
+        "Tune Jo Na",
         "Shikayat AUR",
-        "Agar Tum Saath Ho slowed",
-        "Another Love Tom Odell",
-        "Past Lives sapientdream",
-        "Heather Conan Gray",
+        "Agar Tum Saath",
+        "Channa Mereya slowed",
+        "Tadap Tadap",
+        "Bhula Dena slowed",
     ],
     "betrayal": [
-        "Afsos Anuv Jain",
+        "Afsos Anuv",
         "Alfaaz slowed",
-        "I Met Her Again",
-        "No Love Shubh slowed",
-        "Cheques Shubh slowed",
-        "Wishes Hasan Raheem",
+        "Thukra Ke Mera",
+        "No Love Shubh",
+        "Cheques Shubh",
+        "Wishes Hasan",
         "Khamoshiyan slowed",
-        "Bewafa Imran Khan slowed",
-        "295 Sidhu slowed",
-        "Regret Sidhu slowed",
-        "Still Rollin slowed",
-        "Another Love Tom Odell",
+        "Bewafa slowed",
+        "295 Sidhu",
+        "Regret Sidhu",
+        "Still Rollin",
+        "Dhokha slowed",
     ],
     "emotional": [
-        "Faasle Aditya Rikhari",
-        "Alag Aasmaan Anuv Jain",
-        "Kasoor Prateek Kuhad",
-        "Cold Mess Prateek Kuhad",
-        "Kahin Toh Hogi Woh",
+        "Faasle Aditya",
+        "Alag Aasmaan",
+        "Kasoor Prateek",
+        "Cold Mess Prateek",
+        "Kahin Toh Hogi",
         "Khairiyat slowed",
-        "Pehle Bhi Main slowed",
-        "Kun Faya Kun slowed",
-        "I Met Her Again",
-        "je te laisserai des mots",
-        "Snowfall Oneheart",
-        "The Night We Met",
+        "Pehle Bhi Main",
+        "Kun Faya Kun",
+        "Zara Sa KK",
+        "Abhi Mujh Mein",
+        "Tujhe Bhula Diya",
+        "Roke Na Ruke",
     ],
     "nostalgia": [
-        "Kahin Toh Hogi Woh",
-        "Woh Din Chhichhore",
+        "Kahin Toh Hogi",
+        "Woh Din",
         "Yaaron KK",
-        "Tera Yaar Hoon Main",
-        "Kasoor Prateek Kuhad",
+        "Tera Yaar Hoon",
+        "Kasoor Prateek",
         "In Dino slowed",
         "Purani Jeans",
         "Masakali slowed",
-        "Night Changes slowed",
-        "The Night We Met",
-        "Co2 Prateek Kuhad",
+        "Atrangi Yaari",
+        "Dil Chahta Hai",
         "Safarnama slowed",
+        "Khaabon Ke Parinday",
     ],
     "motivational": [
-        "Kar Har Maidaan Fateh",
+        "Kar Har Maidaan",
         "Zinda Bhaag Milkha",
-        "Winning Speech Karan Aujla",
-        "Elevated Shubh slowed",
-        "52 Bars Karan Aujla",
+        "Winning Speech",
+        "Elevated Shubh",
+        "52 Bars Aujla",
         "King Shit Shubh",
         "Chak Lein De",
         "Lakshya slowed",
-        "Unstoppable slowed",
-        "Hall of Fame slowed",
-        "Believer slowed",
-        "Another Love Tom Odell",
+        "Aashayein slowed",
+        "Ziddi Dil",
+        "Brothers Anthem",
+        "Sultan slowed",
     ],
     "relatable": [
-        "Choo Lo The Local Train",
-        "Alag Aasmaan Anuv Jain",
-        "Faasle Aditya Rikhari",
-        "Kasoor Prateek Kuhad",
+        "Choo Lo slowed",
+        "Alag Aasmaan",
+        "Faasle Aditya",
+        "Kasoor Prateek",
         "Khaabon Ke Parinday",
         "Aaoge Tum Kabhi",
-        "Co2 Prateek Kuhad",
-        "Tu Hai Kahan AUR",
-        "Sahiba Aditya Rikhari",
+        "Tu Hai Kahan",
+        "Sahiba Aditya",
         "Finding Her Kushagra",
         "Jhol Maanu",
-        "Apocalypse Cigarettes After Sex",
-        "The Night We Met",
+        "Ilahi Mohit",
         "Safarnama slowed",
     ],
     "sarcasm": [
-        "No Love Shubh slowed",
-        "Cheques Shubh slowed",
+        "No Love Shubh",
+        "Cheques Shubh",
         "Softly Karan Aujla",
-        "With You AP Dhillon",
-        "Choo Lo The Local Train",
-        "Afsos Anuv Jain",
-        "Wishes Hasan Raheem",
-        "52 Bars Karan Aujla",
-        "Still Rollin Shubh",
-        "Obsessed Riar Saab",
-        "9:45 Prabh",
+        "With You Dhillon",
+        "Choo Lo slowed",
+        "Afsos Anuv",
+        "Wishes Hasan",
+        "52 Bars Aujla",
+        "Still Rollin",
+        "Obsessed Riar",
+        "9 45 Prabh",
         "King Shit Shubh",
     ],
     "peace": [
-        "Alag Aasmaan Anuv Jain",
+        "Alag Aasmaan",
         "Khaabon Ke Parinday",
         "Safarnama slowed",
-        "Co2 Prateek Kuhad",
-        "Ilahi slowed",
-        "Kun Faya Kun slowed",
-        "Sunsetz Cigarettes After Sex",
-        "Apocalypse Cigarettes After Sex",
-        "Sparks Coldplay",
-        "Yellow Coldplay slowed",
-        "Snowfall Oneheart",
-        "Bloom The Paper Kites",
+        "Ilahi Mohit",
+        "Kun Faya Kun",
+        "Iktara slowed",
+        "Maula Mere Maula",
+        "Sham Amit",
+        "Phir Se Ud",
+        "Nadaan Parinde",
+        "Kho Gaye Hum",
+        "Kahin Toh Hogi",
     ],
     "lyrics": [
         "Zara Sa KK",
-        "Tere Bina AR Rahman",
+        "Tere Bina Rahman",
         "Tu Hi Haqeeqat",
         "Labon Ko KK",
         "Hawayein slowed",
-        "Jo Tum Mere Ho Anuv Jain",
-        "Baarishein Anuv Jain",
-        "Choo Lo The Local Train",
-        "Sahiba Aditya Rikhari",
+        "Jo Tum Mere Ho",
+        "Baarishein Anuv",
+        "Choo Lo slowed",
+        "Sahiba Aditya",
         "Aaj Din Chadheya",
         "Pehli Nazar Mein",
         "Khairiyat slowed",
@@ -188,17 +186,17 @@ PILLAR_IG_AUDIO_QUERIES: dict[Pillar, list[str]] = {
 }
 
 PILLAR_IG_AUDIO_QUERIES_EN: dict[Pillar, list[str]] = {
-    "love": ["Sunsetz Cigarettes After Sex", "Until I Found You Stephen Sanchez", "Dandelions Ruth B slowed", "Yellow Coldplay slowed", "Sparks Coldplay", "Here With Me d4vd"],
-    "peace": ["Sparks Coldplay", "Bloom The Paper Kites", "Snowfall Oneheart", "Anchor Novo Amor", "Yellow Coldplay slowed", "Sunsetz Cigarettes After Sex"],
-    "travel": ["Riptide Vance Joy slowed", "The Night We Met", "Midnight City M83", "Sweater Weather slowed", "Co2 Prateek Kuhad", "Anchor Novo Amor"],
-    "relatable": ["Sweater Weather slowed", "Co2 Prateek Kuhad", "Night Changes slowed", "The Night We Met", "Apocalypse Cigarettes After Sex", "Here With Me d4vd"],
-    "sarcasm": ["505 Arctic Monkeys slowed", "Dark Red Steve Lacy", "Daddy Issues Neighbourhood slowed", "No Love Shubh slowed", "Riptide Vance Joy slowed"],
-    "nostalgia": ["Night Changes slowed", "The Night We Met", "Sparks Coldplay", "Sweater Weather slowed", "Scott Street Phoebe Bridgers"],
-    "motivational": ["Unstoppable Sia slowed", "Hall of Fame slowed", "Believer slowed", "Daylight David Kushner", "Another Love Tom Odell"],
-    "emotional": ["Another Love Tom Odell", "Here With Me d4vd", "Scott Street Phoebe Bridgers", "Je te laisserai des mots", "Sparks Coldplay"],
-    "heartbreak": ["Another Love Tom Odell", "Heather Conan Gray", "Past Lives sapientdream", "Glimpse of Us Joji", "Apocalypse Cigarettes After Sex"],
-    "betrayal": ["Another Love Tom Odell", "505 Arctic Monkeys slowed", "Daddy Issues Neighbourhood slowed", "No Love Shubh slowed", "Daylight David Kushner"],
-    "lyrics": ["Sparks Coldplay", "Yellow Coldplay slowed", "The Night We Met", "Sunsetz Cigarettes After Sex", "Here With Me d4vd", "Glimpse of Us Joji", "Dandelions Ruth B slowed", "Another Love Tom Odell"],
+    "love": ["Sunsetz Cigarettes", "Until I Found You", "Dandelions slowed", "Yellow Coldplay", "Sparks Coldplay", "Here With Me"],
+    "peace": ["Sparks Coldplay", "Bloom Paper Kites", "Snowfall Oneheart", "Anchor Novo Amor", "Yellow Coldplay", "Sunsetz Cigarettes"],
+    "travel": ["Riptide slowed", "Night We Met", "Midnight City", "Sweater Weather", "Anchor Novo Amor", "Safe And Sound"],
+    "relatable": ["Sweater Weather", "Night Changes slowed", "Night We Met", "Apocalypse Cigarettes", "Here With Me", "Scott Street"],
+    "sarcasm": ["505 Arctic Monkeys", "Dark Red Steve Lacy", "Daddy Issues slowed", "Do I Wanna Know", "Sweater Weather"],
+    "nostalgia": ["Night Changes slowed", "Night We Met", "Sparks Coldplay", "Sweater Weather", "Scott Street"],
+    "motivational": ["Unstoppable Sia slowed", "Hall of Fame slowed", "Believer slowed", "Daylight David Kushner", "Another Love slowed"],
+    "emotional": ["Another Love slowed", "Here With Me", "Scott Street", "Je te laisserai", "Sparks Coldplay"],
+    "heartbreak": ["Another Love slowed", "Heather Conan Gray", "Past Lives sapientdream", "Glimpse of Us Joji", "Apocalypse Cigarettes"],
+    "betrayal": ["Another Love slowed", "505 Arctic Monkeys", "Daddy Issues slowed", "Do I Wanna Know", "Daylight David Kushner"],
+    "lyrics": ["Sparks Coldplay", "Yellow Coldplay", "Night We Met", "Sunsetz Cigarettes", "Here With Me", "Glimpse of Us Joji", "Dandelions slowed", "Another Love slowed"],
 }
 
 _JUNK_IG_AUDIO_RE = re.compile(
@@ -691,7 +689,7 @@ def _discover_trending_vocal_queries(
     effective_pillar: Pillar = song_mood_pillar or pillar
     req_count = max(5, min(10, int(desired_count)))
     lang_note = (
-        "modern Indian Indie (Anuv Jain, Aditya Rikhari, The Local Train, Prateek Kuhad, AUR, Maanu, Kushagra, Abdul Hannan), soulful Hindi/Punjabi slowed+reverb, OR atmospheric English indie viral vocal"
+        "Hindi, Urdu, Punjabi, or Indian Indie (Anuv Jain, Aditya Rikhari, The Local Train, Prateek Kuhad, Arijit Singh, KK, Mohit Chauhan, Atif Aslam, AUR, Maanu, Kushagra, Abdul Hannan)"
         if language == "hi"
         else "English indie / pop / acoustic slowed+reverb viral vocal (Coldplay, Cigarettes After Sex, Lord Huron, Tom Odell, Novo Amor, Stephen Sanchez, d4vd, Vance Joy)"
     )
@@ -726,7 +724,7 @@ def _discover_trending_vocal_queries(
         f"STRICT VARIETY & QUALITY RULES:\n"
         f"{extra_pillar_guidance}"
         f"- Return {req_count} COMPLETELY DIFFERENT SONG TITLES from at least 4 DIFFERENT ARTISTS (never 2 versions of the same song!).\n"
-        f"- {'Blend modern Indian Indie + soulful Bollywood/Punjabi slowed + viral English Indie when fitting.' if language == 'hi' else 'Keep ALL picks in ENGLISH (indie acoustic / dreamy pop / slowed+reverb vocals).'}\n"
+        f"- {'STRICTLY HINDI / URDU / PUNJABI / INDIAN INDIE SONGS ONLY — ZERO English or Western songs (NO Coldplay, NO Cigarettes After Sex, NO Paper Kites, NO Tom Odell, NO Lord Huron)!' if language == 'hi' else 'Keep ALL picks STRICTLY in ENGLISH (indie acoustic / dreamy pop / slowed+reverb vocals) — ZERO Hindi or Punjabi songs!'}\n"
         f"- If quote is about mother/parents/home ('maa', 'papa', 'ghar') -> pick ONLY family/home/warm nostalgia songs. NEVER breakup songs!\n"
         f"- If quote is about betrayal/fake people/two-faced loyalty -> pick betrayal/lonely-strength/regret songs.\n"
         f"- If quote is about old friends/school/memories -> pick friendship/memory songs.\n"
@@ -820,7 +818,7 @@ Candidate Instagram /ig_audio tracks:
 {chr(10).join(catalog_lines)}
 
 Strict selection rules:
-- STRONGLY PREFER {'recognizable studio / slowed+reverb English Indie / Acoustic / Pop songs fitting this Reel.' if language == 'en' else 'recognizable studio / slowed+reverb Indian Indie (Anuv Jain, Aditya Rikhari, Prateek Kuhad, The Local Train, AUR), soulful Hindi/Punjabi, or viral English Indie matching the requested mood & subject.'}
+- STRONGLY PREFER {'recognizable studio / slowed+reverb English Indie / Acoustic / Pop songs matching the mood — REJECT any Hindi or Punjabi songs!' if language == 'en' else 'recognizable studio / slowed+reverb HINDI, URDU, PUNJABI, or INDIAN INDIE songs (Anuv Jain, Aditya Rikhari, Prateek Kuhad, The Local Train, AUR, Arijit Singh, KK, Mohit Chauhan, Atif Aslam) — REJECT any English/Western tracks like Coldplay, Cigarettes After Sex, Paper Kites, Tom Odell, Lord Huron!'}
 - DIVERSITY REQUIREMENT: Unless user explicitly requested one specific song title above, EVERY track index you return MUST be a DIFFERENT SONG TITLE (never select two versions or uploads of the same song!).
 - PREFER 10s–45s viral slowed Reel cuts (they usually start directly on the best chorus line).
 - CRITICAL SUBJECT MATCH: Unless user specifically requested a song title above, match the mood of `{effective_pillar}` accurately (e.g. romantic for love, calm for peace, emotional/breakup for heartbreak).
@@ -875,6 +873,7 @@ def _gemini_analyze_song_segment(
     music_query_override: str = "",
     target_duration_sec: float = 7.0,
     song_mood_pillar: Pillar | None = None,
+    language: Language = "hi",
 ) -> AudioLyricAnalysis | None:
     """Listen to the full downloaded track via Gemini, verify studio quality, and locate the best chorus timestamp."""
     if not (settings.has_gemini and local_audio_path.exists()):
@@ -893,6 +892,18 @@ def _gemini_analyze_song_segment(
         pillar_desc = PILLAR_CONFIG[effective_pillar]["description"]
         quote_clause = f'Quote on screen: "{quote_text}".' if quote_text else ""
         req_clause = f' User explicitly asked for song/artist: "{music_query_override}".' if music_query_override.strip() else ""
+        language_rule_note = ""
+        if not music_query_override.strip():
+            if language == "hi":
+                language_rule_note = (
+                    "CRITICAL LANGUAGE RULE: The Reel language is HINDI. The vocals MUST be sung in Hindi, Urdu, or Punjabi! "
+                    "If the singer is singing in English (Western/English lyrics), you MUST set `subject_match=False`, `approved=False`, and `mood_fit_score <= 2.5`."
+                )
+            else:
+                language_rule_note = (
+                    "CRITICAL LANGUAGE RULE: The Reel language is ENGLISH. The vocals MUST be sung in English! "
+                    "If the singer is singing in Hindi, Urdu, or Punjabi, you MUST set `subject_match=False`, `approved=False`, and `mood_fit_score <= 2.5`."
+                )
         lyrics_only_note = (
             "CRITICAL ANTI-HALLUCINATION RULE FOR LYRICS MODE: Listen carefully first to check whether an ACTUAL HUMAN VOICE IS SINGING WORDS! If this file is a piano/guitar/violin instrumental cover or ambient beat WITHOUT human singing, set `has_singing_vocals=False` and `approved=False` (write '(instrumental melody)' in `lyric_snippet` — NEVER hallucinate lyrics from the song title!). Prefer a section with clear sung words over wordless humming ('woah'/'ooh')."
             if pillar == "lyrics"
@@ -903,6 +914,7 @@ def _gemini_analyze_song_segment(
 Listen carefully to the ENTIRE uploaded audio file ("{track.title}" by {track.artist}, total duration ~{dur_sec}s).
 We are placing a {target_duration_sec:.1f}-second slice of this track behind an Instagram quote Reel ({pillar}: {pillar_desc}).
 {quote_clause}{req_clause}
+{language_rule_note}
 {lyrics_only_note}
 
 Evaluate strictly:
@@ -1009,7 +1021,7 @@ def _collect_ig_candidates(
             desired_count=max(5, min_dl_cnt + 2),
         )
         source_pool_map = PILLAR_IG_AUDIO_QUERIES_EN if language == "en" else PILLAR_IG_AUDIO_QUERIES
-        pillar_pool = list(source_pool_map.get(effective_pillar, PILLAR_IG_AUDIO_QUERIES.get(effective_pillar, ["Alag Aasmaan Anuv Jain", "Choo Lo The Local Train"])))
+        pillar_pool = list(source_pool_map.get(effective_pillar, source_pool_map.get("peace", ["Alag Aasmaan"])))
         random.shuffle(pillar_pool)
         seen_q: set[str] = {q.strip().lower() for q in (exclude_queries or []) if q.strip()}
         seen_q_keys: set[str] = set()
@@ -1060,9 +1072,11 @@ def _collect_ig_candidates(
             if q_list:
                 per_query_tracks.append(q_list)
 
+        lang_fallback_map = PILLAR_IG_AUDIO_QUERIES_EN if language == "en" else PILLAR_IG_AUDIO_QUERIES
+        fallback_default = ["Sparks Coldplay"] if language == "en" else ["Alag Aasmaan"]
         dl_count = sum(1 for t in by_id.values() if t.download_url)
         if override_clean and dl_count == 0:
-            for q in PILLAR_IG_AUDIO_QUERIES.get(effective_pillar, ["Arijit Singh slowed"])[:2]:
+            for q in lang_fallback_map.get(effective_pillar, fallback_default)[:2]:
                 try:
                     fetched = ig_client.fetch_trending_audio(audio_type="original_sound", search_query=q)
                     if fetched:
@@ -1117,7 +1131,7 @@ def _collect_ig_candidates(
 
         dl_count = sum(1 for t in by_id.values() if t.download_url)
         if dl_count < min_dl_cnt:
-            supp_q = override_clean or PILLAR_IG_AUDIO_QUERIES.get(effective_pillar, ["Alag Aasmaan Anuv Jain"])[0]
+            supp_q = override_clean or lang_fallback_map.get(effective_pillar, fallback_default)[0]
             try:
                 fetched = ig_client.fetch_trending_audio(audio_type="music", search_query=supp_q)
                 if fetched:
@@ -1310,6 +1324,7 @@ def select_audio_candidates(
             music_query_override=music_query_override,
             target_duration_sec=target_duration_sec,
             song_mood_pillar=song_mood_pillar,
+            language=language,
         )
         if analysis is None:
             analysis = AudioLyricAnalysis(
@@ -1480,6 +1495,7 @@ def select_audio_track(
                 chosen,
                 quote_text=quote_text,
                 target_duration_sec=target_duration_sec,
+                language=language,
             )
             if analysis and analysis.best_start_sec > 0:
                 local_track.start_sec = round(analysis.best_start_sec, 2)

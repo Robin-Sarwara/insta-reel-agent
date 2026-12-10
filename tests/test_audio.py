@@ -641,6 +641,40 @@ def test_clean_song_lookup_and_lyrics_subagents(tmp_path: Path) -> None:
     assert all(c.words for c in plan.cues)
 
 
+def test_hindi_and_english_song_pools_are_strictly_separated() -> None:
+    from insta_agent.audio import PILLAR_IG_AUDIO_QUERIES, PILLAR_IG_AUDIO_QUERIES_EN
+
+    english_banned = (
+        "coldplay",
+        "cigarettes",
+        "paper kites",
+        "tom odell",
+        "conan gray",
+        "oneheart",
+        "sapientdream",
+        "vance joy",
+        "night we met",
+        "night changes",
+        "hall of fame",
+        "believer",
+        "unstoppable",
+        "i met her again",
+        "midnight city",
+        "je te laisserai",
+        "riptide",
+    )
+    for pillar_name, queries in PILLAR_IG_AUDIO_QUERIES.items():
+        joined = " | ".join(queries).lower()
+        for bad in english_banned:
+            assert bad not in joined, f"Hindi pool {pillar_name!r} leaked English song token {bad!r}"
+
+    hindi_banned = ("shubh", "anuv", "arijit", "mohit", "prateek kuhad", "aditya", "kk")
+    for pillar_name, queries in PILLAR_IG_AUDIO_QUERIES_EN.items():
+        joined = " | ".join(queries).lower()
+        for bad in hindi_banned:
+            assert bad not in joined, f"English pool {pillar_name!r} leaked Hindi/Punjabi token {bad!r}"
+
+
 
 
 
