@@ -736,6 +736,8 @@ def test_telegram_polling_session_pauses_and_restores_webhook(monkeypatch, tmp_p
         output_dir=tmp_path / "out",
         telegram_bot_token="123:fake",
         telegram_chat_id="999",
+        telegram_webhook_url="",
+        telegram_webhook_secret="",
     )
     monkeypatch.setattr(notifier, "get_telegram_webhook_info", lambda cfg: {})
     with notifier.telegram_polling_session(settings_no_hook):

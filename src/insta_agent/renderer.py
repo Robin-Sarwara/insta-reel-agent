@@ -1077,41 +1077,48 @@ def _render_lyric_sync_overlay_video(
     total_frames = max(1, int(round(duration_sec * REEL_FPS)))
 
     def _encode_overlay(codec_args: list[str]) -> subprocess.CompletedProcess[bytes]:
-        proc = subprocess.Popen(
-            [
-                ffmpeg_exe,
-                "-y",
-                "-f",
-                "image2pipe",
-                "-framerate",
-                str(REEL_FPS),
-                "-vcodec",
-                "png",
-                "-i",
-                "pipe:0",
-                *codec_args,
-                str(overlay_mov),
-            ],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        )
-        assert proc.stdin is not None
-        iv_idx = 0
-        try:
-            for f in range(total_frames):
-                t = f / REEL_FPS
-                while iv_idx < len(intervals) and t >= intervals[iv_idx][1]:
-                    iv_idx += 1
-                if iv_idx < len(intervals) and intervals[iv_idx][0] <= t < intervals[iv_idx][1]:
-                    proc.stdin.write(intervals[iv_idx][2])
-                else:
-                    proc.stdin.write(blank_bytes)
-            proc.stdin.close()
-        except BrokenPipeError:
-            pass
-        out_b, err_b = proc.communicate()
-        return subprocess.CompletedProcess(proc.args, proc.returncode, out_b, err_b)
+        overlay_err = work_dir / "overlay_ffmpeg.log"
+        with overlay_err.open("wb") as err_fh:
+            proc = subprocess.Popen(
+                [
+                    ffmpeg_exe,
+                    "-y",
+                    "-f",
+                    "image2pipe",
+                    "-framerate",
+                    str(REEL_FPS),
+                    "-vcodec",
+                    "png",
+                    "-i",
+                    "pipe:0",
+                    *codec_args,
+                    str(overlay_mov),
+                ],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL,
+                stderr=err_fh,
+            )
+            assert proc.stdin is not None
+            iv_idx = 0
+            try:
+                for f in range(total_frames):
+                    t = f / REEL_FPS
+                    while iv_idx < len(intervals) and t >= intervals[iv_idx][1]:
+                        iv_idx += 1
+                    if iv_idx < len(intervals) and intervals[iv_idx][0] <= t < intervals[iv_idx][1]:
+                        proc.stdin.write(intervals[iv_idx][2])
+                    else:
+                        proc.stdin.write(blank_bytes)
+            except BrokenPipeError:
+                pass
+            finally:
+                try:
+                    proc.stdin.close()
+                except Exception:
+                    pass
+            returncode = proc.wait()
+        err_b = overlay_err.read_bytes() if overlay_err.exists() else b""
+        return subprocess.CompletedProcess(proc.args, returncode, b"", err_b)
 
     res = _encode_overlay(["-c:v", "qtrle", "-pix_fmt", "argb"])
     if res.returncode != 0 or not overlay_mov.exists():

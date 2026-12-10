@@ -731,8 +731,8 @@ def _discover_trending_vocal_queries(
         f"- If quote is about betrayal/fake people/two-faced loyalty -> pick betrayal/lonely-strength/regret songs.\n"
         f"- If quote is about old friends/school/memories -> pick friendship/memory songs.\n"
         f"- If quote is about life exhaustion, wanting peace, solo escape, missing carefree youth, or relatable burnout -> pick soulful indie/acoustic/peaceful slowed songs — avoid loud party tracks or overplayed clichés.{avoid_clause}\n"
-        f"- Format EACH result strictly as 2 to 4 searchable words: 'Song Artist' or 'Song slowed' "
-        f"(never 1 generic word like 'afsos' or 'sad' which returns junk uploads!).\n"
+        f"- Format EACH result strictly as 2 to 3 short searchable words ONLY: 'Song Artist' or 'Song slowed' "
+        f"(e.g. 'Ilahi Mohit', 'Alag Aasmaan', 'Safarnama slowed' — NEVER include movie names or 4+ words!).\n"
         f"Return ONLY the {req_count} queries, comma-separated."
     )
     try:
@@ -754,7 +754,10 @@ def _discover_trending_vocal_queries(
             clean = re.sub(r"^\d+[\).\s-]+", "", part.strip())
             clean = re.sub(r"[^a-zA-Z0-9\s]", "", clean).strip()
             words = clean.split()
-            if 1 <= len(words) <= 5 and 3 <= len(clean) <= 38:
+            if len(words) > 3:
+                clean = " ".join(words[:3])
+                words = clean.split()
+            if 1 <= len(words) <= 4 and 3 <= len(clean) <= 38:
                 lower = clean.lower()
                 q_key = extract_song_family_key(clean)
                 if (
@@ -1070,6 +1073,47 @@ def _collect_ig_candidates(
                                 by_id[tr.audio_id] = tr
                 except Exception as exc:
                     logger.warning("Override fallback IG audio query %r failed: %s", q, exc)
+
+        dl_count = sum(1 for t in by_id.values() if t.download_url)
+        distinct_dl_families = {
+            k
+            for t in by_id.values()
+            if t.download_url and not _is_junk_ig_audio_title(t.title, t.artist)
+            and (k := extract_song_family_key(t.title, t.artist))
+        }
+        if not override_clean and len(distinct_dl_families) < (min_dl_cnt + 1):
+            queried_lower = {q.strip().lower() for _at, q in searches}
+            for extra_q in pillar_pool:
+                if extra_q.strip().lower() in queried_lower:
+                    continue
+                q_key = extract_song_family_key(extra_q)
+                if _matches_song_family(q_key, all_blocked_keys):
+                    continue
+                queried_lower.add(extra_q.strip().lower())
+                q_extra_list: list[AudioTrack] = []
+                try:
+                    fetched = ig_client.fetch_trending_audio(audio_type="original_sound", search_query=extra_q)
+                    if fetched:
+                        db.upsert_audio_tracks(fetched)
+                    for tr in fetched:
+                        if tr.duration_ms < 8000:
+                            continue
+                        if exclude_audio_ids and tr.audio_id in exclude_audio_ids:
+                            continue
+                        existing = by_id.get(tr.audio_id)
+                        if existing is None or (tr.download_url and not existing.download_url):
+                            by_id[tr.audio_id] = tr
+                        q_extra_list.append(tr)
+                        if tr.download_url and not _is_junk_ig_audio_title(tr.title, tr.artist):
+                            sk = extract_song_family_key(tr.title, tr.artist)
+                            if sk:
+                                distinct_dl_families.add(sk)
+                except Exception as exc:
+                    logger.warning("Top-up IG audio query %r failed: %s", extra_q, exc)
+                if q_extra_list:
+                    per_query_tracks.append(q_extra_list)
+                if len(distinct_dl_families) >= (min_dl_cnt + 2):
+                    break
 
         dl_count = sum(1 for t in by_id.values() if t.download_url)
         if dl_count < min_dl_cnt:
@@ -1585,7 +1629,7 @@ def _clean_song_lookup_terms(title: str, artist: str = "") -> str:
     """Strip bracketed edit tags and viral-upload filler words to get clean Song Artist search terms."""
     clean_t = re.sub(r"[\(\[\{][^\)\]\}]*[\)\]\}]", " ", str(title or ""))
     clean_t = re.sub(
-        r"\b(slowed|reverb|lofi|edit|edits|audio|lyrics?|status|official|video|version|original|remix|mashup|hd|hq)\b",
+        r"\b(slowed|reverb|lofi|edit|edits|audio|lyrics?|status|official|video|version|original|remix|mashup|hd|hq|reprise|unplugged|acoustic|cover|by|from|feat|ft|sound|songs?)\b",
         " ",
         clean_t,
         flags=re.IGNORECASE,
@@ -1609,7 +1653,9 @@ def _fetch_official_lyrics_reference(settings: Settings, title: str, artist: str
     """Fetch official song lyrics via LRCLIB (free API) with Gemini Google Search fallback."""
     query_full = _clean_song_lookup_terms(title, artist)
     query_short = _clean_song_lookup_terms(title, "")
-    queries = [q for q in (query_full, query_short) if q]
+    title_prefix = " ".join(query_short.split()[:2]).strip()
+    queries = [q for q in (query_full, query_short, title_prefix) if q]
+    target_tokens = {w for w in query_full.lower().split() if len(w) >= 2}
     seen_q: set[str] = set()
     for q in queries:
         ql = q.lower()
@@ -1622,12 +1668,15 @@ def _fetch_official_lyrics_reference(settings: Settings, title: str, artist: str
                 if resp.status_code == 200:
                     items = resp.json()
                     if isinstance(items, list) and items:
-                        # Prefer results that have plainLyrics or syncedLyrics
-                        items_sorted = sorted(
-                            items,
-                            key=lambda it: (1 if it.get("plainLyrics") else 0, 1 if it.get("syncedLyrics") else 0),
-                            reverse=True,
-                        )
+                        def _lrclib_score(it: dict) -> tuple[int, int, int]:
+                            meta_str = f"{it.get('trackName', '')} {it.get('artistName', '')}".lower()
+                            meta_toks = {w for w in re.sub(r"[^a-z0-9\s]", " ", meta_str).split() if len(w) >= 2}
+                            tok_overlap = len(target_tokens & meta_toks)
+                            has_plain = 1 if it.get("plainLyrics") else 0
+                            has_synced = 1 if it.get("syncedLyrics") else 0
+                            return (tok_overlap, has_plain, has_synced)
+
+                        items_sorted = sorted(items, key=_lrclib_score, reverse=True)
                         top = items_sorted[0]
                         plain = str(top.get("plainLyrics") or "").strip()
                         if not plain and top.get("syncedLyrics"):
@@ -1635,7 +1684,7 @@ def _fetch_official_lyrics_reference(settings: Settings, title: str, artist: str
                         plain = re.sub(r"[\u0900-\u097F]+", "", plain).strip()
                         if len(plain) >= 30:
                             logger.info("LRCLIB matched official lyrics for %r (%s - %s)", q, top.get("trackName"), top.get("artistName"))
-                            return plain[:2400]
+                            return plain[:3800]
         except Exception as exc:
             logger.debug("LRCLIB lyrics lookup failed for %r: %s", q, exc)
 
@@ -1645,7 +1694,7 @@ def _fetch_official_lyrics_reference(settings: Settings, title: str, artist: str
             res = client.models.generate_content(
                 model=settings.gemini_utility_model,
                 contents=(
-                    f"Search Google for the exact official lyrics of the song '{query_full}'. "
+                    f"Search Google for the COMPLETE full official lyrics (all verses and chorus) of the song '{query_full}'. "
                     f"Return ONLY the song's clean lyrics in Romanized Hinglish / English letters (ZERO Devanagari, no intro/outro chatter)."
                 ),
                 config=types.GenerateContentConfig(
@@ -1656,7 +1705,7 @@ def _fetch_official_lyrics_reference(settings: Settings, title: str, artist: str
             txt = re.sub(r"[\u0900-\u097F]+", "", (res.text or "")).strip()
             if len(txt) >= 30:
                 logger.info("Gemini search matched lyrics reference for %r (%d chars)", query_full, len(txt))
-                return txt[:2400]
+                return txt[:3800]
         except Exception as exc:
             logger.debug("Gemini lyrics search fallback skipped: %s", exc)
     return ""
@@ -1912,14 +1961,15 @@ def _extract_matching_lyrics_window(
     official_lyrics: str,
     *,
     window_lines: int = 8,
+    pad_lines: int = 0,
 ) -> str:
-    """Locate ONLY the contiguous stanza of `official_lyrics` actually matching what was heard in audio."""
+    """Locate the contiguous stanza of `official_lyrics` matching what was heard, plus optional `pad_lines` context."""
     if not heard_text.strip() or not official_lyrics.strip():
         return ""
     lines = [ln.strip() for ln in official_lyrics.splitlines() if ln.strip()]
     if not lines:
         return ""
-    if len(lines) <= window_lines:
+    if len(lines) <= window_lines + (2 * pad_lines):
         return "\n".join(lines)
 
     heard_norm = re.sub(r"[^a-z0-9\s]", "", heard_text.lower()).strip()
@@ -1928,7 +1978,7 @@ def _extract_matching_lyrics_window(
         return ""
 
     best_score = 0.0
-    best_slice: list[str] = []
+    best_idx = 0
     step = max(1, len(lines) - window_lines + 1)
     for idx in range(step):
         chunk = lines[idx : idx + window_lines]
@@ -1939,10 +1989,12 @@ def _extract_matching_lyrics_window(
         score = 0.65 * overlap + 0.35 * seq
         if score > best_score:
             best_score = score
-            best_slice = chunk
+            best_idx = idx
     if best_score < 0.28:
         return ""
-    return "\n".join(best_slice)
+    start_i = max(0, best_idx - max(0, int(pad_lines)))
+    end_i = min(len(lines), best_idx + window_lines + max(0, int(pad_lines)))
+    return "\n".join(lines[start_i:end_i])
 
 
 def extract_synced_lyrics_from_audio(
@@ -1956,230 +2008,19 @@ def extract_synced_lyrics_from_audio(
     mock: bool = False,
     mood_category: Pillar | None = None,
 ) -> SyncedLyricsPlan:
-    """Slice exact track window, transcribe verbatim sung words, polish via LRCLIB, and force-align via MMS-300M."""
-    dur = max(6.0, float(duration_sec))
-    clean_title = re.sub(r"[\(\[\{][^\)\]\}]*[\)\]\}]", "", str(audio_track.title or "")).strip() or "This song"
-    snippet_seed = re.sub(r"[\u0900-\u097F]+", "", str(audio_track.lyric_snippet or "")).strip()
-    mood_queries_fallback: dict[Pillar, list[str]] = {
-        "heartbreak": ["rain night window", "dark ocean waves night", "empty highway twilight", "foggy pine forest"],
-        "love": ["golden hour sunset sky", "candlelight rain window", "twilight lake reflection", "warm sunset clouds"],
-        "peace": ["misty mountain waterfall", "lush green valley fog", "golden sunset forest lake", "sunlight through forest trees"],
-        "motivational": ["misty mountains sunrise", "lonely road dawn", "ocean cliffs sunrise", "golden horizon clouds"],
-        "emotional": ["rain night window", "train window evening", "calm ocean twilight", "foggy pine forest road"],
-        "travel": ["winding coastal road", "train window valley", "mountain pass clouds", "open road golden hour"],
-        "nostalgia": ["train window sunset", "golden hour park trees", "old bridge golden hour", "warm clouds twilight"],
-    }
-    fallback_queries = mood_queries_fallback.get(
-        mood_category or "lyrics",
-        [
-            "misty mountain waterfall",
-            "lush green valley fog",
-            "golden sunset forest lake",
-            "sunlight through forest trees",
-        ],
-    )
-    fallback_mood = (
-        PILLAR_CONFIG[mood_category]["visual_tone"].split(",")[0].strip()
-        if mood_category and mood_category in PILLAR_CONFIG
-        else "serene lush mountain waterfall"
-    )
+    """Run LyricTranscriberAgent + LyricSyncAgent to produce word-by-word synced lyrics."""
+    from insta_agent.lyrics_agents import run_lyrics_subagents
 
-    def _fallback_plan() -> SyncedLyricsPlan:
-        lines = [part.strip() for part in re.split(r"[,/|;\n]+", snippet_seed) if len(part.strip()) >= 3][:4]
-        if len(lines) < 2:
-            if language == "en":
-                lines = [
-                    "Some songs feel like",
-                    "quiet sunlight through the trees",
-                    f"{clean_title[:28]}",
-                    "pure peace in every second",
-                ]
-            else:
-                lines = [
-                    "Pov: kuch gaane bas",
-                    "dil ko sukoon de jaate hain",
-                    f"{clean_title[:28]}",
-                    "khamoshi mein bhi apnapan hai",
-                ]
-        usable_start = 0.6
-        usable_span = max(4.0, dur - 1.0)
-        step = usable_span / len(lines)
-        cues: list[LyricCue] = []
-        floor_t = 0.0
-        for i, txt in enumerate(lines):
-            raw_cue = LyricCue(
-                start_sec=round(usable_start + i * step, 2),
-                end_sec=round(min(dur - 0.12, usable_start + (i + 1) * step - 0.10), 2),
-                text=txt,
-            )
-            w_list = _sanitize_word_timings(raw_cue, dur, min_start=floor_t)
-            if w_list:
-                cues.append(
-                    LyricCue(
-                        start_sec=w_list[0].start_sec,
-                        end_sec=w_list[-1].end_sec,
-                        text=" ".join(w.word for w in w_list),
-                        words=w_list,
-                    )
-                )
-                floor_t = round(w_list[-1].end_sec + 0.04, 2)
-        return SyncedLyricsPlan(
-            intro_pov="",
-            cues=cues,
-            visual_mood=fallback_mood,
-            video_search_queries=list(fallback_queries),
-            caption=(
-                f"Turn up the volume & let {clean_title} bring you calm ✨\nSave this peaceful vibe."
-                if language == "en"
-                else f"{clean_title} aur yeh sukoon... 🌿\nKisko yeh gaana pasand hai? Save karke rakho ✨"
-            ),
-            hashtags=(
-                ["songlyrics", "aestheticreels", "mindpeace", "calmvibes"]
-                if language == "en"
-                else ["songlyrics", "hindisongs", "sukoon", "aestheticreels"]
-            ),
-        )
-
-    local_path = Path(audio_track.local_path) if audio_track.local_path else None
-    if mock or not settings.has_gemini or local_path is None or not local_path.exists():
-        return _fallback_plan()
-
-    work_dir = temp_dir or (settings.output_dir / "_tmp_lyrics")
-    work_dir.mkdir(parents=True, exist_ok=True)
-    slice_path = slice_audio_preview_clip(
-        local_path,
-        work_dir / f"lyric_slice_{audio_track.audio_id}.mp3",
+    return run_lyrics_subagents(
+        settings,
+        audio_track,
         start_sec=start_sec,
-        duration_sec=dur,
-        settings=settings,
-    )
-    target_audio = slice_path or local_path
-    mime_type = "audio/mp3" if target_audio.suffix.lower() == ".mp3" else ("audio/wav" if target_audio.suffix.lower() == ".wav" else "audio/mp4")
-    audio_bytes = target_audio.read_bytes()[:4_000_000]
-    if not audio_bytes:
-        return _fallback_plan()
-
-    audio_part = types.Part.from_bytes(data=audio_bytes, mime_type=mime_type)
-    genai_client = genai.Client(api_key=settings.gemini_api_key)
-
-    visual_guide = (
-        PILLAR_CONFIG[mood_category]["visual_tone"]
-        if (mood_category and mood_category in PILLAR_CONFIG)
-        else "calm serene lush nature & mountain waterfall aesthetics"
+        duration_sec=duration_sec,
+        language=language,
+        temp_dir=temp_dir,
+        mock=mock,
+        mood_category=mood_category,
     )
 
-    # Pass 1: Audio-Only Verbatim Transcription (TEXT ONLY — MMS-300M ONNX computes exact 20ms timestamps!)
-    pass1_prompt = f"""
-Listen VERY carefully to this EXACT {dur:.1f}-second audio clip ("{audio_track.title}"). Do NOT guess verses from memory!
-Transcribe EVERY SINGLE WORD you literally hear sung from start to finish of THIS clip.
-
-Strict Rules:
-1. `lines`: Return chronological subtitle phrases (3 to 6 words per line).
-   - Include EVERY repeated word/phrase literally sung (e.g. if the singer sings "Main tere, main tere", write "Main tere main tere" — NEVER collapse or omit words!).
-   - Write Hindi/Urdu/Punjabi lyrics strictly in natural Romanized Hinglish (e.g. "Main tere main tere", "kadmon mein rakh doon yeh jahan", "Mera ishq deewangi", "Hai nahi hai nahi") or English if sung in English. ZERO Devanagari script!
-   - NEVER include words you did not actually hear sung in THIS clip.
-2. `visual_mood`: 2-4 word aesthetic visual atmosphere matching BOTH the sung lyrics' emotion and this category tone ({visual_guide}).
-3. `video_search_queries`: 4 atmospheric cinematic B-roll queries (2-4 words each, ZERO humans/costumes) closely matched to the song's lyrics and {visual_guide} (e.g. rainy night street/ocean twilight for heartbreak, golden hour sunset/candlelight for love, misty mountain waterfall/sunlit forest for peace, sunrise peaks/dawn road for motivation).
-4. `caption`: 1-2 short poetic {'English' if language == 'en' else 'Hinglish'} lines matching this song + save/tag CTA.
-5. `hashtags`: 4-5 clean tags without '#'.
-"""
-    draft: SungLyricsDraft | None = None
-    model_candidates: list[str] = []
-    for m in ("gemini-2.5-flash", settings.gemini_text_model, settings.gemini_utility_model):
-        if m and m not in model_candidates:
-            model_candidates.append(m)
-
-    for model_name in model_candidates:
-        try:
-            res = genai_client.models.generate_content(
-                model=model_name,
-                contents=[audio_part, pass1_prompt],
-                config=types.GenerateContentConfig(
-                    response_mime_type="application/json",
-                    response_schema=SungLyricsDraft,
-                    temperature=0.05,
-                ),
-            )
-            parsed = SungLyricsDraft.model_validate_json(res.text)
-            if parsed.lines:
-                draft = parsed
-                break
-        except Exception as exc:
-            logger.warning("Gemini Pass 1 lyrics draft failed on %s: %s", model_name, exc)
-
-    if draft is None:
-        return _fallback_plan()
-
-    heard_joined = " ".join(ln.strip() for ln in draft.lines if ln.strip())
-    official_lyrics = _fetch_official_lyrics_reference(settings, audio_track.title, audio_track.artist)
-    matched_stanza = _extract_matching_lyrics_window(heard_joined, official_lyrics, window_lines=10)
-
-    # Pass 2: Correct ONLY minor misheard spellings using the verified matching stanza
-    if matched_stanza:
-        draft_lines_txt = "\n".join(f"- {ln}" for ln in draft.lines if ln.strip())
-        pass2_prompt = f"""
-You heard these raw sung lines in this {dur:.1f}s clip:
-{draft_lines_txt}
-
-Matched Official Lyrics Stanza:
-{matched_stanza}
-
-Task: Listen to the audio clip again and polish ONLY minor misheard spellings (for example, fix phonetics like "khalon" -> "kadmon", "deewangi" spelling) while keeping EVERY repeated phrase ("Main tere main tere", "Hai nahi hai nahi") and NEVER adding lines from the stanza that are not sung in THIS clip! Split long lines cleanly into 3-5 word subtitle lines in natural Romanized Hinglish / English (zero Devanagari).
-"""
-        for model_name in model_candidates[:2]:
-            try:
-                res2 = genai_client.models.generate_content(
-                    model=model_name,
-                    contents=[audio_part, pass2_prompt],
-                    config=types.GenerateContentConfig(
-                        response_mime_type="application/json",
-                        response_schema=SungLyricsDraft,
-                        temperature=0.05,
-                    ),
-                )
-                refined = SungLyricsDraft.model_validate_json(res2.text)
-                if refined.lines and sum(len(x.split()) for x in refined.lines) >= 2:
-                    draft = refined
-                    break
-            except Exception as exc:
-                logger.debug("Gemini Pass 2 spelling polish skipped on %s: %s", model_name, exc)
-
-    clean_lines: list[str] = []
-    for raw_ln in draft.lines:
-        txt = re.sub(r"[\u0900-\u097F]+", "", str(raw_ln or "")).strip()
-        txt = re.sub(r"\s+", " ", txt)
-        if txt and "(melodic humming)" not in txt.lower():
-            clean_lines.append(txt)
-
-    if not clean_lines:
-        return _fallback_plan()
-
-    # Step 3: 20ms CTC forced alignment via Meta MMS-300M ONNX
-    aligned_cues = _force_align_words_mms_onnx(
-        target_audio,
-        clean_lines,
-        settings=settings,
-        duration_sec=dur,
-    )
-    if not aligned_cues or sum(len(c.words) for c in aligned_cues) < 2:
-        logger.warning("MMS-300M ONNX returned insufficient aligned words (%d lines); falling back.", len(aligned_cues))
-        return _fallback_plan()
-
-    for idx, sc in enumerate(aligned_cues, start=1):
-        w_str = " ".join(f"{w.word}[{w.start_sec:.2f}-{w.end_sec:.2f}]" for w in sc.words)
-        logger.info("MMS Aligned Line %d (%.2f->%.2f): %s", idx, sc.start_sec, sc.end_sec, w_str)
-
-    clean_queries = [q.strip() for q in draft.video_search_queries if q.strip()][:4]
-    if not clean_queries:
-        clean_queries = _fallback_plan().video_search_queries
-
-    return SyncedLyricsPlan(
-        intro_pov="",
-        cues=aligned_cues,
-        visual_mood=draft.visual_mood.strip() or "serene lush mountain waterfall",
-        video_search_queries=clean_queries,
-        caption=re.sub(r"[\u0900-\u097F]+", "", draft.caption or "").strip() or _fallback_plan().caption,
-        hashtags=[t.strip().lstrip("#") for t in draft.hashtags if t.strip()][:5] or _fallback_plan().hashtags,
-    )
 
 

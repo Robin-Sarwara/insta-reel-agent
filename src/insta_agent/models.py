@@ -211,3 +211,24 @@ class SungLyricsDraft(BaseModel):
     caption: str = Field(default="", description="1-2 line warm aesthetic Instagram caption + save/tag CTA")
     hashtags: list[str] = Field(default_factory=list, description="4 to 5 niche hashtags without '#'")
 
+
+class VerbatimLyricsDraft(BaseModel):
+    """Full-clip verbatim transcript + clean split lines produced by LyricTranscriberAgent."""
+
+    raw_transcript: str = Field(
+        default="",
+        description="Complete continuous word-for-word transcript of everything sung from 0.0s to end of clip in Romanized Hinglish or English (zero Devanagari)",
+    )
+    lines: list[str] = Field(
+        default_factory=list,
+        description="All sung lyric phrases in chronological order (2-5 words per line, Romanized Hinglish or English, zero Devanagari — include every line sung)",
+    )
+    visual_mood: str = Field(default="", description="2-4 word aesthetic visual mood")
+    video_search_queries: list[str] = Field(
+        default_factory=list,
+        description="4 atmospheric nature/aesthetic stock-video queries (zero humans/costumes)",
+    )
+    caption: str = Field(default="", description="1-2 line warm poetic Instagram caption + save/tag CTA")
+    hashtags: list[str] = Field(default_factory=list, description="4 to 5 niche hashtags without '#'")
+
+

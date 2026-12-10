@@ -609,5 +609,38 @@ def test_select_audio_candidates_top5_lyrics_mood_category(monkeypatch, tmp_path
     assert len(keys) == 5
 
 
+def test_clean_song_lookup_and_lyrics_subagents(tmp_path: Path) -> None:
+    from insta_agent.audio import _clean_song_lookup_terms
+    from insta_agent.lyrics_agents import LyricSyncAgent, run_lyrics_subagents
+    from insta_agent.models import LyricCue, WordTiming
+
+    assert _clean_song_lookup_terms("ilahi-Reprise by Mohit Chauhan") == "ilahi Mohit Chauhan"
+    assert _clean_song_lookup_terms("Zara Sa (Slowed+Reverb) - KK", "KK") == "Zara Sa KK"
+
+    trimmed = LyricSyncAgent._trim_single_word_humming_overhang(
+        [
+            LyricCue(start_sec=0.5, end_sec=2.0, text="Mera falsafa", words=[WordTiming(start_sec=0.5, end_sec=1.1, word="Mera"), WordTiming(start_sec=1.2, end_sec=2.0, word="falsafa")]),
+            LyricCue(start_sec=10.5, end_sec=13.5, text="Ilahi", words=[WordTiming(start_sec=10.5, end_sec=13.5, word="Ilahi")]),
+        ]
+    )
+    assert trimmed[0].start_sec == 0.5
+    assert trimmed[1].start_sec == 12.25
+    assert trimmed[1].end_sec == 13.5
+    assert trimmed[1].words[0].start_sec == 12.25
+
+    settings = Settings(data_dir=tmp_path / "data", output_dir=tmp_path / "out", gemini_api_key="")
+    plan = run_lyrics_subagents(
+        settings,
+        AudioTrack(audio_id="ilahi", source="ig_audio", title="ilahi-Reprise by Mohit Chauhan", duration_ms=14000),
+        duration_sec=13.9,
+        language="hi",
+        mock=True,
+        mood_category="peace",
+    )
+    assert len(plan.cues) >= 2
+    assert all(c.words for c in plan.cues)
+
+
+
 
 
