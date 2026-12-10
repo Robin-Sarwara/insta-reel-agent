@@ -15,15 +15,20 @@ from insta_agent.db import Database
 from insta_agent.insights import run_insights_sync
 from insta_agent.instagram import InstagramClient
 from insta_agent.models import Pillar
-from insta_agent.notifier import send_telegram_message
+from insta_agent.notifier import (
+    delete_telegram_webhook,
+    get_telegram_webhook_info,
+    send_telegram_message,
+    set_telegram_webhook,
+)
 from insta_agent.pipeline import publish_existing_reel, run_reel_pipeline
 from insta_agent.scheduler import start_daemon
 from insta_agent.storage import R2Storage
 from insta_agent.trends import build_daily_trend_brief
 
 SLOT_PILLARS: dict[str, tuple[Pillar, ...]] = {
-    "morning": ("motivational", "travel"),
-    "afternoon": ("love", "nostalgia", "relatable"),
+    "morning": ("motivational", "travel", "peace"),
+    "afternoon": ("love", "nostalgia", "relatable", "sarcasm", "lyrics"),
     "night": ("emotional", "heartbreak", "betrayal"),
 }
 
@@ -69,15 +74,27 @@ def _build_parser() -> argparse.ArgumentParser:
     p_dry.add_argument("--account", choices=["en", "hi"], default="en", help="Target IG account profile")
     p_dry.add_argument(
         "--pillar",
-        choices=["motivational", "emotional", "heartbreak", "nostalgia", "travel", "love", "betrayal", "relatable"],
+        choices=["motivational", "emotional", "heartbreak", "nostalgia", "travel", "love", "betrayal", "relatable", "sarcasm", "peace", "lyrics"],
         default=None,
     )
     p_dry.add_argument("--style", choices=list(STYLE_PRESETS.keys()), default=None)
     p_dry.add_argument(
         "--template",
-        choices=["minimal_single", "scenic_montage", "black_drop", "cinema_letterbox"],
+        choices=["minimal_single", "scenic_montage", "black_drop", "cinema_letterbox", "rapid_list", "lyric_sync"],
         default=None,
         help="Override visual Reel layout template",
+    )
+    p_dry.add_argument(
+        "--language",
+        choices=["en", "hi"],
+        default=None,
+        help="Override quote/lyrics language (skips Telegram language prompt)",
+    )
+    p_dry.add_argument(
+        "--lyrics-mood",
+        choices=["heartbreak", "love", "peace", "motivational", "emotional", "travel", "nostalgia"],
+        default=None,
+        help="Override song mood category when generating Music Lyrics Reels",
     )
     p_dry.add_argument(
         "--music",
@@ -103,15 +120,27 @@ def _build_parser() -> argparse.ArgumentParser:
     p_pub.add_argument("--account", choices=["en", "hi"], default="en", help="Target IG account profile")
     p_pub.add_argument(
         "--pillar",
-        choices=["motivational", "emotional", "heartbreak", "nostalgia", "travel", "love", "betrayal", "relatable"],
+        choices=["motivational", "emotional", "heartbreak", "nostalgia", "travel", "love", "betrayal", "relatable", "sarcasm", "peace", "lyrics"],
         default=None,
     )
     p_pub.add_argument("--style", choices=list(STYLE_PRESETS.keys()), default=None)
     p_pub.add_argument(
         "--template",
-        choices=["minimal_single", "scenic_montage", "black_drop", "cinema_letterbox"],
+        choices=["minimal_single", "scenic_montage", "black_drop", "cinema_letterbox", "rapid_list", "lyric_sync"],
         default=None,
         help="Override visual Reel layout template",
+    )
+    p_pub.add_argument(
+        "--language",
+        choices=["en", "hi"],
+        default=None,
+        help="Override quote/lyrics language (skips Telegram language prompt)",
+    )
+    p_pub.add_argument(
+        "--lyrics-mood",
+        choices=["heartbreak", "love", "peace", "motivational", "emotional", "travel", "nostalgia"],
+        default=None,
+        help="Override song mood category when generating Music Lyrics Reels",
     )
     p_pub.add_argument(
         "--music",
@@ -156,6 +185,12 @@ def _build_parser() -> argparse.ArgumentParser:
     p_slot.add_argument("--slot", choices=["morning", "afternoon", "night"], required=True)
     p_slot.add_argument("--no-trial", action="store_true", help="Publish directly to followers (skip Trial Reels)")
     p_slot.add_argument("--dry-run", action="store_true", help="Render locally without publishing")
+    p_slot.add_argument(
+        "--language",
+        choices=["en", "hi"],
+        default=None,
+        help="Override quote/lyrics language (skips Telegram language prompt)",
+    )
     _add_telegram_pick_args(p_slot)
 
     p_sync = sub.add_parser("sync-state", help="Pull or push account SQLite state DB with Cloudflare R2")
@@ -164,6 +199,16 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p_tg = sub.add_parser("test-telegram", help="Send a test Telegram alert using configured BotFather credentials")
     p_tg.add_argument("--account", choices=["en", "hi"], default="hi")
+
+    p_wh = sub.add_parser("setup-telegram-webhook", help="Register, inspect, or remove the on-demand Telegram webhook")
+    p_wh.add_argument("--account", choices=["en", "hi"], default="hi")
+    p_wh.add_argument("--url", default="", help="Webhook URL (falls back to TELEGRAM_WEBHOOK_URL)")
+    p_wh.add_argument("--secret", default="", help="Webhook secret token (falls back to TELEGRAM_WEBHOOK_SECRET)")
+    p_wh.add_argument("--status", action="store_true", help="Show current Telegram webhook status")
+    p_wh.add_argument("--delete", action="store_true", help="Delete the active Telegram webhook")
+
+    p_rwh = sub.add_parser("restore-webhook", help="Restore configured Telegram webhook after polling")
+    p_rwh.add_argument("--account", choices=["en", "hi"], default="hi")
 
     p_stat = sub.add_parser("status", help="Show recent Reels, pillar weights, and environment readiness")
     p_stat.add_argument("--account", choices=["en", "hi"], default="en")
@@ -275,9 +320,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             visual_provider=args.visual,
             music_query=args.music,
             duration_sec=args.duration,
+            quote_language=args.language,
+            lyrics_mood=args.lyrics_mood,
             interactive_telegram=_resolve_telegram_pick(args),
             approval_timeout_sec=args.pick_timeout,
         )
+        if result.get("status") == "CANCELLED":
+            console.print("[bold yellow]Reel creation cancelled by user.[/bold yellow]")
+            console.print(result)
+            return 0
         console.print("[bold green]Dry-run complete![/bold green]")
         console.print(result)
         return 0
@@ -294,9 +345,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             is_trial=not args.no_trial,
             visual_provider=args.visual,
             music_query=args.music,
+            quote_language=args.language,
+            lyrics_mood=args.lyrics_mood,
             interactive_telegram=_resolve_telegram_pick(args),
             approval_timeout_sec=args.pick_timeout,
         )
+        if result.get("status") == "CANCELLED":
+            console.print("[bold yellow]Reel creation cancelled by user.[/bold yellow]")
+            console.print(result)
+            return 0
         console.print("[bold green]Published to Instagram![/bold green]")
         console.print(result)
         return 0
@@ -389,9 +446,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             dry_run=bool(args.dry_run),
             mock=False,
             is_trial=not args.no_trial,
+            quote_language=args.language,
             interactive_telegram=_resolve_telegram_pick(args),
             approval_timeout_sec=args.pick_timeout,
         )
+        if result.get("status") == "CANCELLED":
+            console.print("[bold yellow]Reel creation cancelled by user.[/bold yellow]")
+            console.print(result)
+            return 0
         label = "Dry-run" if args.dry_run else "Published"
         console.print(f"[bold green]Slot '{args.slot}' ({chosen_pillar}) -> {label}![/bold green]")
         console.print(result)
@@ -426,6 +488,45 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         console.print("[bold red]Telegram sendMessage failed. Check bot token, chat_id, and make sure you sent /start to your bot.[/bold red]")
         return 1
+
+    if args.command == "setup-telegram-webhook":
+        if not settings.has_telegram:
+            console.print("[bold red]Telegram is not configured.[/bold red] Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID.")
+            return 1
+        if args.status:
+            console.print(get_telegram_webhook_info(settings))
+            return 0
+        if args.delete:
+            ok = delete_telegram_webhook(settings, drop_pending_updates=False)
+            console.print("[bold green]Deleted Telegram webhook.[/bold green]" if ok else "[bold red]Failed to delete webhook.[/bold red]")
+            return 0 if ok else 1
+        raw_url = (args.url or settings.telegram_webhook_url).strip()
+        if raw_url and "/telegram-webhook" not in raw_url:
+            raw_url = f"{raw_url.rstrip('/')}/telegram-webhook"
+        secret_tok = (args.secret or settings.telegram_webhook_secret).strip()
+        if not raw_url:
+            console.print("[bold red]Provide --url or set TELEGRAM_WEBHOOK_URL in .env.[/bold red]")
+            return 1
+        ok = set_telegram_webhook(settings, url=raw_url, secret_token=secret_tok)
+        if ok:
+            console.print(f"[bold green]Registered Telegram webhook -> {raw_url}[/bold green]")
+            return 0
+        console.print("[bold red]Failed to register Telegram webhook.[/bold red]")
+        return 1
+
+    if args.command == "restore-webhook":
+        raw_url = settings.telegram_webhook_url.strip()
+        if not raw_url:
+            return 0
+        if "/telegram-webhook" not in raw_url:
+            raw_url = f"{raw_url.rstrip('/')}/telegram-webhook"
+        ok = set_telegram_webhook(
+            settings,
+            url=raw_url,
+            secret_token=settings.telegram_webhook_secret.strip(),
+        )
+        console.print(f"[bold green]Restored Telegram webhook -> {raw_url}[/bold green]" if ok else "[yellow]Could not restore Telegram webhook.[/yellow]")
+        return 0
 
     return 1
 

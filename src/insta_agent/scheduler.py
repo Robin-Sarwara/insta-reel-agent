@@ -22,8 +22,8 @@ logger = logging.getLogger(__name__)
 
 # 3x/day peak-hour mood-matched slots (IST) covering all 6 weighted categories in ALL_PILLARS
 DAILY_SLOT_SCHEDULE: tuple[tuple[int, int, str, tuple[Pillar, ...]], ...] = (
-    (9, 0, "slot_morning", ("motivational", "travel")),
-    (15, 0, "slot_afternoon", ("love", "nostalgia", "relatable")),
+    (9, 0, "slot_morning", ("motivational", "travel", "peace")),
+    (15, 0, "slot_afternoon", ("love", "nostalgia", "relatable", "sarcasm", "lyrics")),
     (21, 0, "slot_night", ("emotional", "heartbreak", "betrayal")),
 )
 FOUR_PILLAR_SCHEDULE = DAILY_SLOT_SCHEDULE

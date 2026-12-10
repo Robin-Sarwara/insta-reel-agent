@@ -17,6 +17,8 @@ on:
           - insights
           - dry_run_morning
           - test_telegram
+          - on_demand_publish
+          - on_demand_dry_run
       account:
         description: 'Target account profile'
         required: true
@@ -65,6 +67,8 @@ jobs:
       TELEGRAM_APPROVAL_TIMEOUT_SEC: "600"
       AUDIO_PICKER_URL: ${{ secrets.AUDIO_PICKER_URL }}
       AUDIO_PICKER_SECRET: ${{ secrets.AUDIO_PICKER_SECRET }}
+      TELEGRAM_WEBHOOK_URL: ${{ secrets.TELEGRAM_WEBHOOK_URL }}
+      TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
       TIMEZONE: Asia/Kolkata
 
     steps:
@@ -124,12 +128,23 @@ jobs:
             test_telegram)
               python -m insta_agent test-telegram --account "$ACCOUNT"
               ;;
+            on_demand_publish)
+              python -m insta_agent publish --account "$ACCOUNT" --no-trial
+              ;;
+            on_demand_dry_run)
+              python -m insta_agent dry-run --account "$ACCOUNT"
+              ;;
           esac
 
       - name: Push updated SQLite DB to Cloudflare R2
-        if: always() && steps.resolve.outputs.action != 'test_telegram' && steps.pull_state.outcome == 'success'
+        if: always() && steps.resolve.outputs.action != 'test_telegram' && steps.resolve.outputs.action != 'on_demand_dry_run' && steps.resolve.outputs.action != 'dry_run_morning' && steps.pull_state.outcome == 'success'
         run: |
           python -m insta_agent sync-state --account "${{ steps.resolve.outputs.account }}" --direction push
+
+      - name: Restore Telegram on-demand webhook
+        if: always() && env.TELEGRAM_WEBHOOK_URL != ''
+        run: |
+          python -m insta_agent restore-webhook --account "${{ steps.resolve.outputs.account }}" || true
 
       - name: Send Telegram failure alert
         if: failure()

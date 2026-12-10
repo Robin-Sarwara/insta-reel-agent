@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 import hashlib
 import hmac
 import json
@@ -16,9 +18,92 @@ import httpx
 
 from insta_agent.audio import extract_ig_audio_id_from_text
 from insta_agent.config import Settings
-from insta_agent.models import AudioLyricAnalysis, AudioTrack, CriticScore, Pillar, QuoteCandidate
+from insta_agent.models import AudioLyricAnalysis, AudioTrack, CriticScore, Language, Pillar, QuoteCandidate
 
 logger = logging.getLogger(__name__)
+
+
+def get_telegram_webhook_info(settings: Settings) -> dict:
+    """Fetch current Telegram Bot webhook configuration via getWebhookInfo."""
+    if not settings.has_telegram:
+        return {}
+    url = f"https://api.telegram.org/bot{settings.telegram_bot_token}/getWebhookInfo"
+    try:
+        with httpx.Client(timeout=15.0) as client:
+            resp = client.get(url)
+            if resp.status_code == 200:
+                return dict(resp.json().get("result") or {})
+    except Exception as exc:
+        logger.debug("Telegram getWebhookInfo failed: %s", exc)
+    return {}
+
+
+def delete_telegram_webhook(settings: Settings, *, drop_pending_updates: bool = False) -> bool:
+    """Remove any active Telegram webhook so long-polling getUpdates can run without 409 conflicts."""
+    if not settings.has_telegram:
+        return False
+    url = f"https://api.telegram.org/bot{settings.telegram_bot_token}/deleteWebhook"
+    try:
+        with httpx.Client(timeout=15.0) as client:
+            resp = client.post(url, json={"drop_pending_updates": drop_pending_updates})
+            return resp.status_code == 200 and bool(resp.json().get("ok"))
+    except Exception as exc:
+        logger.warning("Telegram deleteWebhook failed: %s", exc)
+        return False
+
+
+def set_telegram_webhook(
+    settings: Settings,
+    *,
+    url: str = "",
+    secret_token: str = "",
+) -> bool:
+    """Register Telegram Bot webhook URL for on-demand triggers."""
+    target_url = (url or settings.telegram_webhook_url).strip()
+    target_secret = (secret_token or settings.telegram_webhook_secret).strip()
+    if not (settings.has_telegram and target_url):
+        return False
+    api_url = f"https://api.telegram.org/bot{settings.telegram_bot_token}/setWebhook"
+    payload: dict[str, object] = {
+        "url": target_url,
+        "allowed_updates": ["message", "callback_query"],
+    }
+    if target_secret:
+        payload["secret_token"] = target_secret
+    try:
+        with httpx.Client(timeout=15.0) as client:
+            resp = client.post(api_url, json=payload)
+            if resp.status_code == 200 and resp.json().get("ok"):
+                return True
+            logger.warning("Telegram setWebhook returned %s: %s", resp.status_code, resp.text[:200])
+            return False
+    except Exception as exc:
+        logger.warning("Telegram setWebhook failed: %s", exc)
+        return False
+
+
+@contextmanager
+def telegram_polling_session(settings: Settings) -> Iterator[None]:
+    """Temporarily pause any active Telegram webhook during getUpdates pickers and restore it on exit."""
+    if not settings.has_telegram:
+        yield
+        return
+    info = get_telegram_webhook_info(settings)
+    saved_url = str(info.get("url") or "").strip()
+    if saved_url:
+        if delete_telegram_webhook(settings, drop_pending_updates=False):
+            logger.info("Paused Telegram webhook (%s) for interactive polling.", saved_url)
+    try:
+        yield
+    finally:
+        restore_url = settings.telegram_webhook_url.strip() or saved_url
+        if restore_url:
+            if set_telegram_webhook(
+                settings,
+                url=restore_url,
+                secret_token=settings.telegram_webhook_secret.strip(),
+            ):
+                logger.info("Restored Telegram webhook (%s).", restore_url)
 
 
 def send_telegram_message(settings: Settings, text: str) -> bool:
@@ -165,7 +250,7 @@ def request_telegram_quote_selection(
     round_num: int = 1,
     max_rounds: int = 3,
     timeout_sec: int = 600,
-) -> tuple[Literal["pick", "more", "custom", "timeout"], int | str]:
+) -> tuple[Literal["pick", "more", "custom", "cancel", "timeout"], int | str]:
     """Send ranked quotes + 'Write My Own Quote' to Telegram and wait up to `timeout_sec`."""
     if not settings.has_telegram or not candidates:
         return "timeout", 0
@@ -175,17 +260,19 @@ def request_telegram_quote_selection(
     mins_label = max(1, round(timeout_sec / 60)) if timeout_sec >= 60 else f"{timeout_sec}s"
     wait_label = f"{mins_label} min" if isinstance(mins_label, int) else mins_label
 
-    header_label = "Mixed (5 Relatable + 5 Mix)" if pillar == "mixed" else f"'{pillar}'"
+    header_label = "Mixed (Peace + Happy + Sad)" if pillar == "mixed" else f"'{pillar}'"
     lines = [
         f"[{settings.account_key.upper()}] Pick a quote ({header_label}, Round {round_num}/{max_rounds}):\n"
     ]
     for idx, (cand, score) in enumerate(candidates, start=1):
         payoff_txt = cand.payoff.strip()
+        is_rapid_list = ("|" in payoff_txt) and len([p for p in payoff_txt.split("|") if p.strip()]) >= 2
         is_reveal = bool(payoff_txt) and not payoff_txt.startswith(("—", "-", "~"))
-        badge = " [2-Part Reveal]" if is_reveal else ""
+        badge = " [Rapid List]" if is_rapid_list else (" [2-Part Reveal]" if is_reveal else "")
         item = f"{idx}. [{cand.pillar}] ({score.overall_score:.1f}⭐){badge}\n{cand.hook.strip()}"
         if payoff_txt:
-            item += f"\n↳ {payoff_txt}"
+            display_payoff = " → ".join(p.strip() for p in payoff_txt.split("|") if p.strip()) if is_rapid_list else payoff_txt
+            item += f"\n↳ {display_payoff}"
         lines.append(item + "\n")
     hint = (
         f"Tap 1-{len(candidates)} or reply 1-{len(candidates)}"
@@ -200,6 +287,7 @@ def request_telegram_quote_selection(
     if round_num < max_rounds:
         keyboard.append([{"text": f"🔄 {len(candidates)} More Quotes", "callback_data": f"more:{pick_id}"}])
     keyboard.append([{"text": "✍️ Write My Own Quote", "callback_data": f"custom:{pick_id}"}])
+    keyboard.append([{"text": "❌ Cancel", "callback_data": f"qcancel:{pick_id}"}])
 
     with httpx.Client(timeout=35.0) as client:
         # 1. Drain any stale updates so we only react to replies after this prompt
@@ -313,6 +401,14 @@ def request_telegram_quote_selection(
                             settings,
                             "✍️ Send your quote now!\n(Tip: use '|' or a blank line for a 2-part reveal, e.g. 'Log poochte hain sukoon kya hai? | Pahadon ki subah.')",
                         )
+                    elif data == f"qcancel:{pick_id}":
+                        try:
+                            client.post(f"{base_url}/answerCallbackQuery", json={"callback_query_id": cb_id, "text": "Cancelled!"})
+                        except Exception:
+                            pass
+                        _clear_keyboard()
+                        send_telegram_message(settings, "🛑 Reel creation cancelled.")
+                        return "cancel", 0
 
                 msg = upd.get("message")
                 if msg:
@@ -321,6 +417,10 @@ def request_telegram_quote_selection(
                         continue
                     raw_text = str(msg.get("text") or "").strip()
                     text = raw_text.lower()
+                    if text in _CANCEL_TEXT_ALIASES:
+                        _clear_keyboard()
+                        send_telegram_message(settings, "🛑 Reel creation cancelled.")
+                        return "cancel", 0
                     if awaiting_custom_quote:
                         if raw_text and not raw_text.startswith("/"):
                             return "custom", raw_text
@@ -356,8 +456,9 @@ def request_telegram_song_selection(
     clip_duration_sec: float = 7.0,
     download_dir: Path | None = None,
     initial_search_query: str = "",
-) -> tuple[Literal["pick", "more", "search", "audio_id", "local_audio", "timeout"], int, str]:
-    """Send 3 playable song clips + IG Song Browser WebApp + custom link/MP3 upload to Telegram."""
+    header_context: str = "",
+) -> tuple[Literal["pick", "more", "search", "audio_id", "local_audio", "cancel", "timeout"], int, str]:
+    """Send playable song clips + IG Song Browser WebApp + custom link/MP3 upload to Telegram."""
     if not settings.has_telegram or not options:
         return "timeout", 0, ""
 
@@ -387,10 +488,16 @@ def request_telegram_song_selection(
             else f"Trending Picks (Round {round_num}/{max_rounds})"
         )
         clip_secs = max(1, int(round(clip_duration_sec)))
-        header_msg = (
-            f"🎧 [{settings.account_key.upper()}] Listen & pick the {clip_secs}s song lines ({round_desc})\n"
-            f"Quote [{pillar}]: \"{quote_preview}\""
-        )
+        if header_context.strip():
+            header_msg = (
+                f"🎧 [{settings.account_key.upper()}] Listen & pick 1 of {len(options)} songs ({round_desc})\n"
+                f"{header_context.strip()}"
+            )
+        else:
+            header_msg = (
+                f"🎧 [{settings.account_key.upper()}] Listen & pick the {clip_secs}s song lines ({round_desc})\n"
+                f"Quote [{pillar}]: \"{quote_preview}\""
+            )
         webapp_url = build_audio_picker_webapp_url(
             settings,
             quote_text=quote_text,
@@ -453,11 +560,12 @@ def request_telegram_song_selection(
         ]
         keyboard: list[list[dict[str, str]]] = [song_btns]
         if round_num < max_rounds:
-            keyboard.append([{"text": "🔄 More Songs", "callback_data": f"songmore:{pick_id}"}])
+            keyboard.append([{"text": f"🔄 {len(options)} More Songs", "callback_data": f"songmore:{pick_id}"}])
+        keyboard.append([{"text": "❌ Cancel", "callback_data": f"songcancel:{pick_id}"}])
 
         prompt_msg = (
             f"Tap 1-{len(options)}"
-            + (", 🔄 More Songs" if round_num < max_rounds else "")
+            + (f", 🔄 {len(options)} More Songs" if round_num < max_rounds else "")
             + (", tap 🎧 Open IG Song Browser below," if webapp_url else "")
             + " paste an Instagram audio link, type any song/artist name, OR attach an MP3 "
             + f"within {wait_label} (auto-picks #1 on timeout)."
@@ -570,8 +678,19 @@ def request_telegram_song_selection(
                         except Exception:
                             pass
                         _clear_keyboard()
-                        send_telegram_message(settings, "🔄 Searching Instagram for 3 more trending songs...")
+                        send_telegram_message(settings, f"🔄 Searching Instagram for {len(options)} more trending songs...")
                         return "more", 0, ""
+                    elif data == f"songcancel:{pick_id}":
+                        try:
+                            client.post(
+                                f"{base_url}/answerCallbackQuery",
+                                json={"callback_query_id": cb_id, "text": "Cancelled!"},
+                            )
+                        except Exception:
+                            pass
+                        _clear_keyboard()
+                        _send_confirm("🛑 Reel creation cancelled.", remove_kb=True)
+                        return "cancel", 0, ""
 
                 msg = upd.get("message")
                 if msg:
@@ -622,6 +741,10 @@ def request_telegram_song_selection(
 
                     raw_text = str(msg.get("text") or "").strip()
                     lower_text = raw_text.lower()
+                    if lower_text in _CANCEL_TEXT_ALIASES:
+                        _clear_keyboard()
+                        _send_confirm("🛑 Reel creation cancelled.", remove_kb=True)
+                        return "cancel", 0, ""
                     ig_aid = extract_ig_audio_id_from_text(raw_text)
                     if ig_aid:
                         _clear_keyboard()
@@ -634,7 +757,7 @@ def request_telegram_song_selection(
                             return "pick", choice_num - 1, ""
                     elif lower_text in {"more", "more songs", "next", "reroll"} and round_num < max_rounds:
                         _clear_keyboard()
-                        send_telegram_message(settings, "🔄 Searching Instagram for 3 more trending songs...")
+                        send_telegram_message(settings, f"🔄 Searching Instagram for {len(options)} more trending songs...")
                         return "more", 0, ""
                     elif 2 <= len(raw_text) <= 60 and not raw_text.startswith("/"):
                         _clear_keyboard()
@@ -651,24 +774,44 @@ def request_telegram_song_selection(
 
 
 _CATEGORY_OPTIONS: tuple[tuple[str, str, str], ...] = (
-    ("mixed", "✨ Mixed (5 Relatable + 5 Mix)", "Mixed (5 Relatable + 5 Mix)"),
+    ("mixed", "✨ Mixed (Peace + Happy + Sad)", "Mixed (Peace + Happy + Sad)"),
+    ("peace", "🌿 Mind Peace & Happy", "Mind Peace & Happy"),
     ("relatable", "🏔️ Relatable / Escape", "Relatable / Escape"),
+    ("sarcasm", "😏 Sarcasm / Dark Humor", "Sarcasm / Dark Humor"),
     ("love", "❤️ Love", "Love"),
+    ("travel", "✈️ Travel & Peace", "Travel & Peace"),
+    ("nostalgia", "🤝 Friends & Memories", "Friends & Memories"),
+    ("motivational", "🔥 Motivation", "Motivation"),
+    ("emotional", "🌧️ Emotional", "Emotional"),
     ("heartbreak", "💔 Heartbreak", "Heartbreak"),
     ("betrayal", "🗡️ Betrayal", "Betrayal"),
-    ("emotional", "🌧️ Emotional", "Emotional"),
-    ("nostalgia", "🤝 Friends & Memories", "Friends & Memories"),
-    ("travel", "✈️ Travel & Peace", "Travel & Peace"),
-    ("motivational", "🔥 Motivation", "Motivation"),
 )
 
 _CATEGORY_TEXT_ALIASES: dict[str, Pillar | None] = {
     "mixed": None,
     "mix": None,
     "all": None,
+    "peace": "peace",
+    "mindpeace": "peace",
+    "mind peace": "peace",
+    "calm": "peace",
+    "happy": "peace",
+    "sukoon": "peace",
+    "lyrics": "lyrics",
+    "lyric": "lyrics",
+    "song": "lyrics",
+    "songs": "lyrics",
+    "song lyrics": "lyrics",
+    "music": "lyrics",
     "relatable": "relatable",
     "escape": "relatable",
     "life": "relatable",
+    "sarcasm": "sarcasm",
+    "sarcastic": "sarcasm",
+    "roast": "sarcasm",
+    "darkhumor": "sarcasm",
+    "humor": "sarcasm",
+    "funny": "sarcasm",
     "love": "love",
     "heartbreak": "heartbreak",
     "sad": "heartbreak",
@@ -681,18 +824,424 @@ _CATEGORY_TEXT_ALIASES: dict[str, Pillar | None] = {
     "memories": "nostalgia",
     "nostalgia": "nostalgia",
     "travel": "travel",
-    "peace": "travel",
     "motivational": "motivational",
     "motivation": "motivational",
 }
 
 
-def request_telegram_category_selection(
+_LANGUAGE_OPTIONS: tuple[tuple[str, str, Language], ...] = (
+    ("hi", "🇮🇳 Hindi / Hinglish", "hi"),
+    ("en", "🇬🇧 English", "en"),
+)
+
+_LANGUAGE_TEXT_ALIASES: dict[str, Language] = {
+    "hi": "hi",
+    "hindi": "hi",
+    "hinglish": "hi",
+    "in": "hi",
+    "en": "en",
+    "eng": "en",
+    "english": "en",
+}
+
+_CANCEL_TEXT_ALIASES: frozenset[str] = frozenset({
+    "cancel",
+    "/cancel",
+    "stop",
+    "/stop",
+    "abort",
+    "/abort",
+    "exit",
+    "quit",
+    "cancel reel",
+    "stop reel",
+})
+
+
+def request_telegram_language_selection(
     settings: Settings,
     *,
+    default_language: Language = "hi",
     timeout_sec: int = 180,
-) -> tuple[Literal["pick", "custom", "timeout"], Pillar | str | None]:
-    """Ask the user which Reel category (or custom quote) they want FIRST in Telegram."""
+) -> tuple[Literal["pick", "cancel", "timeout"], Language]:
+    """Ask the user FIRST in Telegram whether today's Reel should be Hindi/Hinglish or English."""
+    if not settings.has_telegram:
+        return "timeout", default_language
+
+    base_url = f"https://api.telegram.org/bot{settings.telegram_bot_token}"
+    pick_id = uuid.uuid4().hex[:8]
+    mins_label = max(1, round(timeout_sec / 60)) if timeout_sec >= 60 else f"{timeout_sec}s"
+    wait_label = f"{mins_label} min" if isinstance(mins_label, int) else mins_label
+    default_lbl = "Hindi / Hinglish" if default_language == "hi" else "English"
+
+    msg_text = (
+        f"🌐 [{settings.account_key.upper()}] Which language quotes / lyrics do you want today?\n\n"
+        f"Tap a button or reply 'hindi' / 'english' within {wait_label} (defaults to {default_lbl})."
+    )
+    keyboard = [
+        [{"text": label, "callback_data": f"lang:{pick_id}:{key}"} for key, label, _val in _LANGUAGE_OPTIONS],
+        [{"text": "❌ Cancel", "callback_data": f"langcancel:{pick_id}"}],
+    ]
+    label_by_key = {key: label for key, label, _val in _LANGUAGE_OPTIONS}
+    val_by_key = {key: val for key, _label, val in _LANGUAGE_OPTIONS}
+
+    with httpx.Client(timeout=35.0) as client:
+        offset = 0
+        try:
+            drain = client.get(f"{base_url}/getUpdates", params={"timeout": 0, "limit": 100})
+            if drain.status_code == 200:
+                results = drain.json().get("result") or []
+                if results:
+                    offset = int(results[-1]["update_id"]) + 1
+        except Exception as exc:
+            logger.debug("Telegram language drain skipped: %s", exc)
+
+        sent_msg_id: int | None = None
+        try:
+            send_resp = client.post(
+                f"{base_url}/sendMessage",
+                json={
+                    "chat_id": settings.telegram_chat_id,
+                    "text": msg_text,
+                    "reply_markup": {"inline_keyboard": keyboard},
+                    "disable_web_page_preview": True,
+                },
+            )
+            if send_resp.status_code != 200:
+                logger.warning("Telegram language sendMessage returned %s: %s", send_resp.status_code, send_resp.text[:200])
+                return "timeout", default_language
+            sent_msg_id = (send_resp.json().get("result") or {}).get("message_id")
+        except Exception as exc:
+            logger.warning("Telegram language sendMessage failed: %s", exc)
+            return "timeout", default_language
+
+        def _clear_keyboard() -> None:
+            if sent_msg_id is None:
+                return
+            try:
+                client.post(
+                    f"{base_url}/editMessageReplyMarkup",
+                    json={
+                        "chat_id": settings.telegram_chat_id,
+                        "message_id": sent_msg_id,
+                        "reply_markup": {"inline_keyboard": []},
+                    },
+                )
+            except Exception:
+                pass
+
+        deadline = time.monotonic() + max(timeout_sec, 1)
+        target_chat = str(settings.telegram_chat_id).strip()
+        allowed = json.dumps(["message", "callback_query"])
+
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            poll_sec = min(20, max(1, int(remaining)))
+            try:
+                upd_resp = client.get(
+                    f"{base_url}/getUpdates",
+                    params={"offset": offset, "timeout": poll_sec, "allowed_updates": allowed},
+                )
+                if upd_resp.status_code != 200:
+                    time.sleep(min(2.0, max(0.1, deadline - time.monotonic())))
+                    continue
+                updates = upd_resp.json().get("result") or []
+            except Exception as exc:
+                logger.debug("Telegram language poll error: %s", exc)
+                time.sleep(min(2.0, max(0.1, deadline - time.monotonic())))
+                continue
+
+            for upd in updates:
+                offset = max(offset, int(upd["update_id"]) + 1)
+                cb = upd.get("callback_query")
+                if cb:
+                    cb_chat = str(((cb.get("message") or {}).get("chat") or {}).get("id") or (cb.get("from") or {}).get("id") or "")
+                    if cb_chat != target_chat:
+                        continue
+                    data = str(cb.get("data") or "")
+                    cb_id = str(cb.get("id") or "")
+                    if data.startswith(f"lang:{pick_id}:"):
+                        key = data.split(":")[-1]
+                        if key in val_by_key:
+                            chosen_lang = val_by_key[key]
+                            clean_lbl = label_by_key[key]
+                            try:
+                                client.post(
+                                    f"{base_url}/answerCallbackQuery",
+                                    json={"callback_query_id": cb_id, "text": f"Language: {clean_lbl}!"},
+                                )
+                            except Exception:
+                                pass
+                            _clear_keyboard()
+                            send_telegram_message(settings, f"✅ Language: {clean_lbl}!")
+                            return "pick", chosen_lang
+                    elif data == f"langcancel:{pick_id}":
+                        try:
+                            client.post(
+                                f"{base_url}/answerCallbackQuery",
+                                json={"callback_query_id": cb_id, "text": "Cancelled!"},
+                            )
+                        except Exception:
+                            pass
+                        _clear_keyboard()
+                        send_telegram_message(settings, "🛑 Reel creation cancelled.")
+                        return "cancel", default_language
+
+                msg = upd.get("message")
+                if msg:
+                    msg_chat = str((msg.get("chat") or {}).get("id") or "")
+                    if msg_chat != target_chat:
+                        continue
+                    raw_text = str(msg.get("text") or "").strip().lower()
+                    if raw_text in _CANCEL_TEXT_ALIASES:
+                        _clear_keyboard()
+                        send_telegram_message(settings, "🛑 Reel creation cancelled.")
+                        return "cancel", default_language
+                    if raw_text in _LANGUAGE_TEXT_ALIASES:
+                        chosen_lang = _LANGUAGE_TEXT_ALIASES[raw_text]
+                        clean_lbl = label_by_key[chosen_lang]
+                        _clear_keyboard()
+                        send_telegram_message(settings, f"✅ Language: {clean_lbl}!")
+                        return "pick", chosen_lang
+
+        _clear_keyboard()
+        send_telegram_message(settings, f"⏱️ No language selected in {wait_label} — defaulting to {default_lbl}!")
+        return "timeout", default_language
+
+
+ReelMode = Literal["lyrics", "quotes"]
+
+_REEL_TYPE_OPTIONS: tuple[tuple[ReelMode, str], ...] = (
+    ("lyrics", "🎵 Music Lyrics Reel"),
+    ("quotes", "✍️ Quotes Reel"),
+)
+
+_REEL_TYPE_TEXT_ALIASES: dict[str, ReelMode] = {
+    "lyrics": "lyrics",
+    "lyric": "lyrics",
+    "music": "lyrics",
+    "song": "lyrics",
+    "songs": "lyrics",
+    "music lyrics": "lyrics",
+    "song lyrics": "lyrics",
+    "lyrical": "lyrics",
+    "1": "lyrics",
+    "quotes": "quotes",
+    "quote": "quotes",
+    "text": "quotes",
+    "shayari": "quotes",
+    "2": "quotes",
+}
+
+_LYRICS_CATEGORY_OPTIONS: tuple[tuple[str, str, str], ...] = (
+    ("mixed", "✨ Mixed / Top Iconic", "Mixed / Top Iconic"),
+    ("heartbreak", "💔 Sad / Heartbreak", "Sad / Heartbreak"),
+    ("love", "❤️ Love / Romantic", "Love / Romantic"),
+    ("peace", "🌿 Peace / Calm", "Peace / Calm"),
+    ("motivational", "🔥 Motivation", "Motivation"),
+    ("emotional", "🌧️ Emotional / Deep", "Emotional / Deep"),
+    ("travel", "✈️ Travel / Escape", "Travel / Escape"),
+    ("nostalgia", "🤝 Nostalgia / Memories", "Nostalgia / Memories"),
+)
+
+_LYRICS_CATEGORY_TEXT_ALIASES: dict[str, Pillar | None] = {
+    "mixed": None,
+    "mix": None,
+    "all": None,
+    "iconic": None,
+    "top": None,
+    "sad": "heartbreak",
+    "heartbreak": "heartbreak",
+    "breakup": "heartbreak",
+    "love": "love",
+    "romantic": "love",
+    "romance": "love",
+    "peace": "peace",
+    "calm": "peace",
+    "happy": "peace",
+    "sukoon": "peace",
+    "mind peace": "peace",
+    "motivation": "motivational",
+    "motivational": "motivational",
+    "gym": "motivational",
+    "emotional": "emotional",
+    "deep": "emotional",
+    "travel": "travel",
+    "escape": "travel",
+    "road": "travel",
+    "nostalgia": "nostalgia",
+    "memories": "nostalgia",
+    "friends": "nostalgia",
+}
+
+
+def request_telegram_reel_type_selection(
+    settings: Settings,
+    *,
+    language: Language | None = None,
+    default_type: ReelMode = "quotes",
+    timeout_sec: int = 180,
+) -> tuple[Literal["pick", "cancel", "timeout"], ReelMode]:
+    """Ask the user in Telegram whether to generate a Music Lyrics Reel or a Quotes Reel."""
+    if not settings.has_telegram:
+        return "timeout", default_type
+
+    base_url = f"https://api.telegram.org/bot{settings.telegram_bot_token}"
+    pick_id = uuid.uuid4().hex[:8]
+    mins_label = max(1, round(timeout_sec / 60)) if timeout_sec >= 60 else f"{timeout_sec}s"
+    wait_label = f"{mins_label} min" if isinstance(mins_label, int) else mins_label
+    lang_tag = (
+        f" · {'English' if language == 'en' else 'Hindi'}"
+        if language is not None
+        else ""
+    )
+    default_lbl = "Music Lyrics Reel" if default_type == "lyrics" else "Quotes Reel"
+
+    msg_text = (
+        f"🎬 [{settings.account_key.upper()}{lang_tag}] What type of Reel do you want to create?\n\n"
+        f"Tap a button or reply 'lyrics' / 'quotes' within {wait_label} (defaults to {default_lbl})."
+    )
+    keyboard = [
+        [{"text": label, "callback_data": f"rtype:{pick_id}:{key}"} for key, label in _REEL_TYPE_OPTIONS],
+        [{"text": "❌ Cancel", "callback_data": f"rtypecancel:{pick_id}"}],
+    ]
+    label_by_key = {key: label for key, label in _REEL_TYPE_OPTIONS}
+
+    with httpx.Client(timeout=35.0) as client:
+        offset = 0
+        try:
+            drain = client.get(f"{base_url}/getUpdates", params={"timeout": 0, "limit": 100})
+            if drain.status_code == 200:
+                results = drain.json().get("result") or []
+                if results:
+                    offset = int(results[-1]["update_id"]) + 1
+        except Exception as exc:
+            logger.debug("Telegram reel type drain skipped: %s", exc)
+
+        sent_msg_id: int | None = None
+        try:
+            send_resp = client.post(
+                f"{base_url}/sendMessage",
+                json={
+                    "chat_id": settings.telegram_chat_id,
+                    "text": msg_text,
+                    "reply_markup": {"inline_keyboard": keyboard},
+                    "disable_web_page_preview": True,
+                },
+            )
+            if send_resp.status_code != 200:
+                logger.warning("Telegram reel type sendMessage returned %s: %s", send_resp.status_code, send_resp.text[:200])
+                return "timeout", default_type
+            sent_msg_id = (send_resp.json().get("result") or {}).get("message_id")
+        except Exception as exc:
+            logger.warning("Telegram reel type sendMessage failed: %s", exc)
+            return "timeout", default_type
+
+        def _clear_keyboard() -> None:
+            if sent_msg_id is None:
+                return
+            try:
+                client.post(
+                    f"{base_url}/editMessageReplyMarkup",
+                    json={
+                        "chat_id": settings.telegram_chat_id,
+                        "message_id": sent_msg_id,
+                        "reply_markup": {"inline_keyboard": []},
+                    },
+                )
+            except Exception:
+                pass
+
+        deadline = time.monotonic() + max(timeout_sec, 1)
+        target_chat = str(settings.telegram_chat_id).strip()
+        allowed = json.dumps(["message", "callback_query"])
+
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            poll_sec = min(20, max(1, int(remaining)))
+            try:
+                upd_resp = client.get(
+                    f"{base_url}/getUpdates",
+                    params={"offset": offset, "timeout": poll_sec, "allowed_updates": allowed},
+                )
+                if upd_resp.status_code != 200:
+                    time.sleep(min(2.0, max(0.1, deadline - time.monotonic())))
+                    continue
+                updates = upd_resp.json().get("result") or []
+            except Exception as exc:
+                logger.debug("Telegram reel type poll error: %s", exc)
+                time.sleep(min(2.0, max(0.1, deadline - time.monotonic())))
+                continue
+
+            for upd in updates:
+                offset = max(offset, int(upd["update_id"]) + 1)
+                cb = upd.get("callback_query")
+                if cb:
+                    cb_chat = str(((cb.get("message") or {}).get("chat") or {}).get("id") or (cb.get("from") or {}).get("id") or "")
+                    if cb_chat != target_chat:
+                        continue
+                    data = str(cb.get("data") or "")
+                    cb_id = str(cb.get("id") or "")
+                    if data.startswith(f"rtype:{pick_id}:"):
+                        key = data.split(":")[-1]
+                        if key in label_by_key:
+                            chosen_type: ReelMode = "lyrics" if key == "lyrics" else "quotes"
+                            clean_lbl = label_by_key[key]
+                            try:
+                                client.post(
+                                    f"{base_url}/answerCallbackQuery",
+                                    json={"callback_query_id": cb_id, "text": f"Reel Type: {clean_lbl}!"},
+                                )
+                            except Exception:
+                                pass
+                            _clear_keyboard()
+                            send_telegram_message(settings, f"✅ Reel Type: {clean_lbl}!")
+                            return "pick", chosen_type
+                    elif data == f"rtypecancel:{pick_id}":
+                        try:
+                            client.post(
+                                f"{base_url}/answerCallbackQuery",
+                                json={"callback_query_id": cb_id, "text": "Cancelled!"},
+                            )
+                        except Exception:
+                            pass
+                        _clear_keyboard()
+                        send_telegram_message(settings, "🛑 Reel creation cancelled.")
+                        return "cancel", default_type
+
+                msg = upd.get("message")
+                if msg:
+                    msg_chat = str((msg.get("chat") or {}).get("id") or "")
+                    if msg_chat != target_chat:
+                        continue
+                    raw_text = str(msg.get("text") or "").strip().lower()
+                    if raw_text in _CANCEL_TEXT_ALIASES:
+                        _clear_keyboard()
+                        send_telegram_message(settings, "🛑 Reel creation cancelled.")
+                        return "cancel", default_type
+                    if raw_text in _REEL_TYPE_TEXT_ALIASES:
+                        chosen_type = _REEL_TYPE_TEXT_ALIASES[raw_text]
+                        clean_lbl = label_by_key[chosen_type]
+                        _clear_keyboard()
+                        send_telegram_message(settings, f"✅ Reel Type: {clean_lbl}!")
+                        return "pick", chosen_type
+
+        _clear_keyboard()
+        send_telegram_message(settings, f"⏱️ No Reel type selected in {wait_label} — defaulting to {default_lbl}!")
+        return "timeout", default_type
+
+
+def request_telegram_lyrics_category_selection(
+    settings: Settings,
+    *,
+    language: Language | None = None,
+    timeout_sec: int = 180,
+) -> tuple[Literal["pick", "search", "cancel", "timeout"], Pillar | str | None]:
+    """Ask the user which mood category of songs to fetch, OR let them search a song name directly."""
     if not settings.has_telegram:
         return "timeout", None
 
@@ -700,11 +1249,207 @@ def request_telegram_category_selection(
     pick_id = uuid.uuid4().hex[:8]
     mins_label = max(1, round(timeout_sec / 60)) if timeout_sec >= 60 else f"{timeout_sec}s"
     wait_label = f"{mins_label} min" if isinstance(mins_label, int) else mins_label
+    lang_name = "English" if language == "en" else "Hindi"
+    lang_tag = f" · {lang_name}" if language is not None else ""
 
     msg_text = (
-        f"📂 [{settings.account_key.upper()}] Which Reel category do you want today?\n\n"
+        f"🎵 [{settings.account_key.upper()}{lang_tag} · Music Lyrics] Which song category/mood do you want?\n\n"
+        f"Tap a category below, tap 🔍 Search / Type Song Name, or reply with a mood (e.g. sad, love, peace) within {wait_label}.\n"
+        f"Tap ❌ Cancel (or reply 'cancel') anytime to stop. On timeout, I'll pick Mixed / Top Iconic."
+    )
+
+    keyboard: list[list[dict[str, str]]] = [
+        [{"text": _LYRICS_CATEGORY_OPTIONS[0][1], "callback_data": f"lcat:{pick_id}:{_LYRICS_CATEGORY_OPTIONS[0][0]}"}],
+    ]
+    rest = _LYRICS_CATEGORY_OPTIONS[1:]
+    for i in range(0, len(rest), 2):
+        row = [{"text": label, "callback_data": f"lcat:{pick_id}:{key}"} for key, label, _clean in rest[i : i + 2]]
+        keyboard.append(row)
+    keyboard.append([{"text": "🔍 Search / Type Song Name", "callback_data": f"lcatsearch:{pick_id}"}])
+    keyboard.append([{"text": "❌ Cancel", "callback_data": f"lcatcancel:{pick_id}"}])
+
+    label_by_key = {key: clean for key, _btn, clean in _LYRICS_CATEGORY_OPTIONS}
+
+    with httpx.Client(timeout=35.0) as client:
+        offset = 0
+        try:
+            drain = client.get(f"{base_url}/getUpdates", params={"timeout": 0, "limit": 100})
+            if drain.status_code == 200:
+                results = drain.json().get("result") or []
+                if results:
+                    offset = int(results[-1]["update_id"]) + 1
+        except Exception as exc:
+            logger.debug("Telegram lyrics category drain skipped: %s", exc)
+
+        sent_msg_id: int | None = None
+        try:
+            send_resp = client.post(
+                f"{base_url}/sendMessage",
+                json={
+                    "chat_id": settings.telegram_chat_id,
+                    "text": msg_text,
+                    "reply_markup": {"inline_keyboard": keyboard},
+                    "disable_web_page_preview": True,
+                },
+            )
+            if send_resp.status_code != 200:
+                logger.warning("Telegram lyrics category sendMessage returned %s: %s", send_resp.status_code, send_resp.text[:200])
+                return "timeout", None
+            sent_msg_id = (send_resp.json().get("result") or {}).get("message_id")
+        except Exception as exc:
+            logger.warning("Telegram lyrics category sendMessage failed: %s", exc)
+            return "timeout", None
+
+        def _clear_keyboard() -> None:
+            if sent_msg_id is None:
+                return
+            try:
+                client.post(
+                    f"{base_url}/editMessageReplyMarkup",
+                    json={
+                        "chat_id": settings.telegram_chat_id,
+                        "message_id": sent_msg_id,
+                        "reply_markup": {"inline_keyboard": []},
+                    },
+                )
+            except Exception:
+                pass
+
+        deadline = time.monotonic() + max(timeout_sec, 1)
+        target_chat = str(settings.telegram_chat_id).strip()
+        allowed = json.dumps(["message", "callback_query"])
+        awaiting_song_query = False
+
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            poll_sec = min(20, max(1, int(remaining)))
+            try:
+                upd_resp = client.get(
+                    f"{base_url}/getUpdates",
+                    params={"offset": offset, "timeout": poll_sec, "allowed_updates": allowed},
+                )
+                if upd_resp.status_code != 200:
+                    time.sleep(min(2.0, max(0.1, deadline - time.monotonic())))
+                    continue
+                updates = upd_resp.json().get("result") or []
+            except Exception as exc:
+                logger.debug("Telegram lyrics category poll error: %s", exc)
+                time.sleep(min(2.0, max(0.1, deadline - time.monotonic())))
+                continue
+
+            for upd in updates:
+                offset = max(offset, int(upd["update_id"]) + 1)
+                cb = upd.get("callback_query")
+                if cb:
+                    cb_chat = str(((cb.get("message") or {}).get("chat") or {}).get("id") or (cb.get("from") or {}).get("id") or "")
+                    if cb_chat != target_chat:
+                        continue
+                    data = str(cb.get("data") or "")
+                    cb_id = str(cb.get("id") or "")
+                    if data.startswith(f"lcat:{pick_id}:"):
+                        key = data.split(":")[-1]
+                        if key in label_by_key:
+                            chosen_mood: Pillar | None = None if key == "mixed" else key  # type: ignore[assignment]
+                            clean_lbl = label_by_key[key]
+                            try:
+                                client.post(
+                                    f"{base_url}/answerCallbackQuery",
+                                    json={"callback_query_id": cb_id, "text": f"Lyrics Category: {clean_lbl}!"},
+                                )
+                            except Exception:
+                                pass
+                            _clear_keyboard()
+                            send_telegram_message(
+                                settings,
+                                f"🎵 Lyrics Category: {clean_lbl}! Searching Top 5 {lang_name} songs & slicing previews for you to listen...",
+                            )
+                            return "pick", chosen_mood
+                    elif data == f"lcatsearch:{pick_id}":
+                        try:
+                            client.post(
+                                f"{base_url}/answerCallbackQuery",
+                                json={"callback_query_id": cb_id, "text": "Type song name in chat!"},
+                            )
+                        except Exception:
+                            pass
+                        _clear_keyboard()
+                        awaiting_song_query = True
+                        send_telegram_message(
+                            settings,
+                            "🔍 Type the song / artist name (or paste an Instagram audio link) now!\n(Send 'cancel' anytime to stop.)",
+                        )
+                    elif data == f"lcatcancel:{pick_id}":
+                        try:
+                            client.post(
+                                f"{base_url}/answerCallbackQuery",
+                                json={"callback_query_id": cb_id, "text": "Cancelled!"},
+                            )
+                        except Exception:
+                            pass
+                        _clear_keyboard()
+                        send_telegram_message(settings, "🛑 Reel creation cancelled.")
+                        return "cancel", None
+
+                msg = upd.get("message")
+                if msg:
+                    msg_chat = str((msg.get("chat") or {}).get("id") or "")
+                    if msg_chat != target_chat:
+                        continue
+                    text_raw = str(msg.get("text") or "").strip()
+                    raw_text = text_raw.lower()
+                    if raw_text in _CANCEL_TEXT_ALIASES:
+                        _clear_keyboard()
+                        send_telegram_message(settings, "🛑 Reel creation cancelled.")
+                        return "cancel", None
+                    if awaiting_song_query:
+                        if text_raw and not text_raw.startswith("/"):
+                            send_telegram_message(settings, f"🔍 Searching Instagram audio for '{text_raw}'...")
+                            return "search", text_raw
+                        continue
+                    if raw_text in _LYRICS_CATEGORY_TEXT_ALIASES:
+                        chosen_mood = _LYRICS_CATEGORY_TEXT_ALIASES[raw_text]
+                        clean_lbl = label_by_key.get(chosen_mood or "mixed", raw_text.title())
+                        _clear_keyboard()
+                        send_telegram_message(
+                            settings,
+                            f"🎵 Lyrics Category: {clean_lbl}! Searching Top 5 {lang_name} songs & slicing previews for you to listen...",
+                        )
+                        return "pick", chosen_mood
+
+        _clear_keyboard()
+        send_telegram_message(
+            settings,
+            f"⏱️ No lyrics category selected in {wait_label} — searching Top 5 Mixed / Iconic songs automatically!",
+        )
+        return "timeout", None
+
+
+def request_telegram_category_selection(
+    settings: Settings,
+    *,
+    language: Language | None = None,
+    timeout_sec: int = 180,
+) -> tuple[Literal["pick", "custom", "cancel", "timeout"], Pillar | str | None]:
+    """Ask the user which Reel category (or custom quote) they want in Telegram."""
+    if not settings.has_telegram:
+        return "timeout", None
+
+    base_url = f"https://api.telegram.org/bot{settings.telegram_bot_token}"
+    pick_id = uuid.uuid4().hex[:8]
+    mins_label = max(1, round(timeout_sec / 60)) if timeout_sec >= 60 else f"{timeout_sec}s"
+    wait_label = f"{mins_label} min" if isinstance(mins_label, int) else mins_label
+    lang_tag = (
+        f" · {'English' if language == 'en' else 'Hindi'}"
+        if language is not None
+        else ""
+    )
+
+    msg_text = (
+        f"📂 [{settings.account_key.upper()}{lang_tag} · Quotes] Which quote category do you want today?\n\n"
         f"Tap a category below, tap ✍️ Write My Own Quote, or reply with a category name within {wait_label}.\n"
-        f"On timeout, I'll automatically generate Mixed (5 Relatable + 5 Mix)."
+        f"On timeout, I'll automatically generate Mixed (Peace + Happy + Sad)."
     )
 
     keyboard: list[list[dict[str, str]]] = [
@@ -715,6 +1460,7 @@ def request_telegram_category_selection(
         row = [{"text": label, "callback_data": f"cat:{pick_id}:{key}"} for key, label, _clean in rest[i : i + 2]]
         keyboard.append(row)
     keyboard.append([{"text": "✍️ Write My Own Quote", "callback_data": f"catcustom:{pick_id}"}])
+    keyboard.append([{"text": "❌ Cancel", "callback_data": f"catcancel:{pick_id}"}])
 
     label_by_key = {key: clean for key, _btn, clean in _CATEGORY_OPTIONS}
 
@@ -809,7 +1555,10 @@ def request_telegram_category_selection(
                             except Exception:
                                 pass
                             _clear_keyboard()
-                            send_telegram_message(settings, f"✅ Category: {clean_lbl}! Generating 10 fresh quotes...")
+                            if chosen_pillar == "lyrics":
+                                send_telegram_message(settings, "🎵 Category: Song Lyrics! Searching soulful songs & slicing previews for you to listen...")
+                            else:
+                                send_telegram_message(settings, f"✅ Category: {clean_lbl}! Generating 10 fresh quotes...")
                             return "pick", chosen_pillar
                     elif data == f"catcustom:{pick_id}":
                         try:
@@ -825,6 +1574,17 @@ def request_telegram_category_selection(
                             settings,
                             "✍️ Send your quote now!\n(Tip: use '|' or a blank line for a 2-part reveal, e.g. 'Log poochte hain sukoon kya hai? | Pahadon ki subah.')",
                         )
+                    elif data == f"catcancel:{pick_id}":
+                        try:
+                            client.post(
+                                f"{base_url}/answerCallbackQuery",
+                                json={"callback_query_id": cb_id, "text": "Cancelled!"},
+                            )
+                        except Exception:
+                            pass
+                        _clear_keyboard()
+                        send_telegram_message(settings, "🛑 Reel creation cancelled.")
+                        return "cancel", None
 
                 msg = upd.get("message")
                 if msg:
@@ -833,6 +1593,10 @@ def request_telegram_category_selection(
                         continue
                     text_raw = str(msg.get("text") or "").strip()
                     raw_text = text_raw.lower()
+                    if raw_text in _CANCEL_TEXT_ALIASES:
+                        _clear_keyboard()
+                        send_telegram_message(settings, "🛑 Reel creation cancelled.")
+                        return "cancel", None
                     if awaiting_custom_quote:
                         if text_raw and not text_raw.startswith("/"):
                             return "custom", text_raw
@@ -841,12 +1605,15 @@ def request_telegram_category_selection(
                         chosen_pillar = _CATEGORY_TEXT_ALIASES[raw_text]
                         clean_lbl = label_by_key.get(chosen_pillar or "mixed", raw_text.title())
                         _clear_keyboard()
-                        send_telegram_message(settings, f"✅ Category: {clean_lbl}! Generating 10 fresh quotes...")
+                        if chosen_pillar == "lyrics":
+                            send_telegram_message(settings, "🎵 Category: Song Lyrics! Searching soulful songs & slicing previews for you to listen...")
+                        else:
+                            send_telegram_message(settings, f"✅ Category: {clean_lbl}! Generating 10 fresh quotes...")
                         return "pick", chosen_pillar
 
         _clear_keyboard()
         send_telegram_message(
             settings,
-            f"⏱️ No category selected in {wait_label} — using Mixed (5 Relatable + 5 Mix) automatically!",
+            f"⏱️ No category selected in {wait_label} — using Mixed (Peace + Happy + Sad) automatically!",
         )
         return "timeout", None

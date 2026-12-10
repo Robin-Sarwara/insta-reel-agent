@@ -59,7 +59,7 @@ def run_insights_sync(
             p: (sum(pillar_scores[p]) / len(pillar_scores[p]) if pillar_scores[p] else current_weights[p])
             for p in ALL_PILLARS
         }
-        updated_weights = db.update_pillar_weights(avg_scores, min_floor=0.10)
+        updated_weights = db.update_pillar_weights(avg_scores, min_floor=0.05)
     else:
         updated_weights = current_weights
 

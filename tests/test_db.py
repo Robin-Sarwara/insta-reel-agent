@@ -78,8 +78,11 @@ def test_pillar_weights_floor_and_winning_quotes(tmp_path: Path) -> None:
     assert "love" in ALL_PILLARS
     assert "travel" in ALL_PILLARS
     assert "relatable" in ALL_PILLARS
+    assert "sarcasm" in ALL_PILLARS
+    assert "peace" in ALL_PILLARS
+    assert "lyrics" in ALL_PILLARS
     initial_weights = db.get_pillar_weights()
-    assert len(initial_weights) == 8
+    assert len(initial_weights) == 11
     weights = db.update_pillar_weights(
         {
             "motivational": 100.0,
@@ -90,11 +93,14 @@ def test_pillar_weights_floor_and_winning_quotes(tmp_path: Path) -> None:
             "travel": 0.0,
             "betrayal": 0.0,
             "relatable": 0.0,
+            "sarcasm": 0.0,
+            "peace": 0.0,
+            "lyrics": 0.0,
         },
-        min_floor=0.10,
+        min_floor=0.05,
     )
     for p in ALL_PILLARS:
-        assert weights[p] >= 0.10
+        assert weights[p] >= 0.05
     assert abs(sum(weights.values()) - 1.0) < 0.01
 
     r_low = db.create_reel(_sample_candidate("Low reach", "Ignored"), _sample_audio(), 8.2)

@@ -9,7 +9,7 @@ from typing import Literal
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-PillarName = Literal["motivational", "emotional", "heartbreak", "nostalgia", "travel", "love", "betrayal", "relatable"]
+PillarName = Literal["motivational", "emotional", "heartbreak", "nostalgia", "travel", "love", "betrayal", "relatable", "sarcasm", "peace", "lyrics"]
 LanguageName = Literal["en", "hi"]
 AccountKey = Literal["en", "hi"]
 StylePresetName = Literal[
@@ -22,7 +22,7 @@ StylePresetName = Literal[
     "typewriter_indie",
     "diary_handwritten",
 ]
-ReelTemplateName = Literal["minimal_single", "scenic_montage", "black_drop", "cinema_letterbox"]
+ReelTemplateName = Literal["minimal_single", "scenic_montage", "black_drop", "cinema_letterbox", "rapid_list", "lyric_sync"]
 
 PILLAR_CONFIG: dict[str, dict[str, str]] = {
     "motivational": {
@@ -55,8 +55,8 @@ PILLAR_CONFIG: dict[str, dict[str, str]] = {
     "nostalgia": {
         "schedule_time": "03:00",
         "description": (
-            "Childhood memories, growing up, missing simpler times, old friends, and "
-            "bittersweet golden-hour nostalgia built for Saves and DM shares."
+            "Warm childhood memories, joyful simpler times, pure friendship moments, and feel-good "
+            "golden-hour nostalgia built for Saves and DM shares with old friends."
         ),
         "visual_tone": "warm golden hour sunset clouds, quiet evening park bench, vintage 35mm dusk street, soft nostalgic glow",
         "audio_mood": "warm nostalgic ambient piano",
@@ -73,8 +73,8 @@ PILLAR_CONFIG: dict[str, dict[str, str]] = {
     "love": {
         "schedule_time": "20:00",
         "description": (
-            "Deep, poetic, soulful love, quiet devotion, longing, and romance that makes people "
-            "immediately tag or DM their favorite person. Timeless and heartfelt, never cheesy."
+            "Warm, poetic, uplifting love, comforting companionship, genuine affection, and romance that makes people "
+            "happily tag or DM their favorite person. Heartfelt and glowing, never sad heartbreak."
         ),
         "visual_tone": "warm golden hour dusk sky, soft candlelit rain window, silhouette under twilight stars, dreamy 35mm romantic cinema contrast",
         "audio_mood": "soulful romantic acoustic guitar piano",
@@ -91,12 +91,40 @@ PILLAR_CONFIG: dict[str, dict[str, str]] = {
     "relatable": {
         "schedule_time": "15:15",
         "description": (
-            "Raw everyday relatable life truths, quiet burnout, missing carefree peace, escaping to the mountains, "
-            "and late-night introspection (e.g. 'Sit and stare?', 'Sab thik hone tak dil hi mar gaya toh?', "
-            "'Apni kya fikr karein zinda hain wahi kaafi hai', 'Kabhi kabhi lagta hai bas sabse door kahin nikal jaun')."
+            "Effortless everyday relatable truths, chill peaceful escapes, dry adulting humor, silent maturity, "
+            "and punchy 2-part '?' scroll-stoppers (short relatable question -> witty, peaceful, or chill scenic payoff). "
+            "Keep it calm, grounded, and real — NOT sad, crying, or heartbreak depression."
         ),
         "visual_tone": "rain-streaked train window at dusk, warm rooftop sunset clouds, lonely night highway bokeh, solitary bonfire embers, misty forest trail, calm twilight ocean waves",
         "audio_mood": "soulful indie acoustic or slowed hindi lofi vocal",
+    },
+    "sarcasm": {
+        "schedule_time": "16:30",
+        "description": (
+            "Sharp dry sarcasm, witty dark-humor punchlines, deadpan irony about life/luck/people/effort, "
+            "short savage one-liners, and 2-part '?' scroll-stoppers that drop rapid deadpan lists (`|` separated) "
+            "or blunt reality slaps — funny, clever, and confident, NEVER sad or crying."
+        ),
+        "visual_tone": "moody city night neon street, solitary late-night train window, cool twilight clouds, calm ocean waves, dark minimalist night lights, aesthetic moody skyline",
+        "audio_mood": "cool sarcastic chill hip-hop lo-fi or cheeky indie acoustic",
+    },
+    "peace": {
+        "schedule_time": "11:00",
+        "description": (
+            "Inner mind peace, calm mornings, quiet happiness, slow living, letting go of chaos, "
+            "gentle gratitude, and serene sunset/mountain escapes. Strictly uplifting, joyful, and peaceful — ZERO sadness or gloom."
+        ),
+        "visual_tone": "sunlit green valley mist, golden sunset ocean horizon, calm forest waterfall, gentle lake ripples, sunlit clouds, peaceful window view",
+        "audio_mood": "serene uplifting indie acoustic warm lo-fi",
+    },
+    "lyrics": {
+        "schedule_time": "18:00",
+        "description": (
+            "Aesthetic synced song lyrics Reel pairing timeless soulful Hindi or English vocals with "
+            "lush scenic nature & mountain waterfall B-roll, rendering each sung line in smooth rhythm."
+        ),
+        "visual_tone": "lush green mountain waterfall, golden sunset clouds over valley, rain on green leaves, sunlit forest trail, serene ocean horizon",
+        "audio_mood": "iconic soulful vocal chorus Hindi or English",
     },
 }
 
@@ -269,6 +297,8 @@ class Settings(BaseSettings):
     telegram_audio_max_rounds: int = 3
     audio_picker_url: str = ""
     audio_picker_secret: str = ""
+    telegram_webhook_url: str = ""
+    telegram_webhook_secret: str = ""
 
     # Paths & runtime
     ffmpeg_path: str = ""
@@ -351,7 +381,7 @@ class Settings(BaseSettings):
         self.output_dir.mkdir(parents=True, exist_ok=True)
         (self.assets_dir / "fonts").mkdir(parents=True, exist_ok=True)
         (self.assets_dir / "music").mkdir(parents=True, exist_ok=True)
-        for p in ("motivational", "emotional", "heartbreak", "nostalgia", "travel", "love", "betrayal", "relatable"):
+        for p in ("motivational", "emotional", "heartbreak", "nostalgia", "travel", "love", "betrayal", "relatable", "sarcasm", "peace", "lyrics"):
             (self.assets_dir / "videos" / p).mkdir(parents=True, exist_ok=True)
             (self.assets_dir / "music" / p).mkdir(parents=True, exist_ok=True)
 

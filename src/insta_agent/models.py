@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-Pillar = Literal["motivational", "emotional", "heartbreak", "nostalgia", "travel", "love", "betrayal", "relatable"]
+Pillar = Literal["motivational", "emotional", "heartbreak", "nostalgia", "travel", "love", "betrayal", "relatable", "sarcasm", "peace", "lyrics"]
 Language = Literal["en", "hi"]
 AccountKey = Literal["en", "hi"]
 StylePreset = Literal[
@@ -19,7 +19,7 @@ StylePreset = Literal[
     "typewriter_indie",
     "diary_handwritten",
 ]
-ReelTemplate = Literal["minimal_single", "scenic_montage", "black_drop", "cinema_letterbox"]
+ReelTemplate = Literal["minimal_single", "scenic_montage", "black_drop", "cinema_letterbox", "rapid_list", "lyric_sync"]
 AudioSource = Literal["ig_audio", "local", "synthetic"]
 ReelStatus = Literal["IDEATED", "RENDERED", "UPLOADED", "PUBLISHED", "FAILED", "DRY_RUN"]
 
@@ -157,4 +157,57 @@ class VisualClipSelection(BaseModel):
         description="Zero-based candidate indices in exact playback order (Clip 1 -> Clip 2 -> Clip 3).",
     )
     reasoning: str = Field(default="", description="Brief rationale for why these clips fit the quote & song.")
+
+
+class WordTiming(BaseModel):
+    """Exact single-word timestamp within a sung lyric clip."""
+
+    start_sec: float = Field(description="Exact word start in seconds relative to clip start")
+    end_sec: float = Field(description="Exact word end in seconds relative to clip start")
+    word: str = Field(description="Single Romanized/English word (zero Devanagari)")
+
+
+class LyricCue(BaseModel):
+    """Single timestamped lyric phrase extracted from an audio slice."""
+
+    start_sec: float = Field(description="Start offset in seconds within the sliced audio window (>= 0.0)")
+    end_sec: float = Field(description="End offset in seconds within the sliced audio window")
+    text: str = Field(description="Short 2-7 word lyric line in Romanized Hinglish or English (zero Devanagari)")
+    words: list[WordTiming] = Field(
+        default_factory=list,
+        description="Exact word-by-word timestamps matching `text`",
+    )
+
+
+class SyncedLyricsPlan(BaseModel):
+    """Timestamped sung lyrics + matching scenic visuals extracted from an audio track."""
+
+    intro_pov: str = Field(
+        default="",
+        description="Optional short aesthetic intro shown during instrumental opening >= 1.8s (e.g. 'Pov: some songs just feel like peace')",
+    )
+    cues: list[LyricCue] = Field(default_factory=list, description="3 to 7 chronological sung lyric cues")
+    visual_mood: str = Field(default="", description="2-4 word aesthetic visual mood")
+    video_search_queries: list[str] = Field(
+        default_factory=list,
+        description="3 to 4 lush nature/aesthetic English stock-video queries matching the song's feel",
+    )
+    caption: str = Field(default="", description="1-2 line warm aesthetic Instagram caption + save/DM CTA")
+    hashtags: list[str] = Field(default_factory=list, description="4 to 5 niche hashtags without '#'")
+
+
+class SungLyricsDraft(BaseModel):
+    """Text-only verbatim lyrics heard in a clip prior to acoustic MMS-300M forced alignment."""
+
+    lines: list[str] = Field(
+        default_factory=list,
+        description="Exact verbatim sung lyric lines heard in the clip (3-6 words per line, Romanized Hinglish or English, zero Devanagari)",
+    )
+    visual_mood: str = Field(default="", description="2-4 word serene nature aesthetic visual mood")
+    video_search_queries: list[str] = Field(
+        default_factory=list,
+        description="4 lush nature stock-video queries (zero humans)",
+    )
+    caption: str = Field(default="", description="1-2 line warm aesthetic Instagram caption + save/tag CTA")
+    hashtags: list[str] = Field(default_factory=list, description="4 to 5 niche hashtags without '#'")
 

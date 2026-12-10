@@ -31,12 +31,14 @@ ALL_TEMPLATES: tuple[ReelTemplate, ...] = (
     "scenic_montage",
     "black_drop",
     "cinema_letterbox",
+    "rapid_list",
+    "lyric_sync",
 )
 
 logger = logging.getLogger(__name__)
 
 MAX_HOOK_CHARS = 220
-MAX_PAYOFF_CHARS = 60
+MAX_PAYOFF_CHARS = 140
 MAX_HOOK_CHARS_HI = 220
 MAX_PAYOFF_CHARS_HI = 140
 MIN_CRITIC_SCORE = 8.0
@@ -255,6 +257,51 @@ MOCK_CANDIDATES: dict[Pillar, list[QuoteCandidate]] = {
             template="scenic_montage",
         ),
     ],
+    "sarcasm": [
+        QuoteCandidate(
+            pillar="sarcasm",
+            hook="Who needs drama when your own brain runs 47 scenarios before breakfast?",
+            payoff="",
+            visual_prompt="Moody neon city street reflections at night with clean dark negative space, zero text",
+            video_search_query="neon street night rain",
+            music_search_query="no love slowed",
+            audio_mood="cool sarcastic chill beat",
+            caption="Overthinking deserves its own paycheck at this point.",
+            hashtags=["sarcasm", "darkhumor", "relatable", "wittyquotes"],
+            style_preset="dark_minimal",
+            template="minimal_single",
+        ),
+    ],
+    "peace": [
+        QuoteCandidate(
+            pillar="peace",
+            hook="Sometimes all you need is a little distance from everything and everyone.",
+            payoff="",
+            visual_prompt="Serene sunlit forest lake and peaceful twilight trees with soft amber light, clean sky space, zero text",
+            video_search_query="sunlit forest lake sunset",
+            music_search_query="sparks coldplay",
+            audio_mood="serene warm acoustic peace",
+            caption="Protect your calm this week. Save this gentle reminder.",
+            hashtags=["mindpeace", "calmvibes", "slowliving", "peacefulmind"],
+            style_preset="poetic_serif",
+            template="scenic_montage",
+        ),
+    ],
+    "lyrics": [
+        QuoteCandidate(
+            pillar="lyrics",
+            hook="Some songs feel like sunlight after a long week",
+            payoff="quiet sunlight | calm ocean breeze | pure peace",
+            visual_prompt="Cascading misty green waterfall and tranquil mountain valley at golden hour, zero text",
+            video_search_query="misty mountain waterfall",
+            music_search_query="sparks coldplay",
+            audio_mood="iconic calm indie vocals",
+            caption="Turn up the volume & breathe this moment in.",
+            hashtags=["songlyrics", "calmvibes", "aestheticreels", "peace"],
+            style_preset="poetic_serif",
+            template="lyric_sync",
+        ),
+    ],
 }
 
 MOCK_CANDIDATES_HI: dict[Pillar, list[QuoteCandidate]] = {
@@ -377,6 +424,51 @@ MOCK_CANDIDATES_HI: dict[Pillar, list[QuoteCandidate]] = {
             template="scenic_montage",
         ),
     ],
+    "sarcasm": [
+        QuoteCandidate(
+            pillar="sarcasm",
+            hook="Log kehte hain sabr rakho...",
+            payoff="Mera sabr ab notice period pe hai. | Upar se Monday aa gaya. | Aur chai thandi ho gayi. | Khush raho.",
+            visual_prompt="Moody city night street lights through rainy cafe glass, dark negative space, zero text",
+            video_search_query="neon street night rain",
+            music_search_query="no love slowed",
+            audio_mood="cool sarcastic chill beat",
+            caption="Tag karo uss dost ko jiska patience roz test hota hai 😏",
+            hashtags=["sarcasm", "hindimemes", "darkhumor", "relatablequotes", "zindagi"],
+            style_preset="golden_editorial",
+            template="rapid_list",
+        ),
+    ],
+    "peace": [
+        QuoteCandidate(
+            pillar="peace",
+            hook="Aajkal asli khushi kahan milti hai?",
+            payoff="Shaam ki hawa, apna fav gaana, aur zero drama.",
+            visual_prompt="Sunlit misty valley and calm lake reflections at golden hour, clean negative space, zero text",
+            video_search_query="misty mountain waterfall",
+            music_search_query="alag aasmaan",
+            audio_mood="serene happy acoustic peace",
+            caption="Apna sukoon sabse pehle rakho 🌿 Save karke rakhna.",
+            hashtags=["sukoon", "mindpeace", "happyvibes", "hindiquotes", "peaceful"],
+            style_preset="poetic_serif",
+            template="black_drop",
+        ),
+    ],
+    "lyrics": [
+        QuoteCandidate(
+            pillar="lyrics",
+            hook="Tere ehsaason mein bheege lamhat",
+            payoff="Duba tishnagi hai | yeh hawaon ka sukoon",
+            visual_prompt="Lush green mountain waterfall in morning mist and sunlight, zero text",
+            video_search_query="lush green mountain waterfall",
+            music_search_query="zara sa kk",
+            audio_mood="soulful hindi iconic lyrics",
+            caption="Volume badhao aur yeh lines feel karo 🎵✨",
+            hashtags=["songlyrics", "hindisongs", "sukoon", "aestheticreels", "musicvibes"],
+            style_preset="poetic_serif",
+            template="lyric_sync",
+        ),
+    ],
 }
 
 
@@ -425,6 +517,9 @@ def sanitize_hashtags(tags: Iterable[str], pillar: Pillar, language: Language = 
             "love": ["love", "lovequotes", "romance"],
             "betrayal": ["betrayal", "realization", "deepquotes"],
             "relatable": ["relatable", "peace", "deepquotes"],
+            "sarcasm": ["sarcasm", "darkhumor", "wittyquotes"],
+            "peace": ["mindpeace", "calmvibes", "slowliving", "peaceful"],
+            "lyrics": ["songlyrics", "aestheticreels", "musicvibes", "peace"],
         },
         "hi": {
             "motivational": ["hindiquotes", "relatablequotes", "mindset", "lifequotes", "selfgrowth"],
@@ -435,6 +530,9 @@ def sanitize_hashtags(tags: Iterable[str], pillar: Pillar, language: Language = 
             "love": ["hindiquotes", "dilkibaat", "lovequotes", "relatablequotes", "sukoon"],
             "betrayal": ["hindiquotes", "betrayal", "dilkibaat", "fakelog", "relatablequotes"],
             "relatable": ["relatable", "hindiquotes", "sukoon", "dilkibaat", "zindagi"],
+            "sarcasm": ["sarcasm", "darkhumor", "hindiquotes", "relatablequotes", "zindagi"],
+            "peace": ["sukoon", "mindpeace", "happyvibes", "hindiquotes", "peaceful"],
+            "lyrics": ["songlyrics", "hindisongs", "sukoon", "aestheticreels", "musicvibes"],
         },
     }
     defaults = defaults_map[language][pillar]
@@ -526,39 +624,45 @@ def _search_google_quotes(
 
     if language == "hi":
         pillar_focus_map = {
-            "love": "short DM-shareable love lines ('tera dikh jana hi kaafi hai', feeling safe & forgetting all stress with one person)",
-            "heartbreak": "sharp quiet heartbreak, one-sided effort, realizing someone stopped caring or doesn't miss you",
-            "betrayal": "quiet betrayal & fake loyalty ('jise apna maana woh kabhi hamare the hi nahi', two-faced friends/people, bitter realization)",
-            "emotional": "raw overthinking & quiet heaviness ('sab theek hai lekin achha kuch nahi lag raha', pretending to be okay)",
-            "motivational": "quiet self-respect, moving in silence, letting results answer doubters",
-            "nostalgia": "old friends drifting apart, missing carefree evening talks, school/college memories",
-            "travel": "spontaneous road trips with close friends, escaping to mountains for peace",
-            "relatable": "raw everyday relatable burnout, quiet mountain/sunset escape, ultra-short real life truths ('sab thik hone tak dil hi mar gaya toh', 'bas sabse door kahin nikal jaun')",
+            "love": "short DM-shareable warm love & happy companionship lines ('tera dikh jana hi kaafi hai', feeling safe & happy with one person)",
+            "heartbreak": "sharp quiet heartbreak, outgrowing someone, healing quietly",
+            "betrayal": "quiet betrayal & fake loyalty, seeing people's real side calmly",
+            "emotional": "late-night overthinking, honest self-reflection",
+            "motivational": "quiet self-respect, calm confidence, discipline & comeback",
+            "nostalgia": "happy childhood days, close school/college friends, joyful simpler times",
+            "travel": "spontaneous mountain/beach escapes, road trips, window-seat freedom",
+            "relatable": "chill everyday adulting humor, '?' scroll-stoppers, silent peace, chai & cancelled plans relief (NOT sad!)",
+            "sarcasm": "dry Hinglish sarcasm, deadpan dark humor, clever roasts & rapid-list twists",
+            "peace": "mind peace, happy slow living, inner calm, letting go of stress, golden-hour contentment (ZERO sadness!)",
+            "lyrics": "iconic Hindi/Indie song lyrics bringing instant sukoon",
         }
         theme_line = (
-            "a MIX of 5 'relatable' life-escape/burnout quotes + 5 across other categories (love, heartbreak, betrayal, emotional, nostalgia, motivational, travel)"
+            "a BALANCED MIX across happy/peaceful ('peace', 'travel', warm 'love', happy 'nostalgia'), witty/relatable ('relatable', 'sarcasm', 'motivational'), and ONLY ~2-3 deep/emotional lines — NOT all sad!"
             if pillar is None
             else f"'{pillar}' ({pillar_focus_map.get(pillar, PILLAR_CONFIG[pillar]['description'])})"
         )
         search_prompt = (
-            f"Search Google (viral Hindi/Hinglish Instagram Reels quotes, short relatable two-line feelings) "
-            f"for 8 to 10 short, punchy, deeply relatable Hinglish feelings for {theme_line}.\n"
+            f"Search Google (viral Hindi/Hinglish Instagram Reels quotes, aesthetic peaceful & relatable captions) "
+            f"for 8 to 10 short, punchy Hinglish lines for {theme_line}.\n"
             f"STRICT STYLE RULES:\n"
             f"- Ultra-short, conversational everyday Hinglish written in ENGLISH LETTERS ONLY (zero Devanagari).\n"
-            f"- Mix 1-line/2-line gut-punch truths AND 2-part suspense-to-reveal feelings people immediately Like or DM to someone.\n"
-            f"- DO NOT fetch classical ghazal couplets, Rekhta Urdu poetry, or difficult words like ibaadat, khalal, javedani, visaal, hijr, taqdeer, muqaddar.\n"
+            f"- Mix uplifting peace/happiness, witty '?' scroll-stoppers, chill relatable truths, AND 2-part reveals people immediately Like, Save, or DM.\n"
+            f"- DO NOT make everything sad! Keep sad/heartbreak strictly limited unless the user specifically asked for heartbreak/emotional.\n"
+            f"- DO NOT fetch classical ghazal couplets, Rekhta Urdu poetry, or stiff archaic words.\n"
             f"Trending themes today: {trend_brief.trending_themes}\n"
             f"Avoid anything similar to: {recent_list}\n"
             f"{'Previous critique to improve on: ' + prior_feedback if prior_feedback else ''}"
         )
     else:
-        resolved_pillar: Pillar = pillar or "emotional"
-        pillar_info = PILLAR_CONFIG[resolved_pillar]
+        theme_desc = (
+            "a BALANCED MIX of modern aesthetic Instagram Reels quotes (4 mind peace / happiness / travel / warm love, 3 witty relatable / sarcasm / calm motivation, and max 3 deep emotional lines — NOT mostly sad!)"
+            if pillar is None
+            else f"the '{pillar}' theme ({PILLAR_CONFIG[pillar]['description']})"
+        )
         search_prompt = (
-            f"Search Google (Goodreads, iconic books, poetry, famous speeches) for 6 to 8 famous, deeply relatable, "
-            f"emotionally resonant English quotes for the '{resolved_pillar}' theme ({pillar_info['description']}). "
-            f"Prioritize timeless voices (e.g., Dostoevsky, Rumi, Marcus Aurelius, Charles Bukowski, Ocean Vuong, Franz Kafka, Maya Angelou) "
-            f"or beloved real literary/viral quotes that make readers feel genuinely understood—NO cheesy hustle clichés.\n"
+            f"Search Google (viral aesthetic Instagram Reels quotes, minimal modern truths, gentle mind-peace reminders, and clever witty 2-part hooks) "
+            f"for 8 to 10 short, fresh English quotes for {theme_desc}. "
+            f"Prioritize crisp, modern, relatable Instagram-native voices (minimal one-liners, peaceful distance reminders, witty dry humor like 'Ctrl+Z doesn't work in real life') — NOT heavy Victorian/academic prose.\n"
             f"Trending themes today: {trend_brief.trending_themes}\n"
             f"Avoid anything similar to: {recent_list}\n"
             f"{'Previous critique to improve on: ' + prior_feedback if prior_feedback else ''}"
@@ -619,8 +723,17 @@ def _collect_valid_candidates(
                 c.style_preset = random.choice(preferred_styles)  # type: ignore[assignment]
             used_batch_styles.add(c.style_preset)
 
+        has_rapid_list = ("|" in c.payoff) and len([p for p in c.payoff.split("|") if p.strip()]) >= 2
         has_split = bool(c.payoff.strip() and not c.payoff.strip().startswith(("—", "-", "~"))) or ("\n" in c.hook.strip())
-        allowed_tpls = list(ALL_TEMPLATES) if has_split else ["minimal_single", "scenic_montage", "cinema_letterbox"]
+        non_rapid_tpls: list[ReelTemplate] = [t for t in ALL_TEMPLATES if t not in {"rapid_list", "lyric_sync"}]
+        if has_rapid_list:
+            allowed_tpls: list[ReelTemplate] = ["rapid_list"]
+        elif c.pillar == "lyrics":
+            allowed_tpls = ["lyric_sync"]
+        elif c.pillar in {"relatable", "sarcasm", "peace"} and c.hook.strip().endswith("?") and bool(c.payoff.strip()):
+            allowed_tpls = ["black_drop", "scenic_montage"]
+        else:
+            allowed_tpls = non_rapid_tpls if has_split else ["minimal_single", "scenic_montage", "cinema_letterbox"]
         preferred_tpls = [t for t in allowed_tpls if t not in avoid_templates and t not in used_batch_templates]
         if not preferred_tpls:
             preferred_tpls = [t for t in allowed_tpls if t not in avoid_templates] or allowed_tpls
@@ -671,7 +784,19 @@ def generate_ranked_candidates(
             if pillar is not None:
                 raw_candidates = [c.model_copy(deep=True) for c in pool[pillar]]
             else:
-                raw_candidates = [c.model_copy(deep=True) for p in ALL_PILLARS for c in pool[p]][:num_candidates]
+                balanced_mix_order: tuple[Pillar, ...] = (
+                    "peace",
+                    "travel",
+                    "love",
+                    "nostalgia",
+                    "relatable",
+                    "sarcasm",
+                    "motivational",
+                    "emotional",
+                    "heartbreak",
+                    "betrayal",
+                )
+                raw_candidates = [c.model_copy(deep=True) for p in balanced_mix_order for c in pool[p]][:num_candidates]
         else:
             if not ctx and settings.enable_google_search_quotes:
                 ctx = _search_google_quotes(
@@ -919,9 +1044,9 @@ def _call_gemini_ideation(
 ) -> list[QuoteCandidate]:
     client = genai.Client(api_key=settings.gemini_api_key)
     pillar_info = PILLAR_CONFIG[pillar] if pillar is not None else {
-        "description": "MIX of 5 raw aesthetic 'relatable' quotes + 5 across love, heartbreak, betrayal, emotional, nostalgia, motivational, and travel.",
-        "visual_tone": "rain-streaked train window dusk, rainy cafe bokeh, solitary bonfire embers, twilight ocean waves, foggy pine forest road, golden rooftop sunset clouds",
-        "audio_mood": "soulful Hindi/Punjabi/English lofi vocal",
+        "description": "BALANCED MIX: ~4 peaceful/happy/warm (peace, travel, love, warm nostalgia), ~3 chill/witty/uplifting (relatable, sarcasm, motivational), and at most 3 emotional/heartbreak/betrayal.",
+        "visual_tone": "sunlit mountain waterfall, golden ocean sunset, green valley fog, cozy twilight rooftop, starry night sky, peaceful lake reflection",
+        "audio_mood": "uplifting serene indie acoustic or soulful vocal",
     }
     recent_lines = [f"- {h.replace(chr(10), ' ')} {p}" for h, p in past_quotes[:25]]
     winner_lines = [
@@ -954,53 +1079,91 @@ def _call_gemini_ideation(
                 f"Give MORE of the {num_candidates} slots to higher-percentage categories while keeping 1-2 fresh wildcard picks."
             )
 
+    happy_peace_n = max(1, round(num_candidates * 0.4))
+    witty_uplift_n = max(1, round(num_candidates * 0.3))
+    deep_sad_n = max(0, num_candidates - happy_peace_n - witty_uplift_n)
+
+    taste_examples = (
+        "VIRAL QUOTE PATTERNS (create 100% BRAND-NEW original quotes — NEVER reuse exact phrasing from these blueprints):\n"
+        "1. FORMAT A — 1-LINE MODERN AESTHETIC TRUTH (`payoff = \"\"`, 25–90 chars, minimal_single / scenic_montage / cinema_letterbox):\n"
+        "   - Serene mind-peace / joyful distance / quiet confidence / warm gratitude / bright real-life observations.\n"
+        "2. FORMAT B — PUNCHY 2-PART '?' SCROLL-STOPPERS (`black_drop` / `scenic_montage`):\n"
+        "   - hook=\"<Short 2–6 word relatable/peaceful/witty setup or question ending in ?>\" | payoff=\"<Fresh, uplifting, calm, witty, or heartfelt payoff>\"\n"
+        "3. FORMAT C — RAPID-FIRE LIST DROP (`template = \"rapid_list\"`, great for `sarcasm` & ~30% of `relatable`/`peace`):\n"
+        "   - Blueprint: hook=\"<Punchy 2–6 word '?' hook on black screen>\" | payoff=\"<Item 1.> | <Item 2.> | <Item 3.> | <Item 4.>\" (3 to 4 crisp 1–4 word drops separated by ` | `).\n"
+    )
+    peace_tone_rule = (
+        "- STRICT MIND PEACE & HAPPY RULE FOR `peace` (and warm `travel` / `love` / `nostalgia`): "
+        "Make the viewer exhale, smile, or feel calm gratitude! Focus on quiet mornings, golden sunsets, simple joys, mental peace, good company, self-calm — ZERO sadness, ZERO heartbreak, ZERO gloom!\n"
+    )
+    relatable_tone_rule = (
+        "- STRICT ANTI-SADNESS & '?' SCROLL-STOPPER RULE FOR `relatable`: "
+        "`relatable` quotes MUST feel chill, witty, peaceful-escape, dry adulting humor, or calm maturity — "
+        "ZERO crying or heartbreak depression (leave sadness for `emotional`/`heartbreak`!). "
+        "~70% of `relatable` quotes MUST be punchy `?` scroll-stoppers (~30% FORMAT C `rapid_list` with ` | ` drops + ~40% FORMAT B `black_drop`/`scenic_montage`), with ~30% effortless FORMAT A 1-liners.\n"
+    )
+    sarcasm_tone_rule = (
+        "- STRICT DRY WIT & RAPID-DROP RULE FOR `sarcasm`: "
+        "`sarcasm` quotes MUST deliver sharp dry sarcasm, deadpan dark humor, ironic reality checks, or cheeky roasts — "
+        "funny, clever, and confident, NEVER sad or crying! "
+        "Mix short savage FORMAT A 1-liners, FORMAT B '?' setups -> deadpan punchlines, AND ~40% FORMAT C `rapid_list` (`payoff` = 3–4 punchy drops separated by ` | `).\n"
+    )
+    category_mix_rule = (
+        f"- BALANCED MOOD SPLIT (CRITICAL — STOP MAKING EVERYTHING SAD!): Out of {num_candidates} quotes, NEVER include `lyrics` here; generate:\n"
+        f"  • {happy_peace_n} UPLIFTING / MIND-PEACE / HAPPY quotes across `peace`, `travel`, happy `love`, joyful `nostalgia`\n"
+        f"  • {witty_uplift_n} CHILL / WITTY / EMPOWERING quotes across `relatable`, `sarcasm`, `motivational`\n"
+        f"  • At MOST {deep_sad_n} DEEP / SAD quotes across `emotional`, `heartbreak`, `betrayal`.\n"
+        f"  Make happy & peace feel effortlessly bright and authentic!{weights_guide}\n{peace_tone_rule}{relatable_tone_rule}"
+        if pillar is None
+        else f"- Keep EVERY candidate focused 100% on pillar '{pillar}'.\n"
+        + (peace_tone_rule if pillar in {"peace", "travel", "love", "nostalgia"} else "")
+        + (relatable_tone_rule if pillar == "relatable" else "")
+        + (sarcasm_tone_rule if pillar == "sarcasm" else "")
+    )
+    half_n = max(1, num_candidates // 2)
+    if pillar == "sarcasm":
+        format_mix_rule = (
+            f"- FORMAT SPLIT FOR `sarcasm`: ~{max(2, round(num_candidates * 0.4))} FORMAT C rapid-fire ` | ` lists (`template=\"rapid_list\"`), "
+            f"~{max(2, round(num_candidates * 0.3))} FORMAT B '?' -> witty punchlines, and ~{max(2, round(num_candidates * 0.3))} crisp FORMAT A savage 1-liners (`payoff=\"\"`)."
+        )
+    elif pillar in {"relatable", "peace"}:
+        format_mix_rule = (
+            f"- FORMAT SPLIT FOR `{pillar}`: Generate ~{max(1, round(num_candidates * 0.3))} FORMAT C rapid-fire ` | ` lists (`template=\"rapid_list\"`), "
+            f"~{max(1, round(num_candidates * 0.4))} FORMAT B 2-part `?` scroll-stoppers (`black_drop`/`scenic_montage`), and ~{max(1, num_candidates - round(num_candidates * 0.7))} crisp FORMAT A 1-liners (`payoff=\"\"`)."
+        )
+    else:
+        format_mix_rule = (
+            f"- MIX FORMATS EVENLY (~{half_n} FORMAT A ultra-short 1-punch hits with payoff=\"\", ~{num_candidates - half_n} FORMAT B 2-part timed reveals / FORMAT C rapid lists)."
+        )
+
     if language == "hi":
-        taste_examples = (
-            "GOLD-STANDARD TASTE EXAMPLES (short, raw, shareable aesthetic Reels — NEVER copy verbatim):\n"
-            "FORMAT A — ULTRA-SHORT 1-LINE RELATABLE/LIFE HITS (`payoff = \"\"`, 20–85 chars, template minimal_single / scenic_montage / cinema_letterbox):\n"
-            "- relatable: \"Sab theek hone tak, dil hi mar gaya toh?\"\n"
-            "- relatable: \"Kabhi kabhi lagta hai, bas sabse door kahin nikal jaun.\"\n"
-            "- relatable: \"Apni kya fikr karein, zinda hain wahi kaafi hai.\"\n"
-            "- emotional: \"Sab theek hai, lekin achha kuch nahi lag raha.\"\n"
-            "- love: \"Baat agar sukoon ki karu to tera dikh jana hi kaafi hai.\"\n"
-            "- betrayal: \"Aaj samajh aaya, jise apna maana woh kabhi hamare the hi nahi.\"\n\n"
-            "FORMAT B — 2-PART TIMED REVEAL OR BLACK-SCREEN QUESTION -> SCENIC DROP (`black_drop` / `scenic_montage` / `minimal_single`):\n"
-            "- relatable (black_drop): hook=\"Cigarettes or Alcohol?\" | payoff=\"Pahadon ki subah aur thandi hawa.\"\n"
-            "- relatable (black_drop): hook=\"Log poochte hain sukoon kya hai?\" | payoff=\"Khamoshi aur ek lambi drive.\"\n"
-            "- relatable (minimal_single): hook=\"Kya plan hai aage ka?\" | payoff=\"Bas kahin door sukoon se jeena hai.\"\n"
-            "- heartbreak: hook=\"Usse lagta hai mujhe uski yaad nahi aati...\" | payoff=\"Kaise bataun ki din mein ek minute bhi aisa nahi jab woh dimaag mein na ho.\"\n"
-            "- betrayal: hook=\"Bharosa toh sab par kiya tha...\" | payoff=\"Par peeth peeche khanzar hamesha apno ke haath mein dekha.\"\n"
-        )
-        rel_n = max(1, num_candidates // 2)
-        mix_n = max(0, num_candidates - rel_n)
-        category_mix_rule = (
-            f"- STRICT CATEGORY SPLIT: Generate EXACTLY {rel_n} quotes with `pillar=\"relatable\"` (modeled on the aesthetic escape, burnout, peace & relatable truths in the examples above) AND {mix_n} quotes spread across `love`, `heartbreak`, `betrayal`, `emotional`, `nostalgia`, `travel`, `motivational`.{weights_guide}\n"
-            if pillar is None
-            else f"- Keep EVERY candidate focused 100% on pillar '{pillar}' (and if pillar=='relatable', write all {num_candidates} in that exact aesthetic mountain/escape/life-truth relatable vibe!).\n"
-        )
-        half_n = max(1, num_candidates // 2)
         lang_rules = (
             f"LANGUAGE & AUDIENCE CONNECTION: Write 'hook', optional 'payoff', and 'caption' in ultra-relatable, SHORT everyday Hinglish "
-            f"using ENGLISH LETTERS ONLY (ZERO Devanagari!). Make viewers FEEL it in 1 second — not just read it — so they Like, Save, or DM it to a specific person.\n"
+            f"using ENGLISH LETTERS ONLY (ZERO Devanagari!). Make viewers FEEL it in 1 second — peaceful, happy, witty, or heartfelt — so they Like, Save, or DM it.\n"
             f"{category_mix_rule}"
-            f"- MIX FORMATS EVENLY (~{half_n} FORMAT A ultra-short 1-punch hits with payoff=\"\", and ~{num_candidates - half_n} FORMAT B 2-part timed reveals with hook at 0s + payoff fading in at 2.4s).\n"
-            f"- KEEP IT SHORT! No bloated paragraphs: Format A hooks = 35–95 chars; Format B hooks = 35–75 chars & payoffs = 35–115 chars.\n"
-            f"- NO poet signatures ('— Author') in payoff, NO classical ghazals, NO difficult Urdu words (ibaadat, khalal, javedani, muqaddar, taqdeer, visaal, hijr), and NO mild diary observations.\n"
-            f"- Write 'caption' as 2 short conversational Hinglish lines + a specific DM/comment CTA ('Uss ek insaan ko bhejo...', 'Comment mein 🖤 drop karo').\n"
-            f"- Choose 4 to 5 surgical tags (e.g. hindiquotes, dilkibaat, relatablequotes, deepthoughts, yaadein, lovequotes, safar) — zero spam tags.\n"
+            f"{format_mix_rule}\n"
+            f"- KEEP IT SHORT! No bloated paragraphs: Format A hooks = 30–95 chars; Format B hooks = 12–75 chars & payoffs = 25–115 chars.\n"
+            f"- NO poet signatures ('— Author') in payoff, NO classical ghazals, NO difficult Urdu words (ibaadat, khalal, javedani, muqaddar, taqdeer, visaal, hijr).\n"
+            f"- Write 'caption' as 2 short conversational Hinglish lines + a specific DM/comment CTA ('Uss ek insaan ko bhejo...', 'Save for calm vibes 🌿').\n"
+            f"- Choose 4 to 5 surgical tags (e.g. hindiquotes, sukoon, mindpeace, relatablequotes, yaadein, lovequotes, safar) — zero spam tags.\n"
             f"- Keep 'hashtags', 'visual_prompt', 'video_search_query', and 'music_search_query' in English letters.\n\n"
             f"{taste_examples}"
         )
-        hook_rule_line = "1. hook: Short punchy text shown at 0s (either the complete short quote for Format A, OR the 1-line suspense/setup for Format B)."
-        payoff_rule_line = "2. payoff: For Format A = \"\" (empty string). For Format B = emotional reveal fading in at 2.4s (never an author name!)."
+        hook_rule_line = "1. hook: Short punchy text shown at 0s (either complete short quote for Format A, OR suspense/question setup for Format B/C)."
+        payoff_rule_line = "2. payoff: For Format A = \"\" (empty string). For Format B = timed payoff (never an author name!). For Format C = 3–4 punchy drops separated by ' | '."
     else:
         lang_rules = (
-            f"LANGUAGE: Write 'hook', 'payoff', and 'caption' in crisp English. "
-            f"Put the ENTIRE complete famous quote inside 'hook' (use \\n between natural stanza/sentence breaks; <= {MAX_HOOK_CHARS} chars). "
-            f"Put ONLY the author attribution in 'payoff' (e.g. '— Marcus Aurelius', or '' if anonymous; <= {MAX_PAYOFF_CHARS} chars)."
+            f"LANGUAGE & MODERN AESTHETIC VOICE: Write 'hook', optional 'payoff', and 'caption' in crisp, modern, aesthetic Instagram Reels English "
+            f"(NEVER stiff book-report prose and NO '— Author Name' attributions in payoff!).\n"
+            f"{category_mix_rule}"
+            f"{format_mix_rule}\n"
+            f"- KEEP IT MINIMAL & PUNCHY! Short Instagram-native phrasing like modern Reels pages (Format A = 20–95 chars; Format B hook = 12–70 chars & payoff = 20–105 chars).\n"
+            f"- Write 'caption' as 1–2 effortless warm/witty English lines + a low-friction save/share CTA.\n"
+            f"- Choose 4 to 5 surgical English tags (e.g. mindpeace, aestheticquotes, slowliving, dailyreminder, darkhumor, travelvibes) — zero spam.\n\n"
+            f"{taste_examples}"
         )
-        hook_rule_line = "1. hook: THE COMPLETE QUOTE displayed all at once on screen (use \\n between couplet or sentence breaks for clean center typography)."
-        payoff_rule_line = "2. payoff: Author name ONLY formatted as \"— Author Name\" (or \"\" if anonymous/unattributed). NEVER split the quote across hook and payoff."
+        hook_rule_line = "1. hook: Crisp modern English quote at 0s (Format A complete line, OR Format B/C setup/question hook)."
+        payoff_rule_line = "2. payoff: For Format A = \"\" (empty string — NO '— Author'). For Format B = timed punchline/reveal. For Format C = 3–4 short drops separated by ' | '."
 
     feedback_block = (
         f"\nFix this exact critique from the previous rejected attempt:\n{prior_feedback}\n"
@@ -1018,7 +1181,7 @@ def _call_gemini_ideation(
         if audio_track is not None
         else ""
     )
-    target_label = "MIXED (5 relatable + 5 across love, heartbreak, betrayal, emotional, nostalgia, motivational, travel)" if pillar is None else f"pillar '{pillar}'"
+    target_label = "BALANCED MIX (4 Peace/Happy/Travel/Warm Love + 3 Relatable/Sarcasm/Uplifting + max 3 Deep/Emotional)" if pillar is None else f"pillar '{pillar}'"
 
     prompt = f"""
 Curate {num_candidates} distinct, emotionally powerful Instagram Quote-Reel concepts (attempt #{attempt}) for {target_label}.
@@ -1046,7 +1209,7 @@ Strict rules per candidate:
 7. caption: Natural, conversational 1-2 line reflection + low-friction CTA inviting viewers to save, DM a friend/partner, or drop a quick comment/emoji.
 8. hashtags: 4 to 5 surgical, niche-aligned tags (without #; no generic spam like fyp/viral/explorepage).
 9. style_preset: rotate across ALL 8 presets based on vibe: whisper_minimal, poetic_serif, golden_editorial, typewriter_indie, diary_handwritten, dark_minimal, cinematic_film, midnight_glow (NEVER use the same style for consecutive candidates!).
-10. template: rotate across ALL 4 visual formats: minimal_single, scenic_montage, black_drop (use ONLY with a hook+payoff question->punchline!), cinema_letterbox.
+10. template: rotate across minimal_single, scenic_montage, black_drop (use ONLY with a hook+payoff question->punchline!), cinema_letterbox, and rapid_list (use ONLY when payoff has 3–4 ' | ' separated drops!).
 """
     response = client.models.generate_content(
         model=settings.gemini_text_model,
@@ -1092,12 +1255,12 @@ def _call_gemini_critic(
             f"Boost candidates matching the Liked emotional punch; penalize ones resembling Disliked.\n"
         )
     lang_note = (
-        "These quotes are for a viral relatable Hinglish Reels page (English letters only). "
-        "CRITICAL: Every ordinary viewer must FEEL it immediately in <1 second and want to Like, Save, or DM someone. "
-        "Reward short, raw, conversational hits (and strong 0s->2.4s 2-part reveals where the hook creates tension and the reveal lands hard). "
-        "HEAVILY PENALIZE bloated multi-clause sentences, classical ghazals, difficult Urdu words, AND mild soft diary observations with zero emotional sting."
-        if language == "hi"
-        else "Evaluate universal human truth, instant emotional connection, and Reels shareability."
+        f"These quotes are for a viral Instagram Reels page ({'Hinglish in English letters only' if language == 'hi' else 'modern aesthetic English'}). "
+        "CRITICAL: Every viewer must FEEL something in <1 second and want to Like, Save, or DM someone. "
+        "Reward serene mind-peace, genuine happiness/warmth, uplifting travel/love, sharp sarcasm, witty '?' scroll-stoppers, and rapid '|' drops EQUALLY alongside deep emotional hits — NEVER penalize a peaceful or happy quote just for not being sad! "
+        "For `relatable` & `peace` quotes, PENALIZE depressed heartbreak gloom! "
+        "For `sarcasm` & `rapid_list` ('|' drops), STRONGLY REWARD sharp dry wit & escalating list drops. "
+        "HEAVILY PENALIZE bloated prose, classical ghazals, forced '— Author' signatures, or bland AI clichés."
     )
     audio_fit_rule = (
         f'- audio_visual_fit: Match with "{audio_track.title}" ({audio_track.mood_tags}) and scene prompt.'
@@ -1143,9 +1306,15 @@ def build_custom_quote_candidate(
     """Turn a user-written custom quote verbatim into a full Reel concept with caption, tags, style, and mood."""
     text = raw_quote.strip()
     if "|" in text:
-        left, right = text.split("|", 1)
-        hook = left.strip()
-        payoff = right.strip()
+        parts = [p.strip() for p in text.split("|") if p.strip()]
+        if len(parts) >= 3:
+            hook = parts[0]
+            payoff = " | ".join(parts[1:])
+        elif len(parts) == 2:
+            hook, payoff = parts
+        else:
+            hook = parts[0] if parts else text
+            payoff = ""
     elif "\n\n" in text:
         left, right = text.split("\n\n", 1)
         hook = left.strip()
@@ -1158,8 +1327,13 @@ def build_custom_quote_candidate(
     avoid_styles = set(recent_styles[:2])
     avoid_templates = set(recent_templates[:2])
     preferred_styles = [s for s in STYLE_PRESETS.keys() if s not in avoid_styles] or list(STYLE_PRESETS.keys())
+    has_rapid_list = ("|" in payoff) and len([p for p in payoff.split("|") if p.strip()]) >= 2
     has_split = bool(payoff) or ("\n" in hook)
-    allowed_tpls: list[ReelTemplate] = list(ALL_TEMPLATES) if has_split else ["minimal_single", "scenic_montage", "cinema_letterbox"]
+    if has_rapid_list:
+        allowed_tpls: list[ReelTemplate] = ["rapid_list"]
+    else:
+        non_rapid_tpls = [t for t in ALL_TEMPLATES if t not in {"rapid_list", "lyric_sync"}]
+        allowed_tpls = non_rapid_tpls if has_split else ["minimal_single", "scenic_montage", "cinema_letterbox"]
     preferred_tpls = [t for t in allowed_tpls if t not in avoid_templates] or allowed_tpls
 
     chosen_pillar: Pillar = pillar if pillar in ALL_PILLARS else "relatable"  # type: ignore[assignment]

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import logging
 import random
 import re
@@ -13,7 +14,7 @@ from typing import Sequence
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageStat
 
 from insta_agent.config import STYLE_PRESETS, Settings, resolve_ffmpeg_exe
-from insta_agent.models import Language, ReelTemplate, StylePreset
+from insta_agent.models import Language, LyricCue, ReelTemplate, StylePreset
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +23,7 @@ REEL_HEIGHT = 1920
 REEL_DURATION_SEC = 6.8
 REEL_REVEAL_DURATION_SEC = 10.0
 REEL_MONTAGE_DURATION_SEC = 10.5
+REEL_LYRIC_SYNC_DURATION_SEC = 14.0
 REEL_FPS = 30
 SAFE_TEXT_MAX_WIDTH = 780  # Leaves horizontal room for IG right-side icons & margins
 DEVANAGARI_RE = re.compile(r"[\u0900-\u097F]")
@@ -32,8 +34,10 @@ def get_reel_duration_sec(
     payoff: str = "",
     template: ReelTemplate = "minimal_single",
 ) -> float:
-    """Return 10.5s for montage/drop/letterbox, 10.0s for 2-part reveals, and 6.8s for single-block."""
-    if template in {"scenic_montage", "black_drop", "cinema_letterbox"}:
+    """Return 14.0s for lyric_sync, 10.5s for montage/drop/letterbox/rapid_list, 10.0s for 2-part reveals, and 6.8s for single-block."""
+    if template == "lyric_sync":
+        return REEL_LYRIC_SYNC_DURATION_SEC
+    if template in {"scenic_montage", "black_drop", "cinema_letterbox", "rapid_list"}:
         return REEL_MONTAGE_DURATION_SEC
     if _is_reveal_payoff(payoff) and not DEVANAGARI_RE.search(f"{hook} {payoff}"):
         return REEL_REVEAL_DURATION_SEC
@@ -706,6 +710,418 @@ def _render_reveal_overlays(
     return hook_png, payoff_png
 
 
+def _parse_rapid_list_items(payoff: str) -> list[str]:
+    """Parse pipe-separated rapid-fire drop items (with newline fallback) for rapid_list template."""
+    raw = payoff.strip()
+    if not raw:
+        return []
+    if "|" in raw:
+        return [part.strip() for part in raw.split("|") if part.strip()]
+    return [part.strip() for part in raw.splitlines() if part.strip()]
+
+
+def _render_rapid_list_overlays(
+    settings: Settings,
+    hook_text: str,
+    items: Sequence[str],
+    work_dir: Path,
+    *,
+    style_preset: StylePreset = "golden_editorial",
+    center_x: int = 525,
+    bg_stats: tuple[float, float, tuple[float, float, float]] | None = None,
+) -> tuple[Path, list[Path]]:
+    """Render Part 1 black-screen question PNG and Part 2..N punchy item drop PNGs."""
+    preset = STYLE_PRESETS.get(style_preset, STYLE_PRESETS["golden_editorial"])
+    font_role = str(preset["font_role"])
+    italic = bool(preset.get("italic", False))
+
+    hook_png = work_dir / "rapid_hook_overlay.png"
+    hook_canvas = Image.new("RGBA", (REEL_WIDTH, REEL_HEIGHT), (0, 0, 0, 0))
+    hook_font = _load_font(settings, "garamond", size=46, italic=False)
+    _draw_centered_block(
+        hook_canvas,
+        hook_text.strip(),
+        font=hook_font,
+        fill=(248, 248, 250, 255),
+        center_y=940,
+        line_spacing=18,
+        center_x=REEL_WIDTH // 2,
+        stroke_width=0,
+        local_scrim_alpha=0,
+    )
+    hook_png.parent.mkdir(parents=True, exist_ok=True)
+    hook_canvas.save(hook_png, format="PNG")
+
+    item_fill, _pf, stroke_w, stroke_c, scrim_a = _choose_adaptive_text_style(
+        preset["hook_color"],  # type: ignore[arg-type]
+        preset["payoff_color"],  # type: ignore[arg-type]
+        bg_stats,
+    )
+    y_ratio = float(preset.get("text_y_ratio", 0.44))  # type: ignore[arg-type]
+    item_center_y = int(REEL_HEIGHT * min(y_ratio, 0.45))
+
+    item_pngs: list[Path] = []
+    for idx, item in enumerate(items):
+        clean_item = item.strip()
+        item_sz = _resolve_preset_font_size(preset, len(clean_item))
+        if len(clean_item) <= 18:
+            item_sz = max(item_sz, 58)
+        item_font = _load_font(settings, font_role, size=item_sz, italic=italic)
+        item_canvas = Image.new("RGBA", (REEL_WIDTH, REEL_HEIGHT), (0, 0, 0, 0))
+        _draw_centered_block(
+            item_canvas,
+            clean_item,
+            font=item_font,
+            fill=item_fill,
+            center_y=item_center_y,
+            line_spacing=max(14, int(item_sz * 0.34)),
+            center_x=center_x,
+            stroke_width=stroke_w,
+            stroke_fill=stroke_c,
+            local_scrim_alpha=scrim_a,
+        )
+        item_png = work_dir / f"rapid_item_{idx}.png"
+        item_canvas.save(item_png, format="PNG")
+        item_pngs.append(item_png)
+
+    return hook_png, item_pngs
+
+
+def _distribute_words_across_span(
+    text: str,
+    start_sec: float,
+    end_sec: float,
+    dur: float,
+) -> list[tuple[float, float, str]]:
+    """Split line text proportionally by character length when explicit word timings aren't supplied."""
+    tokens = [tok for tok in text.split() if tok]
+    if not tokens:
+        return []
+    weights = [max(2, len(tok)) for tok in tokens]
+    total_w = sum(weights)
+    span = max(0.30, end_sec - start_sec)
+    words_out: list[tuple[float, float, str]] = []
+    cur = start_sec
+    for idx, (tok, wt) in enumerate(zip(tokens, weights)):
+        w_dur = (span * (wt / total_w)) if idx < len(tokens) - 1 else max(0.12, end_sec - cur)
+        ws = round(max(0.0, min(cur, dur - 0.14)), 2)
+        we = round(max(ws + 0.12, min(cur + w_dur, dur - 0.04)), 2)
+        words_out.append((ws, we, tok))
+        cur = we
+    return words_out
+
+
+def _normalize_lyric_cues(
+    lyric_cues: Sequence[
+        LyricCue
+        | tuple[float, float, str]
+        | tuple[float, float, str, Sequence[tuple[float, float, str]]]
+    ]
+    | None,
+    hook: str,
+    payoff: str,
+    duration_sec: float,
+) -> list[tuple[float, float, str, list[tuple[float, float, str]]]]:
+    """Normalize lyric lines & word-level timestamps into monotonic (start, end, text, words) tuples."""
+    cleaned: list[tuple[float, float, str, list[tuple[float, float, str]]]] = []
+    floor_t = 0.0
+    if lyric_cues:
+        def _cue_key(item: object) -> float:
+            if isinstance(item, LyricCue):
+                return float(item.start_sec)
+            return float(item[0])  # type: ignore[index]
+
+        for raw in sorted(lyric_cues, key=_cue_key):
+            raw_words_seq: Sequence[tuple[float, float, str]] = ()
+            if isinstance(raw, LyricCue):
+                raw_s, raw_e, raw_t = float(raw.start_sec), float(raw.end_sec), raw.text
+                raw_words_seq = [(float(w.start_sec), float(w.end_sec), w.word) for w in raw.words]
+            elif len(raw) >= 4:  # type: ignore[arg-type]
+                raw_s, raw_e, raw_t, raw_words_seq = float(raw[0]), float(raw[1]), str(raw[2]), raw[3]  # type: ignore[misc]
+            else:
+                raw_s, raw_e, raw_t = float(raw[0]), float(raw[1]), str(raw[2])  # type: ignore[misc]
+
+            txt = DEVANAGARI_RE.sub("", str(raw_t or "")).strip()
+            txt = re.sub(r"\s+", " ", txt)
+            if not txt or floor_t >= duration_sec - 0.45:
+                continue
+
+            word_list: list[tuple[float, float, str]] = []
+            if raw_words_seq:
+                w_floor = floor_t
+                for ws, we, wt in raw_words_seq:
+                    w_clean = DEVANAGARI_RE.sub("", str(wt or "")).strip()
+                    if not w_clean:
+                        continue
+                    s_clamped = round(max(w_floor, min(float(ws), duration_sec - 0.14)), 2)
+                    e_clamped = round(max(s_clamped + 0.12, min(float(we), duration_sec - 0.04)), 2)
+                    if e_clamped <= s_clamped:
+                        continue
+                    word_list.append((s_clamped, e_clamped, w_clean))
+                    w_floor = e_clamped
+            if not word_list:
+                st = max(floor_t, min(raw_s, max(floor_t, duration_sec - 0.55)))
+                en = max(st + 0.45, min(raw_e, duration_sec - 0.06))
+                word_list = _distribute_words_across_span(txt, st, en, duration_sec)
+            if not word_list:
+                continue
+
+            full_line = " ".join(w[2] for w in word_list)
+            cleaned.append((word_list[0][0], word_list[-1][1], full_line, word_list))
+            floor_t = round(word_list[-1][1] + 0.04, 2)
+    if cleaned:
+        return cleaned
+
+    fallback_lines: list[str] = []
+    for raw_block in (hook, payoff):
+        for seg in re.split(r"[|\n]+", str(raw_block or "")):
+            s_clean = DEVANAGARI_RE.sub("", seg).strip()
+            if s_clean:
+                fallback_lines.append(s_clean)
+    if not fallback_lines:
+        fallback_lines = ["Pure peace in every note"]
+    span = max(2.5, duration_sec - 0.8)
+    step = span / len(fallback_lines)
+    out_fb: list[tuple[float, float, str, list[tuple[float, float, str]]]] = []
+    fb_floor = 0.0
+    for i, txt in enumerate(fallback_lines):
+        st = max(fb_floor, 0.4 + i * step)
+        en = min(duration_sec - 0.10, 0.4 + (i + 1) * step - 0.08)
+        w_list = _distribute_words_across_span(txt, st, en, duration_sec)
+        if w_list:
+            out_fb.append((w_list[0][0], w_list[-1][1], " ".join(w[2] for w in w_list), w_list))
+            fb_floor = w_list[-1][1] + 0.04
+    return out_fb
+
+
+def _resolve_lyric_font_spec(style_preset: StylePreset) -> tuple[str, bool]:
+    """Choose the best aesthetic lyric editorial font + italic style for a preset."""
+    mapping: dict[str, tuple[str, bool]] = {
+        "poetic_serif": ("playfair", True),
+        "cinematic_film": ("playfair", True),
+        "golden_editorial": ("lora", True),
+        "whisper_minimal": ("poppins", False),
+        "dark_minimal": ("poppins", False),
+        "midnight_glow": ("poppins", False),
+        "diary_handwritten": ("caveat", False),
+        "typewriter_indie": ("garamond", True),
+    }
+    return mapping.get(style_preset, ("playfair", True))
+
+
+def _layout_lyric_line_words(
+    draw: ImageDraw.ImageDraw,
+    words: Sequence[str],
+    font: ImageFont.FreeTypeFont | ImageFont.ImageFont,
+    *,
+    max_width: int = 820,
+    center_x: int = 540,
+    center_y: int = 960,
+    line_spacing: int = 20,
+) -> list[tuple[int, int, int, int, str]]:
+    """Compute fixed (x, y, w, h, word) boxes for balanced 1-2 line rows so words never shift frame-to-frame."""
+    if not words:
+        return []
+    rows: list[list[int]] = []
+    wrapped = _wrap_text(draw, " ".join(words), font, max_width)
+    word_idx = 0
+    for row_str in wrapped:
+        row_tokens = row_str.split()
+        row_indices: list[int] = []
+        for _tok in row_tokens:
+            if word_idx < len(words):
+                row_indices.append(word_idx)
+                word_idx += 1
+        if row_indices:
+            rows.append(row_indices)
+    if word_idx < len(words):
+        if not rows:
+            rows.append(list(range(word_idx, len(words))))
+        else:
+            rows[-1].extend(range(word_idx, len(words)))
+
+    space_w = max(8, draw.textbbox((0, 0), "a b", font=font)[2] - draw.textbbox((0, 0), "ab", font=font)[2])
+    sample_bb = draw.textbbox((0, 0), "Ag", font=font)
+    line_h = max(44, sample_bb[3] - sample_bb[1])
+    total_h = line_h * len(rows) + line_spacing * max(len(rows) - 1, 0)
+    start_y = center_y - total_h // 2
+
+    placed: list[tuple[int, int, int, int, str]] = []
+    for r_i, r_word_indices in enumerate(rows):
+        row_text = " ".join(words[k] for k in r_word_indices)
+        rbb = draw.textbbox((0, 0), row_text, font=font)
+        row_w = max(10, rbb[2] - rbb[0])
+        cur_x = center_x - row_w // 2
+        cur_y = start_y + r_i * (line_h + line_spacing)
+        for k in r_word_indices:
+            tok = words[k]
+            wbb = draw.textbbox((0, 0), tok, font=font)
+            tw = max(4, wbb[2] - wbb[0])
+            th = max(line_h, wbb[3] - wbb[1])
+            placed.append((cur_x - wbb[0], cur_y, tw, th, tok))
+            cur_x += tw + space_w
+    return placed
+
+
+def _make_song_label_layer(
+    settings: Settings,
+    song_label: str,
+) -> Image.Image:
+    """Create a subtle transparent 1080x1920 layer containing only the bottom song attribution label."""
+    canvas = Image.new("RGBA", (REEL_WIDTH, REEL_HEIGHT), (0, 0, 0, 0))
+    clean = re.sub(r"[\(\[\{][^\)\]\}]*[\)\]\}]", "", str(song_label or "")).strip()
+    clean = re.sub(r"\s+", " ", clean)[:38]
+    if not clean:
+        return canvas
+    label_txt = f"{clean}"
+    font = _load_font(settings, "montserrat", size=22, italic=False)
+    shadow = Image.new("RGBA", (REEL_WIDTH, REEL_HEIGHT), (0, 0, 0, 0))
+    sdraw = ImageDraw.Draw(shadow)
+    bb = sdraw.textbbox((0, 0), label_txt, font=font)
+    tw = bb[2] - bb[0]
+    lx = (REEL_WIDTH - tw) // 2 - bb[0]
+    ly = int(REEL_HEIGHT * 0.585)
+    sdraw.text((lx, ly + 2), label_txt, font=font, fill=(0, 0, 0, 210))
+    shadow = shadow.filter(ImageFilter.GaussianBlur(radius=6))
+    canvas = Image.alpha_composite(canvas, shadow)
+    draw = ImageDraw.Draw(canvas)
+    draw.text((lx, ly), label_txt, font=font, fill=(255, 255, 255, 215))
+    return canvas
+
+
+def _render_lyric_sync_overlay_video(
+    settings: Settings,
+    ffmpeg_exe: str,
+    cues: Sequence[tuple[float, float, str, list[tuple[float, float, str]]]],
+    work_dir: Path,
+    duration_sec: float,
+    *,
+    style_preset: StylePreset = "poetic_serif",
+    song_label: str = "",
+) -> Path:
+    """Render progressive word-by-word popping subtitles into a zero-drift 30fps RGBA overlay MOV."""
+    work_dir.mkdir(parents=True, exist_ok=True)
+    font_role, italic = _resolve_lyric_font_spec(style_preset)
+    base_song_layer = _make_song_label_layer(settings, song_label)
+
+    def _to_png_bytes(img: Image.Image) -> bytes:
+        buf = io.BytesIO()
+        img.save(buf, format="PNG", compress_level=1)
+        return buf.getvalue()
+
+    blank_bytes = _to_png_bytes(base_song_layer)
+    probe_draw = ImageDraw.Draw(Image.new("RGBA", (REEL_WIDTH, REEL_HEIGHT), (0, 0, 0, 0)))
+
+    intervals: list[tuple[float, float, bytes]] = []
+    for line_idx, (_l_start, _l_end, full_line, words) in enumerate(cues):
+        if not words:
+            continue
+        char_len = len(full_line)
+        sz = 60 if char_len <= 26 else (54 if char_len <= 40 else 48)
+        if font_role == "caveat":
+            sz += 10
+        font = _load_font(settings, font_role, size=sz, italic=italic)
+        word_tokens = [w[2] for w in words]
+        placed = _layout_lyric_line_words(
+            probe_draw,
+            word_tokens,
+            font,
+            max_width=840,
+            center_x=REEL_WIDTH // 2,
+            center_y=int(REEL_HEIGHT * 0.50),
+            line_spacing=max(16, int(sz * 0.36)),
+        )
+        next_line_start = (
+            cues[line_idx + 1][0]
+            if line_idx + 1 < len(cues)
+            else duration_sec
+        )
+
+        for active_idx, (ws, we, _tok) in enumerate(words):
+            visible_placed = placed[: active_idx + 1]
+            # Soft cinema dark shadow behind all words currently visible on screen
+            shadow_layer = Image.new("RGBA", (REEL_WIDTH, REEL_HEIGHT), (0, 0, 0, 0))
+            sh_draw = ImageDraw.Draw(shadow_layer)
+            for wx, wy, _tw, _th, tok in visible_placed:
+                sh_draw.text((wx, wy + 4), tok, font=font, fill=(0, 0, 0, 195))
+            shadow_layer = shadow_layer.filter(ImageFilter.GaussianBlur(radius=9))
+            frame_img = Image.alpha_composite(base_song_layer, shadow_layer)
+
+            # Warm luminous outer glow directly behind newly popping active word
+            if active_idx < len(placed):
+                gx, gy, _gtw, _gth, gtok = placed[active_idx]
+                glow_layer = Image.new("RGBA", (REEL_WIDTH, REEL_HEIGHT), (0, 0, 0, 0))
+                gdraw = ImageDraw.Draw(glow_layer)
+                gdraw.text((gx, gy), gtok, font=font, fill=(255, 242, 205, 175))
+                glow_layer = glow_layer.filter(ImageFilter.GaussianBlur(radius=12))
+                frame_img = Image.alpha_composite(frame_img, glow_layer)
+
+            fdraw = ImageDraw.Draw(frame_img)
+            for idx_w, (wx, wy, _tw, _th, wtok) in enumerate(visible_placed):
+                if idx_w < active_idx:
+                    fdraw.text((wx, wy), wtok, font=font, fill=(255, 255, 255, 235))
+                else:
+                    fdraw.text((wx, wy), wtok, font=font, fill=(255, 252, 240, 255))
+                    fdraw.text((wx + 1, wy), wtok, font=font, fill=(255, 252, 240, 120))
+
+            step_bytes = _to_png_bytes(frame_img)
+            s_t = max(0.0, float(ws))
+            if active_idx + 1 < len(words):
+                e_t = max(s_t + 0.04, min(duration_sec, float(words[active_idx + 1][0])))
+            else:
+                max_tail = min(duration_sec, max(float(we) + 0.30, s_t + 0.25))
+                e_t = max(s_t + 0.04, min(max_tail, next_line_start - 0.06))
+            intervals.append((s_t, e_t, step_bytes))
+
+    overlay_mov = work_dir / "lyrics_overlay.mov"
+    total_frames = max(1, int(round(duration_sec * REEL_FPS)))
+
+    def _encode_overlay(codec_args: list[str]) -> subprocess.CompletedProcess[bytes]:
+        proc = subprocess.Popen(
+            [
+                ffmpeg_exe,
+                "-y",
+                "-f",
+                "image2pipe",
+                "-framerate",
+                str(REEL_FPS),
+                "-vcodec",
+                "png",
+                "-i",
+                "pipe:0",
+                *codec_args,
+                str(overlay_mov),
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        assert proc.stdin is not None
+        iv_idx = 0
+        try:
+            for f in range(total_frames):
+                t = f / REEL_FPS
+                while iv_idx < len(intervals) and t >= intervals[iv_idx][1]:
+                    iv_idx += 1
+                if iv_idx < len(intervals) and intervals[iv_idx][0] <= t < intervals[iv_idx][1]:
+                    proc.stdin.write(intervals[iv_idx][2])
+                else:
+                    proc.stdin.write(blank_bytes)
+            proc.stdin.close()
+        except BrokenPipeError:
+            pass
+        out_b, err_b = proc.communicate()
+        return subprocess.CompletedProcess(proc.args, proc.returncode, out_b, err_b)
+
+    res = _encode_overlay(["-c:v", "qtrle", "-pix_fmt", "argb"])
+    if res.returncode != 0 or not overlay_mov.exists():
+        logger.warning("qtrle overlay encoding failed (%s); falling back to png MOV.", (res.stderr or b"")[-300:])
+        res2 = _encode_overlay(["-c:v", "png", "-pix_fmt", "rgba"])
+        if res2.returncode != 0 or not overlay_mov.exists():
+            raise RuntimeError(f"Lyric overlay MOV encoding failed: {(res2.stderr or b'')[-400:]!r}")
+    return overlay_mov
+
+
 def _render_black_drop_overlays(
     settings: Settings,
     hook_text: str,
@@ -957,6 +1373,13 @@ def render_reel_video(
     template: ReelTemplate = "minimal_single",
     language: Language = "en",
     work_dir: Path | None = None,
+    lyric_cues: Sequence[
+        LyricCue
+        | tuple[float, float, str]
+        | tuple[float, float, str, Sequence[tuple[float, float, str]]]
+    ]
+    | None = None,
+    song_label: str = "",
 ) -> RenderArtifacts:
     """Assemble a 1080x1920 30fps H.264/AAC MP4 Reel using 4 viral templates & multi-clip video."""
     video_clips: list[Path] = (
@@ -979,11 +1402,19 @@ def render_reel_video(
     fade_out_start = round(max(resolved_duration - 0.9, 0.5), 2)
     ffmpeg_exe = resolve_ffmpeg_exe(settings)
 
-    # Determine whether black_drop can cleanly split into Part 1 (black screen) & Part 2 (scenic drop)
+    # Determine whether black_drop or rapid_list can cleanly split across parts
     has_ascii_reveal = _is_reveal_payoff(payoff) and not DEVANAGARI_RE.search(f"{hook} {payoff}")
+    rapid_items = _parse_rapid_list_items(payoff)
     active_template: ReelTemplate = template
     drop_hook = hook.strip()
     drop_payoff = payoff.strip()
+    if active_template == "rapid_list":
+        if len(rapid_items) >= 2 and not DEVANAGARI_RE.search(f"{hook} {payoff}"):
+            pass
+        elif has_ascii_reveal:
+            active_template = "black_drop"
+        else:
+            active_template = "minimal_single"
     if active_template == "black_drop":
         if has_ascii_reveal:
             pass
@@ -993,11 +1424,11 @@ def render_reel_video(
         else:
             active_template = "minimal_single"
 
-    # 1. Cover frame prep & background brightness/busyness sampling across up to 3 clips
+    # 1. Cover frame prep & background brightness/busyness sampling across up to 4 clips
     bg_2x_path: Path | None = None
     sample_frames: list[Path] = []
     if video_clips:
-        for ci, clip in enumerate(video_clips[:3]):
+        for ci, clip in enumerate(video_clips[:4]):
             sf = tmp / f"sample_frame_{ci}.png"
             _extract_video_cover_frame(ffmpeg_exe, clip, sf)
             sample_frames.append(sf)
@@ -1017,15 +1448,25 @@ def render_reel_video(
         else _sample_bg_stats(sample_frames, center_x=525, center_y=sample_y)
     )
 
+    resolved_cues = (
+        _normalize_lyric_cues(lyric_cues, hook, payoff, resolved_duration)
+        if active_template == "lyric_sync"
+        else []
+    )
+    cover_hook = hook
+    if active_template == "lyric_sync" and resolved_cues:
+        non_pov = [t for _s, _e, t, _w in resolved_cues if not t.lower().startswith("pov")]
+        cover_hook = non_pov[0] if non_pov else resolved_cues[0][2]
+
     render_cover_image(
         settings,
         cover_bg_src,
-        hook,
+        cover_hook,
         output_cover_path,
         style_preset,
         language=language,
         work_dir=tmp,
-        author=payoff,
+        author=("" if active_template in {"rapid_list", "lyric_sync"} else payoff),
         template=active_template,
         bg_stats=bg_stats,
     )
@@ -1085,6 +1526,88 @@ def render_reel_video(
             f"[{scene_lbl}][qp]overlay=0:0:shortest=1[part2];"
             f"[part1][part2]concat=n=2:v=1:a=0,trim=duration={resolved_duration:.3f},setpts=PTS-STARTPTS,format=yuv420p[vout];"
         )
+    elif active_template == "rapid_list":
+        black_dur = 2.50
+        scene_dur = round(max(resolved_duration - black_dur, 3.6), 3)
+        hook_overlay, item_overlays = _render_rapid_list_overlays(
+            settings,
+            hook.strip(),
+            rapid_items,
+            tmp,
+            style_preset=style_preset,
+            center_x=525,
+            bg_stats=bg_stats,
+        )
+        n_items = len(item_overlays)
+        base_item_dur = round(scene_dur / n_items, 3)
+        item_durs = [
+            round(scene_dur - base_item_dur * (n_items - 1), 3) if i == n_items - 1 else base_item_dur
+            for i in range(n_items)
+        ]
+        cmd_inputs.extend(["-loop", "1", "-t", f"{black_dur:.2f}", "-i", str(hook_overlay)])
+        for item_ov, i_dur in zip(item_overlays, item_durs):
+            cmd_inputs.extend(["-loop", "1", "-t", f"{i_dur:.3f}", "-i", str(item_ov)])
+
+        cur_idx = 1 + n_items
+        filter_parts.append(
+            f"color=c=black:s={REEL_WIDTH}x{REEL_HEIGHT}:d={black_dur:.2f}:r={REEL_FPS},format=rgba[rl_blk];"
+            f"[0:v]format=rgba,fade=t=in:st=0.18:d=0.35:alpha=1[rl_hk];"
+            f"[rl_blk][rl_hk]overlay=0:0:shortest=1[rl_seg0];"
+        )
+        seg_labels = ["[rl_seg0]"]
+        for i, i_dur in enumerate(item_durs):
+            clip_arg = [video_clips[i % len(video_clips)]] if video_clips else []
+            bg_args, bg_flt, cur_idx, scene_lbl = _build_bg_stage(
+                ffmpeg_exe,
+                video_clips=clip_arg,
+                bg_2x_path=bg_2x_path,
+                target_w=REEL_WIDTH,
+                target_h=REEL_HEIGHT,
+                stage_dur=i_dur,
+                start_input_idx=cur_idx,
+                label=f"rl{i}",
+            )
+            cmd_inputs.extend(bg_args)
+            filter_parts.append(bg_flt)
+            ov_in = 1 + i
+            filter_parts.append(
+                f"[{ov_in}:v]format=rgba,fade=t=in:st=0.04:d=0.15:alpha=1[rl_ov{i}];"
+                f"[{scene_lbl}][rl_ov{i}]overlay=0:0:shortest=1[rl_seg{i + 1}];"
+            )
+            seg_labels.append(f"[rl_seg{i + 1}]")
+        audio_idx = cur_idx
+        concat_ins = "".join(seg_labels)
+        filter_parts.append(
+            f"{concat_ins}concat=n={len(seg_labels)}:v=1:a=0,trim=duration={resolved_duration:.3f},setpts=PTS-STARTPTS,format=yuv420p[vout];"
+        )
+    elif active_template == "lyric_sync":
+        bg_args, bg_flt, ov_idx, bg_lbl = _build_bg_stage(
+            ffmpeg_exe,
+            video_clips=video_clips,
+            bg_2x_path=bg_2x_path,
+            target_w=REEL_WIDTH,
+            target_h=REEL_HEIGHT,
+            stage_dur=resolved_duration,
+            start_input_idx=0,
+            label="ls",
+        )
+        cmd_inputs.extend(bg_args)
+        filter_parts.append(bg_flt)
+        overlay_mov = _render_lyric_sync_overlay_video(
+            settings,
+            ffmpeg_exe,
+            resolved_cues,
+            tmp,
+            resolved_duration,
+            style_preset=style_preset,
+            song_label=song_label,
+        )
+        cmd_inputs.extend(["-i", str(overlay_mov)])
+        filter_parts.append(
+            f"[{ov_idx}:v]format=rgba,trim=duration={resolved_duration:.3f},setpts=PTS-STARTPTS[lov];"
+            f"[{bg_lbl}][lov]overlay=0:0:shortest=1,format=yuv420p[vout];"
+        )
+        audio_idx = ov_idx + 1
     else:
         if active_template == "cinema_letterbox":
             bg_args, bg_flt, ov_idx, cine_lbl = _build_bg_stage(

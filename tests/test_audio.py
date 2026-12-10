@@ -513,4 +513,101 @@ def test_telegram_song_picker_webapp_url_paste_and_mp3_upload(monkeypatch, tmp_p
     assert Path(payload_mp3).exists()
 
 
+def test_word_timing_sanitizer_and_mock_synced_lyrics(tmp_path: Path) -> None:
+    from insta_agent.audio import _sanitize_word_timings, extract_synced_lyrics_from_audio
+    from insta_agent.models import LyricCue
+
+    settings = Settings(data_dir=tmp_path / "data", output_dir=tmp_path / "out", gemini_api_key="")
+    cue = LyricCue(start_sec=1.0, end_sec=4.2, text="Zara si dil mein")
+    words = _sanitize_word_timings(cue, 14.0, min_start=0.5)
+    assert [w.word for w in words] == ["Zara", "si", "dil", "mein"]
+    assert words[0].start_sec >= 1.0
+    for a, b in zip(words, words[1:]):
+        assert a.end_sec <= b.start_sec
+
+    plan = extract_synced_lyrics_from_audio(
+        settings,
+        AudioTrack(audio_id="zara", source="ig_audio", title="Zara Sa - KK", duration_ms=20000),
+        duration_sec=14.0,
+        language="hi",
+        mock=True,
+    )
+    assert len(plan.cues) >= 2
+    assert all(len(c.words) >= 1 for c in plan.cues)
+
+    from insta_agent.audio import _extract_matching_lyrics_window
+
+    full_song = (
+        "Zara si dil mein de jagah tu\nZara sa apna le bana\n"
+        "Main tere kadmon mein rakh doon yeh jahan\nMera ishq deewangi\nHai nahi hai nahi aashiq koi"
+    )
+    win = _extract_matching_lyrics_window("Main tere kadmon mein mera ishq deewangi", full_song, window_lines=3)
+    assert "Main tere kadmon mein" in win
+    assert _extract_matching_lyrics_window("completely unrelated song", full_song, window_lines=3) == ""
+
+
+def test_select_audio_candidates_top5_lyrics_mood_category(monkeypatch, tmp_path: Path) -> None:
+    from insta_agent import audio
+    from insta_agent.db import Database
+
+    cfg = Settings(
+        data_dir=tmp_path / "data",
+        output_dir=tmp_path / "out",
+        meta_access_token="tok",
+        ig_user_id="123",
+    )
+    db = Database(tmp_path / "data" / "test.db")
+    seen_args: dict = {}
+
+    pool = [
+        AudioTrack(audio_id="hb1", source="ig_audio", title="Choo Lo - The Local Train", artist="The Local Train", duration_ms=24000, download_url="https://cdn/1.mp4"),
+        AudioTrack(audio_id="hb2", source="ig_audio", title="Aaoge Tum Kabhi - The Local Train", artist="The Local Train", duration_ms=24000, download_url="https://cdn/2.mp4"),
+        AudioTrack(audio_id="hb3", source="ig_audio", title="Afsos - Anuv Jain", artist="Anuv Jain", duration_ms=24000, download_url="https://cdn/3.mp4"),
+        AudioTrack(audio_id="hb4", source="ig_audio", title="Tu Hai Kahan - AUR", artist="AUR", duration_ms=24000, download_url="https://cdn/4.mp4"),
+        AudioTrack(audio_id="hb5", source="ig_audio", title="Bikhra - Rovalio", artist="Rovalio", duration_ms=24000, download_url="https://cdn/5.mp4"),
+        AudioTrack(audio_id="hb6", source="ig_audio", title="Phir Le Aya Dil - Rekha", artist="Rekha", duration_ms=24000, download_url="https://cdn/6.mp4"),
+    ]
+
+    def _fake_collect(*args, **kwargs):
+        seen_args["song_mood_pillar"] = kwargs.get("song_mood_pillar")
+        seen_args["min_downloadable"] = kwargs.get("min_downloadable")
+        return [t.model_copy() for t in pool]
+
+    monkeypatch.setattr(audio, "_collect_ig_candidates", _fake_collect)
+    monkeypatch.setattr(audio, "_gemini_rank_audio_tracks", lambda settings, tracks, **kwargs: list(tracks))
+    monkeypatch.setattr(audio, "_download_ig_audio", lambda url, out_path: (out_path.write_bytes(b"mp4"), out_path)[1])
+    monkeypatch.setattr(
+        audio,
+        "_gemini_analyze_song_segment",
+        lambda settings, track, pillar, local_audio, **kwargs: AudioLyricAnalysis(
+            has_singing_vocals=True,
+            is_spoken_monologue=False,
+            is_studio_or_clean_slowed_edit=True,
+            is_amateur_cover_or_remix=False,
+            subject_match=True,
+            mood_fit_score=9.1,
+            audio_quality_score=9.0,
+            best_start_sec=0.0,
+            lyric_snippet="Clear sung heartbreak lyrics",
+            approved=True,
+        ),
+    )
+
+    picks = audio.select_audio_candidates(
+        cfg,
+        db,
+        "lyrics",
+        quote_text="Soulful Hindi heartbreak song",
+        language="hi",
+        max_results=5,
+        song_mood_pillar="heartbreak",
+    )
+    assert seen_args["song_mood_pillar"] == "heartbreak"
+    assert seen_args["min_downloadable"] == 5
+    keys = {audio.extract_song_family_key(t.title, t.artist) for t, _ in picks}
+    assert len(picks) == 5
+    assert len(keys) == 5
+
+
+
 

@@ -272,3 +272,154 @@ def test_adaptive_text_color_bright_and_busy_bg(tmp_path: Path) -> None:
         (244, 241, 234, 255), (220, 216, 206, 255), (92.0, 56.0, (80.0, 90.0, 115.0))
     )
     assert sw_busy >= 2 and scrim_busy > 0
+
+
+def test_rapid_list_template_render(tmp_path: Path) -> None:
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        output_dir=tmp_path / "output",
+        assets_dir=tmp_path / "assets",
+    )
+    settings.ensure_directories()
+    ffmpeg_exe = resolve_ffmpeg_exe(settings)
+
+    clips: list[Path] = []
+    for idx, color in enumerate(("0x16222a", "0x3a6073", "0x2c3e50", "0x1f1c2c")):
+        clip = tmp_path / f"rl_clip_{idx}.mp4"
+        proc = subprocess.run(
+            [
+                ffmpeg_exe,
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                f"color=c={color}:s=720x1280:d=3:r=30",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                str(clip),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode == 0 and clip.exists()
+        clips.append(clip)
+
+    wav_path = tmp_path / "sarcasm.wav"
+    generate_ambient_wav(wav_path, pillar="sarcasm", duration_sec=11.0)
+
+    v_path = tmp_path / "rapid_list.mp4"
+    c_path = tmp_path / "rapid_list.png"
+    art = render_reel_video(
+        settings,
+        background_video_paths=clips,
+        hook="Mere saath kaun hi khelega?",
+        payoff="Zindagi. | Kismat. | Waqt. | Aur mere apne.",
+        output_video_path=v_path,
+        output_cover_path=c_path,
+        audio_path=wav_path,
+        style_preset="golden_editorial",
+        template="rapid_list",
+        language="hi",
+        work_dir=tmp_path / "_tmp_rapid_list",
+    )
+    assert art.video_path.exists()
+    assert art.cover_path.exists()
+    info = verify_mp4(v_path, settings)
+    assert info["resolution"] == "1080x1920"
+    assert info["video_codec"] == "h264"
+    assert info["audio_codec"] == "aac"
+    assert 10.0 <= float(info["duration_sec"]) <= 11.0
+
+
+def test_lyric_sync_template_render(tmp_path: Path) -> None:
+    from insta_agent.models import LyricCue, WordTiming
+
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        output_dir=tmp_path / "output",
+        assets_dir=tmp_path / "assets",
+    )
+    settings.ensure_directories()
+    ffmpeg_exe = resolve_ffmpeg_exe(settings)
+
+    clips: list[Path] = []
+    for idx, color in enumerate(("0x14332a", "0x244a42", "0x1b2b34")):
+        clip = tmp_path / f"ls_clip_{idx}.mp4"
+        proc = subprocess.run(
+            [
+                ffmpeg_exe,
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                f"color=c={color}:s=720x1280:d=5:r=30",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                str(clip),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode == 0 and clip.exists()
+        clips.append(clip)
+
+    wav_path = tmp_path / "lyrics.wav"
+    generate_ambient_wav(wav_path, pillar="lyrics", duration_sec=14.5)
+
+    v_path = tmp_path / "lyric_sync.mp4"
+    c_path = tmp_path / "lyric_sync.png"
+    word_cues = [
+        LyricCue(
+            start_sec=0.5,
+            end_sec=3.6,
+            text="Zara si dil mein",
+            words=[
+                WordTiming(start_sec=0.50, end_sec=1.20, word="Zara"),
+                WordTiming(start_sec=1.20, end_sec=1.75, word="si"),
+                WordTiming(start_sec=1.75, end_sec=2.55, word="dil"),
+                WordTiming(start_sec=2.55, end_sec=3.60, word="mein"),
+            ],
+        ),
+        LyricCue(
+            start_sec=4.2,
+            end_sec=8.2,
+            text="de jagah tu",
+            words=[
+                WordTiming(start_sec=4.20, end_sec=5.10, word="de"),
+                WordTiming(start_sec=5.10, end_sec=6.80, word="jagah"),
+                WordTiming(start_sec=6.80, end_sec=8.20, word="tu"),
+            ],
+        ),
+        LyricCue(start_sec=9.0, end_sec=13.4, text="Zara sa apna le bana"),
+    ]
+    art = render_reel_video(
+        settings,
+        background_video_paths=clips,
+        hook="Zara si dil mein",
+        payoff="de jagah tu | Zara sa apna le bana",
+        output_video_path=v_path,
+        output_cover_path=c_path,
+        audio_path=wav_path,
+        style_preset="poetic_serif",
+        template="lyric_sync",
+        language="hi",
+        work_dir=tmp_path / "_tmp_lyric_sync",
+        lyric_cues=word_cues,
+        song_label="Zara Sa - KK",
+    )
+    assert art.video_path.exists()
+    assert art.cover_path.exists()
+    info = verify_mp4(v_path, settings)
+    assert info["resolution"] == "1080x1920"
+    assert info["video_codec"] == "h264"
+    assert info["audio_codec"] == "aac"
+    assert 13.5 <= float(info["duration_sec"]) <= 14.5
+
+
+

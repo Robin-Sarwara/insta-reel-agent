@@ -451,7 +451,613 @@ def test_telegram_custom_quote_and_builder(monkeypatch, tmp_path: Path) -> None:
     cand_one, _ = build_custom_quote_candidate(settings, db, "Apni kya fikr karein zinda hain wahi kaafi hai.", language="hi", mock=True)
     assert cand_one.hook == "Apni kya fikr karein zinda hain wahi kaafi hai."
     assert cand_one.payoff == ""
-    assert cand_one.template != "black_drop"
+    assert cand_one.template not in {"black_drop", "rapid_list"}
+
+    cand_rapid, score_rapid = build_custom_quote_candidate(
+        settings,
+        db,
+        "Mere saath kaun hi khelega? | Zindagi. | Kismat. | Waqt. | Aur mere apne.",
+        pillar="sarcasm",
+        language="hi",
+        mock=True,
+    )
+    assert cand_rapid.pillar == "sarcasm"
+    assert cand_rapid.hook == "Mere saath kaun hi khelega?"
+    assert cand_rapid.payoff == "Zindagi. | Kismat. | Waqt. | Aur mere apne."
+    assert cand_rapid.template == "rapid_list"
+    assert score_rapid.approved is True
+
+
+def test_language_picker_and_peace_lyrics_categories(tmp_path: Path, monkeypatch) -> None:
+    from insta_agent import notifier
+    from insta_agent.audio import extract_synced_lyrics_from_audio
+    from insta_agent.ideation import MAX_PAYOFF_CHARS, MOCK_CANDIDATES, validate_candidate
+
+    assert MAX_PAYOFF_CHARS >= 140
+    assert notifier._CATEGORY_TEXT_ALIASES["peace"] == "peace"
+    assert notifier._CATEGORY_TEXT_ALIASES["mind peace"] == "peace"
+    assert notifier._CATEGORY_TEXT_ALIASES["lyrics"] == "lyrics"
+    assert notifier._CATEGORY_TEXT_ALIASES["song lyrics"] == "lyrics"
+
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        output_dir=tmp_path / "out",
+        gemini_api_key="",
+        telegram_bot_token="fake-bot",
+        telegram_chat_id="999",
+    )
+
+    class _Resp:
+        def __init__(self, code: int, payload: dict):
+            self.status_code = code
+            self._payload = payload
+            self.text = str(payload)
+
+        def json(self):
+            return self._payload
+
+    class _FakeLangClient:
+        def __init__(self, timeout=30.0):
+            self.calls = 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def get(self, url, params=None):
+            if self.calls == 0:
+                self.calls += 1
+                return _Resp(200, {"ok": True, "result": []})
+            return _Resp(
+                200,
+                {
+                    "ok": True,
+                    "result": [
+                        {
+                            "update_id": 51,
+                            "message": {"chat": {"id": 999}, "text": "english"},
+                        }
+                    ],
+                },
+            )
+
+        def post(self, url, json=None):
+            return _Resp(200, {"ok": True, "result": {"message_id": 88}})
+
+    monkeypatch.setattr(notifier.httpx, "Client", _FakeLangClient)
+    act, lang = notifier.request_telegram_language_selection(settings, default_language="hi", timeout_sec=5)
+    assert act == "pick"
+    assert lang == "en"
+
+    en_peace = MOCK_CANDIDATES["peace"][0]
+    ok_peace, reason = validate_candidate(en_peace, [], language="en")
+    assert ok_peace, reason
+
+    plan = extract_synced_lyrics_from_audio(
+        settings,
+        AudioTrack(audio_id="a1", source="ig_audio", title="Sparks - Coldplay", duration_ms=18000),
+        duration_sec=14.0,
+        language="en",
+        mock=True,
+    )
+    assert len(plan.cues) >= 2
+    assert len(plan.video_search_queries) >= 2
+
+
+def test_telegram_reel_type_and_lyrics_category_pickers(monkeypatch, tmp_path: Path) -> None:
+    from insta_agent import notifier
+
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        output_dir=tmp_path / "out",
+        telegram_bot_token="123:fake",
+        telegram_chat_id="999",
+    )
+
+    class _Resp:
+        def __init__(self, status_code: int, payload: dict) -> None:
+            self.status_code = status_code
+            self._payload = payload
+            self.text = ""
+
+        def json(self) -> dict:
+            return self._payload
+
+    def _run_rtype(mode: str):
+        captured = {"pick_id": ""}
+        ticks = {"t": 0.0}
+
+        def fake_monotonic() -> float:
+            ticks["t"] += 0.6
+            return ticks["t"]
+
+        class _FakeClient:
+            def __init__(self, *args, **kwargs) -> None:
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args) -> None:
+                return None
+
+            def post(self, url: str, json: dict | None = None):
+                if url.endswith("/sendMessage") and json and "reply_markup" in json:
+                    cb_data = json["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+                    captured["pick_id"] = cb_data.split(":")[1]
+                    return _Resp(200, {"ok": True, "result": {"message_id": 60}})
+                return _Resp(200, {"ok": True})
+
+            def get(self, url: str, params: dict | None = None):
+                if (params or {}).get("timeout") == 0:
+                    return _Resp(200, {"ok": True, "result": []})
+                if mode == "lyrics_btn":
+                    return _Resp(
+                        200,
+                        {
+                            "ok": True,
+                            "result": [
+                                {
+                                    "update_id": 10,
+                                    "callback_query": {
+                                        "id": "cb1",
+                                        "data": f"rtype:{captured['pick_id']}:lyrics",
+                                        "message": {"chat": {"id": 999}},
+                                    },
+                                }
+                            ],
+                        },
+                    )
+                if mode == "quotes_text":
+                    return _Resp(
+                        200,
+                        {"ok": True, "result": [{"update_id": 11, "message": {"chat": {"id": 999}, "text": "quotes"}}]},
+                    )
+                return _Resp(200, {"ok": True, "result": []})
+
+        monkeypatch.setattr(notifier.httpx, "Client", _FakeClient)
+        monkeypatch.setattr(notifier.time, "monotonic", fake_monotonic)
+        return notifier.request_telegram_reel_type_selection(settings, language="hi", timeout_sec=1)
+
+    assert _run_rtype("lyrics_btn") == ("pick", "lyrics")
+    assert _run_rtype("quotes_text") == ("pick", "quotes")
+    assert _run_rtype("timeout") == ("timeout", "quotes")
+
+    def _run_lcat(mode: str):
+        captured = {"pick_id": ""}
+        ticks = {"t": 0.0}
+
+        def fake_monotonic() -> float:
+            ticks["t"] += 0.6
+            return ticks["t"]
+
+        class _FakeClient:
+            def __init__(self, *args, **kwargs) -> None:
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args) -> None:
+                return None
+
+            def post(self, url: str, json: dict | None = None):
+                if url.endswith("/sendMessage") and json and "reply_markup" in json:
+                    cb_data = json["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+                    captured["pick_id"] = cb_data.split(":")[1]
+                    return _Resp(200, {"ok": True, "result": {"message_id": 61}})
+                return _Resp(200, {"ok": True})
+
+            def get(self, url: str, params: dict | None = None):
+                if (params or {}).get("timeout") == 0:
+                    return _Resp(200, {"ok": True, "result": []})
+                if mode == "heartbreak_btn":
+                    return _Resp(
+                        200,
+                        {
+                            "ok": True,
+                            "result": [
+                                {
+                                    "update_id": 20,
+                                    "callback_query": {
+                                        "id": "cb2",
+                                        "data": f"lcat:{captured['pick_id']}:heartbreak",
+                                        "message": {"chat": {"id": 999}},
+                                    },
+                                }
+                            ],
+                        },
+                    )
+                if mode == "peace_text":
+                    return _Resp(
+                        200,
+                        {"ok": True, "result": [{"update_id": 21, "message": {"chat": {"id": 999}, "text": "peace"}}]},
+                    )
+                if mode == "motivation_text":
+                    return _Resp(
+                        200,
+                        {"ok": True, "result": [{"update_id": 22, "message": {"chat": {"id": 999}, "text": "motivation"}}]},
+                    )
+                return _Resp(200, {"ok": True, "result": []})
+
+        monkeypatch.setattr(notifier.httpx, "Client", _FakeClient)
+        monkeypatch.setattr(notifier.time, "monotonic", fake_monotonic)
+        return notifier.request_telegram_lyrics_category_selection(settings, language="en", timeout_sec=1)
+
+    assert _run_lcat("heartbreak_btn") == ("pick", "heartbreak")
+    assert _run_lcat("peace_text") == ("pick", "peace")
+    assert _run_lcat("motivation_text") == ("pick", "motivational")
+    assert _run_lcat("timeout") == ("timeout", None)
+
+
+def test_telegram_polling_session_pauses_and_restores_webhook(monkeypatch, tmp_path: Path) -> None:
+    import pytest
+
+    from insta_agent import notifier
+
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        output_dir=tmp_path / "out",
+        telegram_bot_token="123:fake",
+        telegram_chat_id="999",
+        telegram_webhook_url="https://cron.example.workers.dev/telegram-webhook",
+        telegram_webhook_secret="sec_tok",
+    )
+    events: list[tuple[str, dict | None]] = []
+
+    monkeypatch.setattr(notifier, "get_telegram_webhook_info", lambda cfg: {"url": cfg.telegram_webhook_url})
+    monkeypatch.setattr(
+        notifier,
+        "delete_telegram_webhook",
+        lambda cfg, drop_pending_updates=False: events.append(("delete", {"drop": drop_pending_updates})) or True,
+    )
+    monkeypatch.setattr(
+        notifier,
+        "set_telegram_webhook",
+        lambda cfg, url="", secret_token="": events.append(("set", {"url": url, "secret": secret_token})) or True,
+    )
+
+    with pytest.raises(RuntimeError, match="boom"):
+        with notifier.telegram_polling_session(settings):
+            events.append(("inside", None))
+            raise RuntimeError("boom")
+
+    assert events == [
+        ("delete", {"drop": False}),
+        ("inside", None),
+        ("set", {"url": "https://cron.example.workers.dev/telegram-webhook", "secret": "sec_tok"}),
+    ]
+
+    events.clear()
+    settings_no_hook = Settings(
+        data_dir=tmp_path / "data",
+        output_dir=tmp_path / "out",
+        telegram_bot_token="123:fake",
+        telegram_chat_id="999",
+    )
+    monkeypatch.setattr(notifier, "get_telegram_webhook_info", lambda cfg: {})
+    with notifier.telegram_polling_session(settings_no_hook):
+        events.append(("inside_noop", None))
+    assert events == [("inside_noop", None)]
+
+
+def test_pipeline_interactive_lyrics_flow_order(monkeypatch, tmp_path: Path) -> None:
+    from contextlib import contextmanager
+
+    from insta_agent import pipeline
+    from insta_agent.models import AudioLyricAnalysis, AudioTrack, LyricCue, SyncedLyricsPlan, WordTiming
+    from insta_agent.visuals import VisualAsset
+
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        output_dir=tmp_path / "out",
+        telegram_bot_token="123:fake",
+        telegram_chat_id="999",
+        meta_access_token="meta_tok",
+        meta_auth_mode="facebook_login",
+        ig_user_id="17841",
+        enable_native_ig_audio=True,
+        require_telegram_approval=True,
+    )
+    db = Database(settings.for_account("hi").db_path)
+    calls: list[tuple[str, dict]] = []
+
+    @contextmanager
+    def _fake_poll_session(cfg):
+        calls.append(("poll_enter", {}))
+        try:
+            yield
+        finally:
+            calls.append(("poll_exit", {}))
+
+    monkeypatch.setattr(pipeline, "telegram_polling_session", _fake_poll_session)
+    from insta_agent.trends import build_daily_trend_brief as _real_trend_brief
+    monkeypatch.setattr(
+        pipeline,
+        "build_daily_trend_brief",
+        lambda cfg, _db, mock=False: _real_trend_brief(cfg, _db, mock=True),
+    )
+    monkeypatch.setattr(
+        pipeline,
+        "request_telegram_language_selection",
+        lambda cfg, **kw: (calls.append(("lang", kw)) or ("pick", "en")),
+    )
+    monkeypatch.setattr(
+        pipeline,
+        "request_telegram_reel_type_selection",
+        lambda cfg, **kw: (calls.append(("type", kw)) or ("pick", "lyrics")),
+    )
+    monkeypatch.setattr(
+        pipeline,
+        "request_telegram_lyrics_category_selection",
+        lambda cfg, **kw: (calls.append(("lyrics_cat", kw)) or ("pick", "love")),
+    )
+
+    dummy_mp3 = tmp_path / "dummy.mp4"
+    dummy_mp3.write_bytes(b"\x00" * 1024)
+
+    def _fake_select_cands(cfg, _db, chosen_pillar, **kw):
+        calls.append(("select_cands", {"pillar": chosen_pillar, "max_results": kw.get("max_results"), "song_mood_pillar": kw.get("song_mood_pillar")}))
+        return [
+            (
+                AudioTrack(audio_id=f"song_{i}", source="ig_audio", title=f"Love Song {i}", artist="Artist", duration_ms=25000, local_path=str(dummy_mp3)),
+                AudioLyricAnalysis(has_singing_vocals=True, is_spoken_monologue=False, mood_fit_score=9.2, audio_quality_score=9.0, approved=True),
+            )
+            for i in range(5)
+        ]
+
+    monkeypatch.setattr(pipeline, "select_audio_candidates", _fake_select_cands)
+    monkeypatch.setattr(pipeline, "slice_audio_preview_clip", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        pipeline,
+        "request_telegram_song_selection",
+        lambda cfg, quote, pillar, opts, **kw: (calls.append(("song_pick", {"count": len(opts), "pillar": pillar})) or ("pick", 1, "")),
+    )
+    monkeypatch.setattr(pipeline, "send_telegram_message", lambda *a, **kw: True)
+    monkeypatch.setattr(pipeline, "send_telegram_video", lambda *a, **kw: True)
+    monkeypatch.setattr(
+        pipeline,
+        "extract_synced_lyrics_from_audio",
+        lambda cfg, tr, **kw: (
+            calls.append(("extract_lyrics", {"mood_category": kw.get("mood_category")}))
+            or SyncedLyricsPlan(
+                cues=[LyricCue(start_sec=0.5, end_sec=2.0, text="Love line one", words=[WordTiming(start_sec=0.5, end_sec=1.1, word="Love")])],
+                visual_mood="warm sunset sky",
+                video_search_queries=["golden hour sunset sky"],
+                caption="Sunset vibes",
+                hashtags=["lyrics", "love"],
+            )
+        ),
+    )
+
+    bg_img = tmp_path / "bg.png"
+    bg_img.write_bytes(b"PNG")
+    monkeypatch.setattr(
+        pipeline,
+        "acquire_visual_asset",
+        lambda cfg, **kw: (calls.append(("visual", {"pillar": kw.get("pillar")})) or VisualAsset(kind="image", path=bg_img, source="mock")),
+    )
+    monkeypatch.setattr(
+        pipeline,
+        "render_reel_video",
+        lambda cfg, **kw: Path(kw["output_video_path"]).write_bytes(b"MP4") and Path(kw["output_cover_path"]).write_bytes(b"PNG"),
+    )
+    monkeypatch.setattr(pipeline, "verify_mp4", lambda p, cfg: {"duration_sec": 14.0})
+
+    res = pipeline.run_reel_pipeline(settings, db, dry_run=True, mock=False, interactive_telegram=True)
+    assert res["pillar"] == "lyrics"
+    assert res["language"] == "en"
+    assert res["audio_id"] == "song_1"
+
+    step_names = [c[0] for c in calls]
+    assert step_names == [
+        "poll_enter",
+        "lang",
+        "type",
+        "lyrics_cat",
+        "select_cands",
+        "song_pick",
+        "poll_exit",
+        "extract_lyrics",
+        "visual",
+    ]
+    assert dict(calls)["select_cands"] == {"pillar": "lyrics", "max_results": 5, "song_mood_pillar": "love"}
+    assert dict(calls)["song_pick"] == {"count": 5, "pillar": "lyrics"}
+    assert dict(calls)["extract_lyrics"] == {"mood_category": "love"}
+    assert dict(calls)["visual"] == {"pillar": "love"}
+
+
+def test_telegram_pickers_cancel_and_lyrics_song_search(monkeypatch, tmp_path: Path) -> None:
+    from insta_agent import notifier
+    from insta_agent.ideation import MOCK_CANDIDATES
+    from insta_agent.models import AudioLyricAnalysis, AudioTrack
+
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        output_dir=tmp_path / "out",
+        telegram_bot_token="123:fake",
+        telegram_chat_id="999",
+    )
+
+    class _Resp:
+        def __init__(self, status_code: int, payload: dict) -> None:
+            self.status_code = status_code
+            self._payload = payload
+            self.text = ""
+
+        def json(self) -> dict:
+            return self._payload
+
+    def _mock_updates(monkeypatch_obj, updates_seq):
+        state = {"pick_id": "", "idx": 0}
+
+        class _FakeClient:
+            def __init__(self, *args, **kwargs) -> None:
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args) -> None:
+                return None
+
+            def post(self, url: str, json: dict | None = None, data: dict | None = None, files: dict | None = None):
+                if url.endswith("/sendMessage") and json and "reply_markup" in json:
+                    rm = json["reply_markup"]
+                    if "inline_keyboard" in rm and rm["inline_keyboard"]:
+                        cb_data = rm["inline_keyboard"][-1][0]["callback_data"]
+                        parts = cb_data.split(":")
+                        if len(parts) >= 2:
+                            state["pick_id"] = parts[1]
+                    return _Resp(200, {"ok": True, "result": {"message_id": 77}})
+                return _Resp(200, {"ok": True})
+
+            def get(self, url: str, params: dict | None = None):
+                if (params or {}).get("timeout") == 0:
+                    return _Resp(200, {"ok": True, "result": []})
+                idx = state["idx"]
+                state["idx"] += 1
+                item = updates_seq[min(idx, len(updates_seq) - 1)](state["pick_id"])
+                return _Resp(200, {"ok": True, "result": item})
+
+        monkeypatch_obj.setattr(notifier.httpx, "Client", _FakeClient)
+
+    # 1. Cancel on language, reel type, quote category, quote list, and song picker
+    _mock_updates(monkeypatch, [lambda pid: [{"update_id": 1, "callback_query": {"id": "c1", "data": f"langcancel:{pid}", "message": {"chat": {"id": 999}}}}]])
+    assert notifier.request_telegram_language_selection(settings, timeout_sec=5)[0] == "cancel"
+
+    _mock_updates(monkeypatch, [lambda pid: [{"update_id": 2, "message": {"chat": {"id": 999}, "text": "/cancel"}}]])
+    assert notifier.request_telegram_reel_type_selection(settings, timeout_sec=5)[0] == "cancel"
+
+    _mock_updates(monkeypatch, [lambda pid: [{"update_id": 3, "callback_query": {"id": "c2", "data": f"catcancel:{pid}", "message": {"chat": {"id": 999}}}}]])
+    assert notifier.request_telegram_category_selection(settings, timeout_sec=5) == ("cancel", None)
+
+    sample_cands = [(MOCK_CANDIDATES["peace"][0], CriticScore_for_test(0, 9.0))]
+    _mock_updates(monkeypatch, [lambda pid: [{"update_id": 4, "message": {"chat": {"id": 999}, "text": "stop"}}]])
+    assert notifier.request_telegram_quote_selection(settings, "peace", sample_cands, timeout_sec=5)[0] == "cancel"
+
+    sample_songs = [(AudioTrack(audio_id="a1", source="ig_audio", title="Zara Sa", artist="KK", duration_ms=20000), AudioLyricAnalysis(has_singing_vocals=True, is_spoken_monologue=False, mood_fit_score=9.0, audio_quality_score=9.0, approved=True), None)]
+    _mock_updates(monkeypatch, [lambda pid: [{"update_id": 5, "message": {"chat": {"id": 999}, "text": "cancel"}}]])
+    assert notifier.request_telegram_song_selection(settings, "Zara Sa", "lyrics", sample_songs, timeout_sec=5)[0] == "cancel"
+
+    # 2. Lyrics Category: Search / Type Song Name button -> typing song name -> ("search", "Zara Sa KK")
+    _mock_updates(
+        monkeypatch,
+        [
+            lambda pid: [{"update_id": 6, "callback_query": {"id": "c3", "data": f"lcatsearch:{pid}", "message": {"chat": {"id": 999}}}}],
+            lambda pid: [{"update_id": 7, "message": {"chat": {"id": 999}, "text": "Zara Sa KK"}}],
+        ],
+    )
+    assert notifier.request_telegram_lyrics_category_selection(settings, language="hi", timeout_sec=5) == ("search", "Zara Sa KK")
+
+    # 3. Cancelling while awaiting song query returns ("cancel", None) instead of searching "cancel"
+    _mock_updates(
+        monkeypatch,
+        [
+            lambda pid: [{"update_id": 8, "callback_query": {"id": "c4", "data": f"lcatsearch:{pid}", "message": {"chat": {"id": 999}}}}],
+            lambda pid: [{"update_id": 9, "message": {"chat": {"id": 999}, "text": "cancel"}}],
+        ],
+    )
+    assert notifier.request_telegram_lyrics_category_selection(settings, language="hi", timeout_sec=5) == ("cancel", None)
+
+
+def test_pipeline_cancel_exits_cleanly_and_lyrics_search_override(monkeypatch, tmp_path: Path) -> None:
+    from contextlib import contextmanager
+
+    from insta_agent import pipeline
+    from insta_agent.models import AudioLyricAnalysis, AudioTrack, LyricCue, SyncedLyricsPlan, WordTiming
+    from insta_agent.trends import build_daily_trend_brief as _real_trend_brief
+    from insta_agent.visuals import VisualAsset
+
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        output_dir=tmp_path / "out",
+        telegram_bot_token="123:fake",
+        telegram_chat_id="999",
+        meta_access_token="meta_tok",
+        meta_auth_mode="facebook_login",
+        ig_user_id="17841",
+        enable_native_ig_audio=True,
+        require_telegram_approval=True,
+    )
+    db = Database(settings.for_account("hi").db_path)
+    poll_events: list[str] = []
+
+    @contextmanager
+    def _fake_poll_session(cfg):
+        poll_events.append("enter")
+        try:
+            yield
+        finally:
+            poll_events.append("exit")
+
+    monkeypatch.setattr(pipeline, "telegram_polling_session", _fake_poll_session)
+    monkeypatch.setattr(pipeline, "build_daily_trend_brief", lambda cfg, _db, mock=False: _real_trend_brief(cfg, _db, mock=True))
+    monkeypatch.setattr(pipeline, "request_telegram_language_selection", lambda *a, **kw: ("pick", "hi"))
+    monkeypatch.setattr(pipeline, "request_telegram_reel_type_selection", lambda *a, **kw: ("pick", "lyrics"))
+    monkeypatch.setattr(pipeline, "request_telegram_lyrics_category_selection", lambda *a, **kw: ("search", "Zara Sa KK"))
+    monkeypatch.setattr(pipeline, "slice_audio_preview_clip", lambda *a, **kw: None)
+    monkeypatch.setattr(pipeline, "send_telegram_message", lambda *a, **kw: True)
+    monkeypatch.setattr(pipeline, "send_telegram_video", lambda *a, **kw: True)
+
+    dummy_mp3 = tmp_path / "dummy.mp4"
+    dummy_mp3.write_bytes(b"\x00" * 1024)
+    seen_override = {"val": None}
+
+    def _fake_select_cands(cfg, _db, chosen_pillar, **kw):
+        seen_override["val"] = kw.get("music_query_override")
+        return [
+            (
+                AudioTrack(audio_id="zara_1", source="ig_audio", title="Zara Sa - KK", artist="KK", duration_ms=25000, local_path=str(dummy_mp3)),
+                AudioLyricAnalysis(has_singing_vocals=True, is_spoken_monologue=False, mood_fit_score=9.2, audio_quality_score=9.0, approved=True),
+            )
+        ]
+
+    monkeypatch.setattr(pipeline, "select_audio_candidates", _fake_select_cands)
+
+    # Case 1: Cancel at song step aborts before acquire_visual_asset / render and exits polling cleanly
+    monkeypatch.setattr(pipeline, "request_telegram_song_selection", lambda *a, **kw: ("cancel", 0, ""))
+    monkeypatch.setattr(pipeline, "acquire_visual_asset", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not acquire visuals after cancel")))
+    monkeypatch.setattr(pipeline, "render_reel_video", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not render after cancel")))
+
+    cancelled_res = pipeline.run_reel_pipeline(settings, db, dry_run=True, mock=False, interactive_telegram=True)
+    assert cancelled_res == {
+        "reel_id": None,
+        "account": "en",
+        "language": "hi",
+        "status": "CANCELLED",
+        "cancelled": True,
+        "stage": "song",
+    }
+    assert seen_override["val"] == "Zara Sa KK"
+    assert poll_events == ["enter", "exit"]
+
+    # Case 2: Picking song completes the custom-searched Lyrics Reel
+    poll_events.clear()
+    monkeypatch.setattr(pipeline, "request_telegram_song_selection", lambda *a, **kw: ("pick", 0, ""))
+    monkeypatch.setattr(
+        pipeline,
+        "extract_synced_lyrics_from_audio",
+        lambda *a, **kw: SyncedLyricsPlan(
+            cues=[LyricCue(start_sec=0.5, end_sec=2.0, text="Zara si dil mein", words=[WordTiming(start_sec=0.5, end_sec=1.0, word="Zara")])],
+            visual_mood="serene twilight mountain",
+            video_search_queries=["misty mountain waterfall"],
+            caption="Zara Sa",
+            hashtags=["lyrics"],
+        ),
+    )
+    bg_img = tmp_path / "bg.png"
+    bg_img.write_bytes(b"PNG")
+    monkeypatch.setattr(pipeline, "acquire_visual_asset", lambda *a, **kw: VisualAsset(kind="image", path=bg_img, source="mock"))
+    monkeypatch.setattr(pipeline, "render_reel_video", lambda cfg, **kw: Path(kw["output_video_path"]).write_bytes(b"MP4") and Path(kw["output_cover_path"]).write_bytes(b"PNG"))
+    monkeypatch.setattr(pipeline, "verify_mp4", lambda p, cfg: {"duration_sec": 14.0})
+
+    ok_res = pipeline.run_reel_pipeline(settings, db, dry_run=True, mock=False, interactive_telegram=True)
+    assert ok_res["status"] == "DRY_RUN"
+    assert ok_res["audio_id"] == "zara_1"
+    assert poll_events == ["enter", "exit"]
 
 
 

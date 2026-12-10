@@ -23,6 +23,9 @@ ALL_PILLARS: tuple[Pillar, ...] = (
     "travel",
     "betrayal",
     "relatable",
+    "sarcasm",
+    "peace",
+    "lyrics",
 )
 
 
@@ -576,7 +579,7 @@ class Database:
                     weights[p] = float(r["weight"])  # type: ignore[index]
             return weights
 
-    def update_pillar_weights(self, raw_scores: dict[Pillar, float], min_floor: float = 0.10) -> dict[Pillar, float]:
+    def update_pillar_weights(self, raw_scores: dict[Pillar, float], min_floor: float = 0.05) -> dict[Pillar, float]:
         """Normalize pillar weights while preserving a strict minimum floor per pillar."""
         n = len(ALL_PILLARS)
         if min_floor * n >= 1.0:

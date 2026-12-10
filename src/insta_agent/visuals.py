@@ -77,6 +77,9 @@ def generate_mock_background(
         "love": ((26, 12, 22), (68, 28, 44), (244, 174, 132)),
         "betrayal": ((12, 12, 18), (34, 24, 42), (186, 94, 118)),
         "relatable": ((16, 22, 30), (42, 54, 68), (238, 176, 108)),
+        "sarcasm": ((12, 16, 22), (34, 44, 58), (138, 214, 198)),
+        "peace": ((14, 34, 36), (34, 78, 72), (242, 202, 134)),
+        "lyrics": ((16, 30, 26), (36, 68, 56), (228, 188, 128)),
     }
     top_rgb, mid_rgb, glow_rgb = palettes.get(pillar, palettes["emotional"])
 
@@ -1142,6 +1145,36 @@ def acquire_visual_asset(
                 "rooftop sunset clouds",
                 "peaceful river valley",
                 "misty mountain clouds",
+            ],
+            "sarcasm": [
+                "neon street night rain",
+                "train window evening",
+                "calm ocean sunset waves",
+                "dark clouds dramatic sky",
+                "empty highway night lights",
+                "moody city skyline",
+                "rainy cafe window night",
+                "twilight mountains fog",
+            ],
+            "peace": [
+                "misty mountain waterfall",
+                "golden sunset ocean waves",
+                "sunlit green valley fog",
+                "calm forest lake reflection",
+                "sunlight through green trees",
+                "peaceful morning meadow",
+                "rooftop golden sunset clouds",
+                "calm river flowing forest",
+            ],
+            "lyrics": [
+                "lush green mountain waterfall",
+                "misty forest valley clouds",
+                "golden hour lake sunset",
+                "raindrops on green leaves",
+                "scenic mountain road fog",
+                "calm ocean waves sunset",
+                "train window green valley",
+                "sunlit clouds twilight sky",
             ],
         }
         fallback_queries = list(query_map.get(pillar, ["rainy cafe window night", "train window evening", "sunset sky"]))
