@@ -187,7 +187,10 @@ function parseTelegramTrigger(rawText) {
 async function handleTriggerAction(env, chatId, action, requestedAccount) {
   const defaultAccount = env.DEFAULT_ACCOUNT || "hi";
   const account = requestedAccount || defaultAccount;
-  const modeLabel = action === "on_demand_dry_run" ? "💬 Telegram Chat Only" : "📤 Upload to Instagram";
+  const modeLabel =
+    action === "on_demand_dry_run"
+      ? "💬 Telegram Chat Only (No Music unless asked)"
+      : "📤 Direct Upload to Instagram";
 
   const { activeRun } = await getActiveWorkflowRun(env);
   if (activeRun) {
@@ -226,10 +229,10 @@ async function handleAskDelivery(env, chatId, requestedAccount) {
   await sendTelegramReply(
     env,
     chatId,
-    `🎬 Ready to create a Reel (${account.toUpperCase()})!\n\nWhere should I deliver this Reel?`,
+    `🎬 Ready to create a Reel (${account.toUpperCase()})!\n\nChoose how you want this Reel delivered:\n• 📤 Direct Upload to Instagram — picks music & publishes straight to IG\n• 💬 Send in Telegram Chat Only — no music added unless you ask (perfect for adding any official IG song in the app)`,
     {
       inline_keyboard: [
-        [{ text: "📤 Upload to Instagram", callback_data: `trigger:on_demand_publish:${account}` }],
+        [{ text: "📤 Direct Upload to Instagram", callback_data: `trigger:on_demand_publish:${account}` }],
         [{ text: "💬 Send in Telegram Chat Only", callback_data: `trigger:on_demand_dry_run:${account}` }],
         [{ text: "❌ Cancel", callback_data: "trigger:dismiss" }],
       ],
@@ -347,11 +350,11 @@ export default {
         await sendTelegramReply(
           env,
           chatId,
-          "🎬 Insta Reel Agent On-Demand Trigger\n\nSend any of these anytime (scheduled 4x/day runs upload straight to Instagram):\n• create reel or reel or /reel — Ask Instagram vs Telegram Chat\n• dry run or /dryrun — Create for Telegram Chat Only\n• cancel or /cancel — Stop any running Reel session\n• /status — Check running workflow status\n\nOr tap a quick button below:",
+          "🎬 Insta Reel Agent On-Demand Trigger\n\nSend any of these anytime (scheduled 4x/day runs upload straight to Instagram):\n• create reel or reel or /reel — Ask Direct IG Upload vs Telegram Chat Only\n• dry run or /dryrun — Create for Telegram Chat Only (silent unless you ask for music)\n• cancel or /cancel — Stop any running Reel session\n• /status — Check running workflow status\n\nOr tap a quick button below:",
           {
             inline_keyboard: [
-              [{ text: "📤 Create & Upload to Instagram", callback_data: "trigger:on_demand_publish" }],
-              [{ text: "💬 Create for Telegram Chat Only", callback_data: "trigger:on_demand_dry_run" }],
+              [{ text: "📤 Direct Upload to Instagram", callback_data: "trigger:on_demand_publish" }],
+              [{ text: "💬 Send in Telegram Chat Only", callback_data: "trigger:on_demand_dry_run" }],
               [{ text: "🛑 Cancel Running Reel", callback_data: "trigger:cancel" }],
               [{ text: "📊 Check Status", callback_data: "trigger:status" }],
             ],

@@ -1,5 +1,6 @@
 /**
- * Interactive Instagram Song Browser Web App for Telegram (Cloudflare Worker).
+ * Interactive Hybrid Song Browser Web App for Telegram (Cloudflare Worker).
+ * Searches Apple Music (iTunes), Deezer, and Instagram /ig_audio.
  * Deployed separately from `insta-reel-cron` as `insta-reel-audio`.
  * Required Worker secrets:
  *   - META_ACCESS_TOKEN
@@ -78,6 +79,130 @@ async function fetchMetaTrackById(audioId, env) {
   return { error: null, raw: data };
 }
 
+function cleanCatalogQuery(rawQuery) {
+  const raw = String(rawQuery || "").trim();
+  if (!raw) return "";
+  const cleaned = raw
+    .replace(/\b(slowed|reverb|lofi|lo[\s-]*fi|edit|edits|audio|status|version|ringtone|reprise)\b/gi, " ")
+    .replace(/[^a-zA-Z0-9\s'&-]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return cleaned || raw;
+}
+
+async function searchItunesAudio(query, country = "IN", limit = 10) {
+  const cleanQ = cleanCatalogQuery(query);
+  if (!cleanQ) return [];
+  const storeCode = String(country || "IN").toUpperCase();
+  const countriesToTry = storeCode === "IN" ? ["IN", "US"] : [storeCode];
+  for (const cCode of countriesToTry) {
+    try {
+      const url = new URL("https://itunes.apple.com/search");
+      url.searchParams.set("term", cleanQ);
+      url.searchParams.set("media", "music");
+      url.searchParams.set("entity", "song");
+      url.searchParams.set("country", cCode);
+      url.searchParams.set("limit", String(limit));
+      const resp = await fetch(url.toString(), {
+        headers: {
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+          "Accept": "application/json",
+        },
+      });
+      if (!resp.ok) continue;
+      const payload = await resp.json();
+      const out = [];
+      for (const item of payload.results || []) {
+        const tid = String(item.trackId || "").trim();
+        const previewUrl = String(item.previewUrl || "").trim();
+        if (!tid || !previewUrl) continue;
+        out.push({
+          audio_id: `itunes_${tid}`,
+          title: String(item.trackName || "Untitled Track"),
+          artist: String(item.artistName || "Unknown"),
+          duration_ms: 30000,
+          audio_type: "itunes",
+          preview_link: String(item.trackViewUrl || "").trim() || "",
+        });
+      }
+      if (out.length > 0) return out;
+    } catch {
+      // try next store
+    }
+  }
+  return [];
+}
+
+async function fetchItunesTrackById(numericId, country = "IN") {
+  for (const useCountry of [true, false]) {
+    try {
+      const url = new URL("https://itunes.apple.com/lookup");
+      url.searchParams.set("id", numericId);
+      if (useCountry && country) url.searchParams.set("country", country);
+      const resp = await fetch(url.toString(), {
+        headers: {
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+          "Accept": "application/json",
+        },
+      });
+      if (!resp.ok) continue;
+      const payload = await resp.json();
+      const item = (payload.results || []).find((r) => r && r.previewUrl);
+      if (item && item.previewUrl) {
+        return { previewUrl: String(item.previewUrl), contentType: "audio/mp4" };
+      }
+    } catch {
+      // try fallback without country
+    }
+  }
+  return null;
+}
+
+async function searchDeezerAudio(query, limit = 8) {
+  const cleanQ = cleanCatalogQuery(query);
+  if (!cleanQ) return [];
+  try {
+    const url = new URL("https://api.deezer.com/search");
+    url.searchParams.set("q", cleanQ);
+    url.searchParams.set("limit", String(limit));
+    const resp = await fetch(url.toString());
+    if (!resp.ok) return [];
+    const payload = await resp.json();
+    const out = [];
+    for (const item of payload.data || []) {
+      const id = String(item.id || "").trim();
+      const previewUrl = String(item.preview || "").trim();
+      if (!id || !previewUrl) continue;
+      const artistName = (item.artist && item.artist.name) ? String(item.artist.name) : "Unknown";
+      out.push({
+        audio_id: `deezer_${id}`,
+        title: String(item.title || "Untitled Track"),
+        artist: artistName,
+        duration_ms: 30000,
+        audio_type: "deezer",
+        preview_link: String(item.link || "").trim() || "",
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+async function fetchDeezerTrackById(numericId) {
+  try {
+    const resp = await fetch(`https://api.deezer.com/track/${encodeURIComponent(numericId)}`);
+    if (!resp.ok) return null;
+    const item = await resp.json();
+    if (item && item.preview) {
+      return { previewUrl: String(item.preview), contentType: "audio/mpeg" };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 async function searchMetaAudio(query, env) {
   const directId = extractAudioId(query);
   if (directId) {
@@ -86,6 +211,10 @@ async function searchMetaAudio(query, env) {
       const mapped = mapTrackItem(res.raw, "original_sound");
       return mapped ? [mapped] : [];
     }
+    return [];
+  }
+
+  if (!env.META_ACCESS_TOKEN || !env.IG_USER_ID) {
     return [];
   }
 
@@ -112,6 +241,42 @@ async function searchMetaAudio(query, env) {
   return [...byId.values()];
 }
 
+async function searchAllAudio(query, sourceFilter, env) {
+  const directId = extractAudioId(query);
+  if (directId) {
+    return searchMetaAudio(query, env);
+  }
+  const src = String(sourceFilter || "all").toLowerCase();
+  if (src === "itunes") {
+    return [];
+  }
+  const tasks = [];
+  if (src === "all" || src === "deezer") {
+    tasks.push(searchDeezerAudio(query, src === "deezer" ? 12 : 10));
+  } else {
+    tasks.push(Promise.resolve([]));
+  }
+  if (src === "all" || src === "ig") {
+    tasks.push(searchMetaAudio(query, env));
+  } else {
+    tasks.push(Promise.resolve([]));
+  }
+
+  const settled = await Promise.allSettled(tasks);
+  const lists = settled.map((r) => (r.status === "fulfilled" && Array.isArray(r.value) ? r.value : []));
+  const byId = new Map();
+  const maxLen = Math.max(...lists.map((l) => l.length), 0);
+  for (let i = 0; i < maxLen; i++) {
+    for (const list of lists) {
+      const item = list[i];
+      if (item && !byId.has(item.audio_id)) {
+        byId.set(item.audio_id, item);
+      }
+    }
+  }
+  return [...byId.values()].slice(0, 24);
+}
+
 function renderPickerHtml({ exp, sig, initialQuery, quoteText }) {
   const bootstrapJson = JSON.stringify({
     exp: String(exp || ""),
@@ -125,7 +290,7 @@ function renderPickerHtml({ exp, sig, initialQuery, quoteText }) {
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
-<title>IG Song Browser</title>
+<title>Song Browser (All Music)</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
   :root {
@@ -206,7 +371,27 @@ function renderPickerHtml({ exp, sig, initialQuery, quoteText }) {
     font-size: 12px;
     cursor: pointer;
   }
-  .chip:active { border-color: var(--accent); }
+  .chip:active, .chip.active { border-color: var(--accent); color: #fff; background: rgba(225,48,108,0.18); }
+  .src-tabs {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 10px;
+  }
+  .src-tab {
+    background: var(--card);
+    border: 1px solid var(--border);
+    color: var(--muted);
+    border-radius: 10px;
+    padding: 5px 10px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .src-tab.active {
+    border-color: var(--accent);
+    color: #fff;
+    background: rgba(225,48,108,0.18);
+  }
   .status {
     font-size: 13px;
     color: var(--muted);
@@ -299,17 +484,24 @@ function renderPickerHtml({ exp, sig, initialQuery, quoteText }) {
 </head>
 <body>
   <div class="header">
-    <div class="title">🎧 Instagram Song Browser</div>
+    <div class="title">🎧 Song Browser (All Music)</div>
     <p id="quotePreview" class="quote-preview"></p>
   </div>
 
   <div class="search-row">
-    <input id="searchInput" class="search-input" type="search" placeholder="Search song, artist, or paste IG audio link..." />
+    <input id="searchInput" class="search-input" type="search" placeholder="Search ANY song, artist, or paste IG audio link..." />
     <button id="searchBtn" class="search-btn">Search</button>
   </div>
 
+  <div id="sourceTabs" class="src-tabs">
+    <button class="src-tab active" type="button" data-src="all">All</button>
+    <button class="src-tab" type="button" data-src="itunes">🍎 Apple Music</button>
+    <button class="src-tab" type="button" data-src="deezer">🎧 Deezer</button>
+    <button class="src-tab" type="button" data-src="ig">✨ IG Audio</button>
+  </div>
+
   <div id="chips" class="chips"></div>
-  <div id="status" class="status">Search Instagram Music or tap a vibe chip below.</div>
+  <div id="status" class="status">Search ANY song on Apple Music, Deezer &amp; IG, or tap a vibe chip below.</div>
   <div id="trackList" class="track-list"></div>
 
   <script>
@@ -353,6 +545,18 @@ function renderPickerHtml({ exp, sig, initialQuery, quoteText }) {
 
     let activeAudio = null;
     let activePlayBtn = null;
+    let activeSource = "all";
+
+    document.querySelectorAll("#sourceTabs .src-tab").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("#sourceTabs .src-tab").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        activeSource = btn.getAttribute("data-src") || "all";
+        if (searchInput.value.trim()) {
+          runSearch(searchInput.value);
+        }
+      });
+    });
 
     function fmtSec(sec) {
       const s = Math.max(0, Math.floor(sec || 0));
@@ -382,10 +586,10 @@ function renderPickerHtml({ exp, sig, initialQuery, quoteText }) {
     function renderTracks(tracks) {
       trackListEl.innerHTML = "";
       if (!tracks.length) {
-        statusEl.textContent = "No downloadable Instagram tracks found. Try another keyword.";
+        statusEl.textContent = "No downloadable tracks found. Try another keyword or switch source tab.";
         return;
       }
-      statusEl.textContent = "Found " + tracks.length + " Instagram tracks. Tap ▶ to listen, then choose Use Song.";
+      statusEl.textContent = "Found " + tracks.length + " tracks. Tap ▶ to listen, then choose Use Song.";
 
       tracks.forEach((track) => {
         const durSec = Math.max(8, Math.round((track.duration_ms || 0) / 1000));
@@ -406,16 +610,28 @@ function renderPickerHtml({ exp, sig, initialQuery, quoteText }) {
 
         const badgeEl = document.createElement("span");
         badgeEl.className = "badge";
-        badgeEl.textContent = track.audio_type === "music" ? "IG Music" : "Original Sound";
+        if (track.audio_type === "itunes") {
+          badgeEl.textContent = "🍎 Apple Music";
+        } else if (track.audio_type === "deezer") {
+          badgeEl.textContent = "🎧 Deezer";
+        } else if (track.audio_type === "music") {
+          badgeEl.textContent = "IG Music";
+        } else {
+          badgeEl.textContent = "IG Original";
+        }
         top.appendChild(info);
         top.appendChild(badgeEl);
         card.appendChild(top);
 
         const audio = document.createElement("audio");
         audio.preload = "none";
-        audio.src = "/api/stream?id=" + encodeURIComponent(track.audio_id) +
-          "&exp=" + encodeURIComponent(BOOT.exp) +
-          "&sig=" + encodeURIComponent(BOOT.sig);
+        audio.src = track.direct_stream_url
+          ? track.direct_stream_url
+          : (
+              "/api/stream?id=" + encodeURIComponent(track.audio_id) +
+              "&exp=" + encodeURIComponent(BOOT.exp) +
+              "&sig=" + encodeURIComponent(BOOT.sig)
+            );
 
         const playerRow = document.createElement("div");
         playerRow.className = "player-row";
@@ -509,6 +725,69 @@ function renderPickerHtml({ exp, sig, initialQuery, quoteText }) {
       });
     }
 
+    function cleanCatalogQueryClient(rawQuery) {
+      const raw = String(rawQuery || "").trim();
+      if (!raw) return "";
+      const cleaned = raw
+        .replace(/\\b(slowed|reverb|lofi|lo[\\s-]*fi|edit|edits|audio|status|version|ringtone|reprise)\\b/gi, " ")
+        .replace(/[^a-zA-Z0-9\\s'&-]/g, " ")
+        .replace(/\\s+/g, " ")
+        .trim();
+      return cleaned || raw;
+    }
+
+    async function clientSearchItunes(query) {
+      const cleanQ = cleanCatalogQueryClient(query);
+      if (!cleanQ) return [];
+      for (const cCode of ["IN", "US"]) {
+        try {
+          const url = new URL("https://itunes.apple.com/search");
+          url.searchParams.set("term", cleanQ);
+          url.searchParams.set("media", "music");
+          url.searchParams.set("entity", "song");
+          url.searchParams.set("country", cCode);
+          url.searchParams.set("limit", "10");
+          const resp = await fetch(url.toString());
+          if (!resp.ok) continue;
+          const payload = await resp.json();
+          const out = [];
+          for (const item of payload.results || []) {
+            const tid = String(item.trackId || "").trim();
+            const previewUrl = String(item.previewUrl || "").trim();
+            if (!tid || !previewUrl) continue;
+            out.push({
+              audio_id: "itunes_" + tid,
+              title: String(item.trackName || "Untitled Track"),
+              artist: String(item.artistName || "Unknown"),
+              duration_ms: 30000,
+              audio_type: "itunes",
+              direct_stream_url: previewUrl,
+              preview_link: String(item.trackViewUrl || "").trim() || "",
+            });
+          }
+          if (out.length > 0) return out;
+        } catch (err) {
+          // try next country or fall back to server tracks
+        }
+      }
+      return [];
+    }
+
+    function interleaveTracks(lists, limit) {
+      const byId = new Map();
+      const maxLen = Math.max(...lists.map((l) => l.length), 0);
+      for (let i = 0; i < maxLen; i++) {
+        for (const list of lists) {
+          const item = list[i];
+          if (item && !byId.has(item.audio_id)) {
+            byId.set(item.audio_id, item);
+            if (byId.size >= limit) return [...byId.values()];
+          }
+        }
+      }
+      return [...byId.values()];
+    }
+
     async function runSearch(query) {
       const q = String(query || "").trim();
       if (!q) return;
@@ -516,13 +795,42 @@ function renderPickerHtml({ exp, sig, initialQuery, quoteText }) {
         activeAudio.pause();
         if (activePlayBtn) activePlayBtn.textContent = "▶";
       }
-      statusEl.textContent = 'Searching Instagram Music for "' + q + '"...';
+      statusEl.textContent = 'Searching Apple Music, Deezer & IG for "' + q + '"...';
       try {
-        const res = await fetch(
+        if (activeSource === "itunes") {
+          const itTracks = await clientSearchItunes(q);
+          renderTracks(itTracks);
+          return;
+        }
+        const serverPromise = fetch(
           "/api/search?q=" + encodeURIComponent(q) +
+          "&source=" + encodeURIComponent(activeSource) +
           "&exp=" + encodeURIComponent(BOOT.exp) +
           "&sig=" + encodeURIComponent(BOOT.sig)
         );
+        if (activeSource === "all") {
+          const [itSettled, srvSettled] = await Promise.allSettled([
+            clientSearchItunes(q),
+            serverPromise,
+          ]);
+          const itTracks = itSettled.status === "fulfilled" ? itSettled.value : [];
+          let srvTracks = [];
+          let srvStatus = 200;
+          if (srvSettled.status === "fulfilled") {
+            srvStatus = srvSettled.value.status;
+            if (srvSettled.value.ok) {
+              const data = await srvSettled.value.json();
+              srvTracks = data.tracks || [];
+            }
+          }
+          if (!itTracks.length && srvStatus === 403) {
+            statusEl.textContent = "Session expired or search failed (" + srvStatus + "). Reopen from Telegram.";
+            return;
+          }
+          renderTracks(interleaveTracks([itTracks, srvTracks], 24));
+          return;
+        }
+        const res = await serverPromise;
         if (!res.ok) {
           statusEl.textContent = "Session expired or search failed (" + res.status + "). Reopen from Telegram.";
           return;
@@ -530,7 +838,7 @@ function renderPickerHtml({ exp, sig, initialQuery, quoteText }) {
         const data = await res.json();
         renderTracks(data.tracks || []);
       } catch (err) {
-        statusEl.textContent = "Network error searching Instagram audio.";
+        statusEl.textContent = "Network error searching audio.";
       }
     }
 
@@ -591,20 +899,40 @@ export default {
 
     if (path === "/api/search") {
       const q = (url.searchParams.get("q") || "").trim();
+      const source = (url.searchParams.get("source") || "all").trim();
       if (!q) {
         return Response.json({ tracks: [] });
       }
-      const tracks = await searchMetaAudio(q, env);
+      const tracks = await searchAllAudio(q, source, env);
       return Response.json({ tracks }, { headers: { "cache-control": "no-store" } });
     }
 
     if (path === "/api/stream") {
       const id = (url.searchParams.get("id") || "").trim();
-      if (!/^\d{8,22}$/.test(id)) {
+      let dlUrl = "";
+      let defaultContentType = "audio/mp4";
+
+      const itunesMatch = id.match(/^itunes_(\d+)$/);
+      const deezerMatch = id.match(/^deezer_(\d+)$/);
+      if (itunesMatch) {
+        const resolved = await fetchItunesTrackById(itunesMatch[1], "IN");
+        if (resolved) {
+          dlUrl = resolved.previewUrl;
+          defaultContentType = resolved.contentType;
+        }
+      } else if (deezerMatch) {
+        const resolved = await fetchDeezerTrackById(deezerMatch[1]);
+        if (resolved) {
+          dlUrl = resolved.previewUrl;
+          defaultContentType = resolved.contentType;
+        }
+      } else if (/^\d{8,22}$/.test(id)) {
+        const metaRes = await fetchMetaTrackById(id, env);
+        dlUrl = metaRes.raw && metaRes.raw.download_url ? String(metaRes.raw.download_url) : "";
+      } else {
         return Response.json({ error: "Invalid audio id" }, { status: 400 });
       }
-      const metaRes = await fetchMetaTrackById(id, env);
-      const dlUrl = metaRes.raw && metaRes.raw.download_url ? String(metaRes.raw.download_url) : "";
+
       if (!dlUrl) {
         return Response.json({ error: "Stream not available" }, { status: 404 });
       }
@@ -613,7 +941,7 @@ export default {
       if (rangeHeader) fwdHeaders.Range = rangeHeader;
       const audioResp = await fetch(dlUrl, { headers: fwdHeaders });
       const outHeaders = new Headers();
-      outHeaders.set("content-type", audioResp.headers.get("content-type") || "audio/mp4");
+      outHeaders.set("content-type", audioResp.headers.get("content-type") || defaultContentType);
       const contentLen = audioResp.headers.get("content-length");
       if (contentLen) outHeaders.set("content-length", contentLen);
       const contentRange = audioResp.headers.get("content-range");

@@ -218,6 +218,8 @@ def test_collect_ig_candidates_prioritizes_quote_music_search_query(monkeypatch,
         lambda *args, **kwargs: ["Trend 1", "Trend 2", "Trend 3", "Trend 4", "Trend 5"],
     )
     monkeypatch.setattr(audio, "InstagramClient", _FakeIGClient)
+    monkeypatch.setattr(audio, "search_itunes_audio", lambda *args, **kwargs: [])
+    monkeypatch.setattr(audio, "search_deezer_audio", lambda *args, **kwargs: [])
 
     out_queries: list[str] = []
     audio._collect_ig_candidates(
@@ -673,6 +675,276 @@ def test_hindi_and_english_song_pools_are_strictly_separated() -> None:
         joined = " | ".join(queries).lower()
         for bad in hindi_banned:
             assert bad not in joined, f"English pool {pillar_name!r} leaked Hindi/Punjabi token {bad!r}"
+
+
+def test_clean_catalog_query_and_itunes_deezer_parsers(monkeypatch) -> None:
+    from insta_agent import audio
+
+    assert audio._clean_catalog_query("Safarnama slowed + reverb") == "Safarnama"
+    assert audio._clean_catalog_query("Jo Tum Mere Ho lofi version") == "Jo Tum Mere Ho"
+    assert audio._clean_catalog_query("slowed") == "slowed"
+
+    class _Resp:
+        def __init__(self, status_code: int, payload: dict) -> None:
+            self.status_code = status_code
+            self._payload = payload
+
+        def json(self) -> dict:
+            return self._payload
+
+    class _FakeClient:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args) -> None:
+            return None
+
+        def get(self, url: str, params: dict | None = None):
+            if "itunes.apple.com" in url:
+                return _Resp(
+                    200,
+                    {
+                        "results": [
+                            {
+                                "trackId": 1758669726,
+                                "trackName": "Jo Tum Mere Ho",
+                                "artistName": "Anuv Jain",
+                                "trackTimeMillis": 251000,
+                                "previewUrl": "https://audio-ssl.itunes.apple.com/preview.m4a",
+                                "trackViewUrl": "https://music.apple.com/in/song/1758669726",
+                            }
+                        ]
+                    },
+                )
+            return _Resp(
+                200,
+                {
+                    "data": [
+                        {
+                            "id": 2913200431,
+                            "title": "Jo Tum Mere Ho",
+                            "artist": {"name": "Anuv Jain"},
+                            "preview": "https://cdns-preview.dzcdn.net/stream/preview.mp3",
+                            "link": "https://www.deezer.com/track/2913200431",
+                        }
+                    ]
+                },
+            )
+
+    monkeypatch.setattr(audio.httpx, "Client", _FakeClient)
+
+    it_tracks = audio.search_itunes_audio("Jo Tum Mere Ho slowed", country="IN", limit=5)
+    assert len(it_tracks) == 1
+    assert it_tracks[0].audio_id == "itunes_1758669726"
+    assert it_tracks[0].source == "itunes"
+    assert it_tracks[0].duration_ms == 30000
+    assert it_tracks[0].title == "Jo Tum Mere Ho"
+
+    dz_tracks = audio.search_deezer_audio("Jo Tum Mere Ho", limit=5)
+    assert len(dz_tracks) == 1
+    assert dz_tracks[0].audio_id == "deezer_2913200431"
+    assert dz_tracks[0].source == "deezer"
+    assert dz_tracks[0].duration_ms == 30000
+    assert dz_tracks[0].artist == "Anuv Jain"
+
+
+def test_hybrid_collect_and_resolve_catalog_tracks(monkeypatch, tmp_path: Path) -> None:
+    from insta_agent import audio
+    from insta_agent.db import Database
+
+    # No Meta credentials at all — catalog music (iTunes/Deezer) should still return tracks
+    cfg = Settings(
+        data_dir=tmp_path / "data",
+        output_dir=tmp_path / "out",
+        meta_access_token="",
+        ig_user_id="",
+        enable_catalog_music=True,
+    )
+    db = Database(tmp_path / "data" / "test.db")
+
+    it_track = AudioTrack(
+        audio_id="itunes_999111",
+        source="itunes",
+        title="Kesariya",
+        artist="Arijit Singh",
+        duration_ms=30000,
+        download_url="https://itunes.example/kesariya.m4a",
+    )
+    dz_track = AudioTrack(
+        audio_id="deezer_888222",
+        source="deezer",
+        title="Kesariya",
+        artist="Arijit Singh",
+        duration_ms=30000,
+        download_url="https://deezer.example/kesariya.mp3",
+    )
+
+    monkeypatch.setattr(audio, "search_itunes_audio", lambda *args, **kwargs: [it_track.model_copy()])
+    monkeypatch.setattr(audio, "search_deezer_audio", lambda *args, **kwargs: [dz_track.model_copy()])
+    monkeypatch.setattr(audio, "_discover_trending_vocal_queries", lambda *args, **kwargs: ["Kesariya Arijit"])
+
+    override_res = audio._collect_ig_candidates(
+        cfg,
+        db,
+        "love",
+        quote_text="Sample quote",
+        language="hi",
+        mood_hint="romantic",
+        music_search_query="Kesariya",
+        music_query_override="Kesariya",
+    )
+    assert [t.audio_id for t in override_res[:2]] == ["itunes_999111", "deezer_888222"]
+
+    monkeypatch.setattr(audio, "fetch_itunes_track_by_id", lambda tid, **kw: it_track.model_copy())
+    monkeypatch.setattr(audio, "fetch_deezer_track_by_id", lambda tid: dz_track.model_copy())
+    monkeypatch.setattr(audio, "_download_ig_audio", lambda url, out_path: (out_path.write_bytes(b"m4a" * 5000), out_path)[1])
+    monkeypatch.setattr(audio, "_probe_audio_duration_sec", lambda path, settings=None: 29.8)
+
+    resolved_it = audio.resolve_audio_track_by_id(cfg, db, "itunes_999111", "love", custom_start_sec=5.0)
+    assert resolved_it is not None
+    assert resolved_it.source == "itunes"
+    assert resolved_it.duration_ms == 29800
+    assert resolved_it.start_sec == 5.0
+    assert Path(resolved_it.local_path).suffix == ".m4a"
+
+    resolved_dz = audio.resolve_audio_track_by_id(cfg, db, "deezer_888222", "love", custom_start_sec=3.0)
+    assert resolved_dz is not None
+    assert resolved_dz.source == "deezer"
+    assert Path(resolved_dz.local_path).suffix == ".mp3"
+
+
+def test_telegram_song_picker_accepts_itunes_and_deezer_webapp_ids(monkeypatch, tmp_path: Path) -> None:
+    import json
+
+    from insta_agent import notifier
+
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        output_dir=tmp_path / "out",
+        telegram_bot_token="123:fake",
+        telegram_chat_id="999",
+        audio_picker_url="https://insta-reel-audio.example.workers.dev",
+        audio_picker_secret="sec_key",
+    )
+    options = [
+        (
+            AudioTrack(audio_id="itunes_1758669726", source="itunes", title="Jo Tum Mere Ho", artist="Anuv Jain", duration_ms=30000),
+            AudioLyricAnalysis(has_singing_vocals=True, is_spoken_monologue=False, mood_fit_score=9.0, audio_quality_score=9.0, approved=True),
+            None,
+        )
+    ]
+
+    class _Resp:
+        def __init__(self, status_code: int, payload: dict) -> None:
+            self.status_code = status_code
+            self._payload = payload
+            self.text = ""
+
+        def json(self) -> dict:
+            return self._payload
+
+    class _FakeClient:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args) -> None:
+            return None
+
+        def post(self, url: str, json: dict | None = None, data: dict | None = None, files: dict | None = None):
+            return _Resp(200, {"ok": True, "result": {"message_id": 50}})
+
+        def get(self, url: str, params: dict | None = None):
+            if (params or {}).get("timeout") == 0:
+                return _Resp(200, {"ok": True, "result": []})
+            return _Resp(
+                200,
+                {
+                    "ok": True,
+                    "result": [
+                        {
+                            "update_id": 88,
+                            "message": {
+                                "chat": {"id": 999},
+                                "web_app_data": {
+                                    "data": json.dumps({"audio_id": "itunes_1758669726", "title": "Jo Tum Mere Ho", "start_sec": 4})
+                                },
+                            },
+                        }
+                    ],
+                },
+            )
+
+    monkeypatch.setattr(notifier.httpx, "Client", _FakeClient)
+    act, _, payload = notifier.request_telegram_song_selection(
+        settings,
+        "Sample quote",
+        "love",
+        options,
+        timeout_sec=5,
+        download_dir=tmp_path / "dl",
+    )
+    assert act == "audio_id"
+    assert json.loads(payload)["audio_id"] == "itunes_1758669726"
+    assert json.loads(payload)["start_sec"] == 4
+
+
+def test_lyric_sync_agent_uses_gemini_fallback_when_onnx_returns_empty(monkeypatch, tmp_path: Path) -> None:
+    from insta_agent import audio
+    from insta_agent.lyrics_agents import LyricSyncAgent
+
+    settings = Settings(data_dir=tmp_path / "data", output_dir=tmp_path / "out", gemini_api_key="fake-key")
+    dummy_mp3 = tmp_path / "clip.mp3"
+    dummy_mp3.write_bytes(b"ID3" + b"\x00" * 100)
+
+    monkeypatch.setattr(audio, "_force_align_words_mms_onnx", lambda *args, **kwargs: [])
+
+    called = {"lines": None}
+
+    def _fake_gemini_align(cls_or_self, cfg, abytes, mtype, clean_lines, *, duration_sec):
+        called["lines"] = list(clean_lines)
+        from insta_agent.models import LyricCue, WordTiming
+
+        return [
+            LyricCue(
+                start_sec=0.5,
+                end_sec=2.1,
+                text="Jeet controversy",
+                words=[
+                    WordTiming(start_sec=0.5, end_sec=1.0, word="Jeet"),
+                    WordTiming(start_sec=1.05, end_sec=2.1, word="controversy"),
+                ],
+            ),
+            LyricCue(
+                start_sec=2.2,
+                end_sec=4.0,
+                text="karke milugi",
+                words=[
+                    WordTiming(start_sec=2.2, end_sec=3.0, word="karke"),
+                    WordTiming(start_sec=3.05, end_sec=4.0, word="milugi"),
+                ],
+            ),
+        ]
+
+    monkeypatch.setattr(LyricSyncAgent, "_align_lines_with_gemini_fallback", classmethod(_fake_gemini_align))
+
+    cues = LyricSyncAgent.align_word_by_word(
+        settings,
+        dummy_mp3,
+        ["Jeet controversy", "karke milugi"],
+        duration_sec=14.0,
+        audio_bytes=b"ID3" + b"\x00" * 100,
+        mime_type="audio/mpeg",
+    )
+    assert called["lines"] == ["Jeet controversy", "karke milugi"]
+    assert len(cues) == 2
+    assert cues[0].words[0].start_sec == 0.5
+    assert cues[1].words[-1].end_sec == 4.0
 
 
 

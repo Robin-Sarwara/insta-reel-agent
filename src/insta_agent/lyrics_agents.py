@@ -203,6 +203,71 @@ class LyricSyncAgent:
         return out
 
     @classmethod
+    def _align_lines_with_gemini_fallback(
+        cls,
+        settings: Settings,
+        audio_bytes: bytes,
+        mime_type: str,
+        clean_lines: list[str],
+        *,
+        duration_sec: float,
+    ) -> list[LyricCue]:
+        """Audio-grounded Gemini timestamp alignment fallback when MMS-300M ONNX is unavailable."""
+        from insta_agent.audio import _sanitize_word_timings
+
+        if not (settings.has_gemini and audio_bytes and clean_lines):
+            return []
+        audio_part = types.Part.from_bytes(data=audio_bytes, mime_type=mime_type)
+        genai_client = genai.Client(api_key=settings.gemini_api_key)
+        lines_block = "\n".join(f"{i + 1}. {ln}" for i, ln in enumerate(clean_lines))
+        prompt = f"""
+Listen closely to this {duration_sec:.2f}-second audio clip and assign EXACT start_sec and end_sec timestamps (within 0.00 to {duration_sec:.2f}) for each lyric line and each word in order.
+
+Lines to align (keep exact text):
+{lines_block}
+
+Rules:
+- Match when the singer actually sings each line and word in the audio (leave instrumental gaps if the singer starts late or pauses).
+- Every cue must be strictly chronological and non-overlapping within [0.00, {duration_sec:.2f}].
+- Populate `cues` only (with `start_sec`, `end_sec`, `text`, and per-word `words`).
+"""
+        for model_name in ("gemini-2.5-flash", settings.gemini_text_model, settings.gemini_utility_model):
+            if not model_name:
+                continue
+            try:
+                res = genai_client.models.generate_content(
+                    model=model_name,
+                    contents=[audio_part, prompt],
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        response_schema=SyncedLyricsPlan,
+                        temperature=0.0,
+                    ),
+                )
+                plan = SyncedLyricsPlan.model_validate_json(res.text)
+                out: list[LyricCue] = []
+                floor_t = 0.0
+                for raw_cue in plan.cues:
+                    words = _sanitize_word_timings(raw_cue, duration_sec, min_start=floor_t)
+                    if not words:
+                        continue
+                    out.append(
+                        LyricCue(
+                            start_sec=words[0].start_sec,
+                            end_sec=words[-1].end_sec,
+                            text=" ".join(w.word for w in words),
+                            words=words,
+                        )
+                    )
+                    floor_t = round(words[-1].end_sec + 0.04, 2)
+                if out:
+                    logger.info("LyricSyncAgent Gemini fallback aligned %d lines across %.2fs", len(out), duration_sec)
+                    return out
+            except Exception as exc:
+                logger.warning("LyricSyncAgent Gemini fallback failed on %s: %s", model_name, exc)
+        return []
+
+    @classmethod
     def align_word_by_word(
         cls,
         settings: Settings,
@@ -210,8 +275,10 @@ class LyricSyncAgent:
         clean_lines: list[str],
         *,
         duration_sec: float,
+        audio_bytes: bytes | None = None,
+        mime_type: str = "audio/mpeg",
     ) -> list[LyricCue]:
-        """Run MMS-300M forced alignment and refine boundaries for exact word-popping subtitles."""
+        """Run MMS-300M forced alignment (with Gemini audio-timing fallback) for word-popping subtitles."""
         from insta_agent.audio import _force_align_words_mms_onnx
 
         raw_cues = _force_align_words_mms_onnx(
@@ -220,6 +287,14 @@ class LyricSyncAgent:
             settings=settings,
             duration_sec=duration_sec,
         )
+        if not raw_cues and audio_bytes and settings.has_gemini:
+            raw_cues = cls._align_lines_with_gemini_fallback(
+                settings,
+                audio_bytes,
+                mime_type,
+                clean_lines,
+                duration_sec=duration_sec,
+            )
         if not raw_cues:
             return []
         refined = cls._trim_single_word_humming_overhang(raw_cues)
@@ -241,7 +316,7 @@ def run_lyrics_subagents(
     mood_category: Pillar | None = None,
 ) -> SyncedLyricsPlan:
     """Coordinate LyricTranscriberAgent -> LyricSyncAgent for exact word-synced song subtitles."""
-    from insta_agent.audio import _sanitize_word_timings, slice_audio_preview_clip
+    from insta_agent.audio import _sanitize_word_timings, safe_audio_file_stem, slice_audio_preview_clip
 
     dur = max(6.0, float(duration_sec))
     clean_title = re.sub(r"[\(\[\{][^\)\]\}]*[\)\]\}]", "", str(audio_track.title or "")).strip() or "This song"
@@ -334,13 +409,13 @@ def run_lyrics_subagents(
     work_dir.mkdir(parents=True, exist_ok=True)
     slice_path = slice_audio_preview_clip(
         local_path,
-        work_dir / f"lyric_slice_{audio_track.audio_id}.mp3",
+        work_dir / f"lyric_slice_{safe_audio_file_stem(audio_track.audio_id)}.mp3",
         start_sec=start_sec,
         duration_sec=dur,
         settings=settings,
     )
     target_audio = slice_path or local_path
-    mime_type = "audio/mp3" if target_audio.suffix.lower() == ".mp3" else ("audio/wav" if target_audio.suffix.lower() == ".wav" else "audio/mp4")
+    mime_type = "audio/mpeg" if target_audio.suffix.lower() == ".mp3" else ("audio/wav" if target_audio.suffix.lower() == ".wav" else "audio/mp4")
     audio_bytes = target_audio.read_bytes()[:4_000_000]
     if not audio_bytes:
         return _fallback_plan()
@@ -372,6 +447,8 @@ def run_lyrics_subagents(
         target_audio,
         clean_lines,
         duration_sec=dur,
+        audio_bytes=audio_bytes,
+        mime_type=mime_type,
     )
     if not aligned_cues or sum(len(c.words) for c in aligned_cues) < 2:
         logger.warning("LyricSyncAgent returned insufficient aligned words (%d lines); falling back.", len(aligned_cues))

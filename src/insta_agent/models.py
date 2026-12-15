@@ -20,7 +20,7 @@ StylePreset = Literal[
     "diary_handwritten",
 ]
 ReelTemplate = Literal["minimal_single", "scenic_montage", "black_drop", "cinema_letterbox", "rapid_list", "lyric_sync"]
-AudioSource = Literal["ig_audio", "local", "synthetic"]
+AudioSource = Literal["ig_audio", "itunes", "deezer", "local", "synthetic"]
 ReelStatus = Literal["IDEATED", "RENDERED", "UPLOADED", "PUBLISHED", "FAILED", "DRY_RUN"]
 
 

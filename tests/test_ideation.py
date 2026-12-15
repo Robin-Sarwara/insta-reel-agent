@@ -749,6 +749,7 @@ def test_pipeline_interactive_lyrics_flow_order(monkeypatch, tmp_path: Path) -> 
     from contextlib import contextmanager
 
     from insta_agent import pipeline
+    from insta_agent.ideation import MOCK_CANDIDATES
     from insta_agent.models import AudioLyricAnalysis, AudioTrack, LyricCue, SyncedLyricsPlan, WordTiming
     from insta_agent.visuals import VisualAsset
 
@@ -969,6 +970,7 @@ def test_pipeline_cancel_exits_cleanly_and_lyrics_search_override(monkeypatch, t
     from contextlib import contextmanager
 
     from insta_agent import pipeline
+    from insta_agent.ideation import MOCK_CANDIDATES
     from insta_agent.models import AudioLyricAnalysis, AudioTrack, LyricCue, SyncedLyricsPlan, WordTiming
     from insta_agent.trends import build_daily_trend_brief as _real_trend_brief
     from insta_agent.visuals import VisualAsset
@@ -1060,6 +1062,244 @@ def test_pipeline_cancel_exits_cleanly_and_lyrics_search_override(monkeypatch, t
     assert ok_res["status"] == "DRY_RUN"
     assert ok_res["audio_id"] == "zara_1"
     assert poll_events == ["enter", "exit"]
+
+
+def test_telegram_music_mode_picker(monkeypatch, tmp_path: Path) -> None:
+    import httpx
+    from insta_agent import notifier
+
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        output_dir=tmp_path / "out",
+        telegram_bot_token="123:fake",
+        telegram_chat_id="999",
+        telegram_webhook_url="",
+        telegram_webhook_secret="",
+    )
+    monkeypatch.setattr(notifier, "send_telegram_message", lambda *a, **kw: True)
+    monkeypatch.setattr(notifier.time, "sleep", lambda *_a, **_kw: None)
+
+    def _mock_updates(updates_seq):
+        state = {"pick_id": "abc", "idx": 0}
+
+        class _Resp:
+            def __init__(self, status_code: int, payload: dict):
+                self.status_code = status_code
+                self._payload = payload
+                self.text = str(payload)
+
+            def json(self) -> dict:
+                return self._payload
+
+        class _FakeClient:
+            def __init__(self, *args, **kwargs) -> None:
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args) -> None:
+                return None
+
+            def post(self, url: str, json: dict | None = None, data: dict | None = None, files: dict | None = None):
+                if url.endswith("/sendMessage") and json and "reply_markup" in json:
+                    rm = json["reply_markup"]
+                    if "inline_keyboard" in rm and rm["inline_keyboard"]:
+                        cb_data = rm["inline_keyboard"][0][0]["callback_data"]
+                        parts = cb_data.split(":")
+                        if len(parts) >= 2:
+                            state["pick_id"] = parts[1]
+                    return _Resp(200, {"ok": True, "result": {"message_id": 88}})
+                return _Resp(200, {"ok": True})
+
+            def get(self, url: str, params: dict | None = None):
+                if (params or {}).get("timeout") == 0:
+                    return _Resp(200, {"ok": True, "result": []})
+                idx = state["idx"]
+                state["idx"] += 1
+                if idx >= len(updates_seq):
+                    return _Resp(200, {"ok": True, "result": []})
+                return _Resp(200, {"ok": True, "result": updates_seq[idx](state["pick_id"])})
+
+        monkeypatch.setattr(httpx, "Client", _FakeClient)
+
+    # 1. Inline button "No Music"
+    _mock_updates([lambda pid: [{"update_id": 1, "callback_query": {"id": "m1", "data": f"musmode:{pid}:none", "message": {"chat": {"id": 999}}}}]])
+    assert notifier.request_telegram_music_mode_selection(settings, timeout_sec=5) == ("pick", "none")
+
+    # 2. Text reply "add music"
+    _mock_updates([lambda pid: [{"update_id": 2, "message": {"chat": {"id": 999}, "text": "add music"}}]])
+    assert notifier.request_telegram_music_mode_selection(settings, timeout_sec=5) == ("pick", "add")
+
+    # 3. Cancel inline button and cancel text reply
+    _mock_updates([lambda pid: [{"update_id": 3, "callback_query": {"id": "m2", "data": f"muscancel:{pid}", "message": {"chat": {"id": 999}}}}]])
+    assert notifier.request_telegram_music_mode_selection(settings, timeout_sec=5) == ("cancel", "none")
+
+    _mock_updates([lambda pid: [{"update_id": 4, "message": {"chat": {"id": 999}, "text": "cancel"}}]])
+    assert notifier.request_telegram_music_mode_selection(settings, timeout_sec=5) == ("cancel", "none")
+
+    # 4. Timeout defaults to "none"
+    _mock_updates([])
+    assert notifier.request_telegram_music_mode_selection(settings, timeout_sec=1) == ("timeout", "none")
+
+
+def test_pipeline_telegram_only_skips_music_by_default_and_adds_when_asked(monkeypatch, tmp_path: Path) -> None:
+    from contextlib import contextmanager
+
+    from insta_agent import pipeline
+    from insta_agent.ideation import MOCK_CANDIDATES
+    from insta_agent.models import AudioLyricAnalysis, AudioTrack
+    from insta_agent.trends import build_daily_trend_brief as _real_trend_brief
+    from insta_agent.visuals import VisualAsset
+
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        output_dir=tmp_path / "out",
+        telegram_bot_token="123:fake",
+        telegram_chat_id="999",
+        telegram_webhook_url="",
+        telegram_webhook_secret="",
+        meta_access_token="meta_tok",
+        meta_auth_mode="facebook_login",
+        ig_user_id="17841",
+        enable_native_ig_audio=True,
+        enable_catalog_music=True,
+        require_telegram_approval=True,
+    )
+    db = Database(settings.for_account("hi").db_path)
+
+    @contextmanager
+    def _fake_poll_session(cfg):
+        yield
+
+    sample_cand = MOCK_CANDIDATES["peace"][0]
+    sample_score = CriticScore_for_test(0, 9.1)
+
+    monkeypatch.setattr(pipeline, "telegram_polling_session", _fake_poll_session)
+    monkeypatch.setattr(pipeline, "build_daily_trend_brief", lambda cfg, _db, mock=False: _real_trend_brief(cfg, _db, mock=True))
+    monkeypatch.setattr(pipeline, "request_telegram_language_selection", lambda *a, **kw: ("pick", "hi"))
+    monkeypatch.setattr(pipeline, "request_telegram_reel_type_selection", lambda *a, **kw: ("pick", "quotes"))
+    monkeypatch.setattr(pipeline, "request_telegram_category_selection", lambda *a, **kw: ("pick", "peace"))
+    monkeypatch.setattr(pipeline, "generate_ranked_candidates", lambda *a, **kw: (None, [(sample_cand, sample_score)]))
+    monkeypatch.setattr(pipeline, "generate_winning_quote", lambda *a, **kw: (sample_cand, sample_score))
+    monkeypatch.setattr(pipeline, "request_telegram_quote_selection", lambda *a, **kw: ("pick", 0))
+    monkeypatch.setattr(pipeline, "slice_audio_preview_clip", lambda *a, **kw: None)
+    monkeypatch.setattr(pipeline, "send_telegram_message", lambda *a, **kw: True)
+    monkeypatch.setattr(pipeline, "verify_mp4", lambda p, cfg: {"duration_sec": 10.5})
+
+    bg_img = tmp_path / "bg.png"
+    bg_img.write_bytes(b"PNG")
+    monkeypatch.setattr(pipeline, "acquire_visual_asset", lambda *a, **kw: VisualAsset(kind="image", path=bg_img, source="mock"))
+
+    dummy_mp3 = tmp_path / "song.mp3"
+    dummy_mp3.write_bytes(b"\x00" * 1024)
+
+    render_calls: list[dict] = []
+    video_captions: list[str] = []
+    music_picker_calls: list[dict] = []
+    cand_calls: list[dict] = []
+    fallback_audio_calls: list[dict] = []
+
+    def _fake_render(cfg, **kw):
+        render_calls.append({"audio_path": kw.get("audio_path"), "use_silent_audio": kw.get("use_silent_audio")})
+        Path(kw["output_video_path"]).write_bytes(b"MP4")
+        Path(kw["output_cover_path"]).write_bytes(b"PNG")
+        return Path(kw["output_video_path"])
+
+    def _fake_send_video(cfg, path, caption="", **kw):
+        video_captions.append(caption)
+        return True
+
+    def _fake_select_cands(cfg, _db, chosen_pillar, **kw):
+        cand_calls.append({"pillar": chosen_pillar})
+        return [
+            (
+                AudioTrack(audio_id="song_1", source="deezer", title="Kun Faya Kun", artist="AR Rahman", duration_ms=25000, local_path=str(dummy_mp3)),
+                AudioLyricAnalysis(has_singing_vocals=True, is_spoken_monologue=False, mood_fit_score=9.2, audio_quality_score=9.0, approved=True),
+            )
+        ]
+
+    def _fake_fallback_audio(cfg, _db, chosen_pillar, **kw):
+        fallback_audio_calls.append({"pillar": chosen_pillar})
+        return AudioTrack(audio_id="fb_1", source="synthetic", title="Fallback Song", artist="", duration_ms=10500, local_path=str(dummy_mp3))
+
+    monkeypatch.setattr(pipeline, "render_reel_video", _fake_render)
+    monkeypatch.setattr(pipeline, "send_telegram_video", _fake_send_video)
+    monkeypatch.setattr(pipeline, "select_audio_candidates", _fake_select_cands)
+    monkeypatch.setattr(pipeline, "select_audio_track", _fake_fallback_audio)
+    monkeypatch.setattr(pipeline, "request_telegram_song_selection", lambda *a, **kw: ("pick", 0, ""))
+    monkeypatch.setattr(pipeline, "_upload_and_publish_reel", lambda *a, **kw: ("ig_1", "cont_1", True, "https://instagram.com/reel/1"))
+
+    # Case A: dry_run=True + music mode returns "none" -> skips song search, renders silent MP4
+    render_calls.clear()
+    video_captions.clear()
+    cand_calls.clear()
+    fallback_audio_calls.clear()
+    monkeypatch.setattr(pipeline, "request_telegram_music_mode_selection", lambda *a, **kw: ("pick", "none"))
+    res_a = pipeline.run_reel_pipeline(settings, db, dry_run=True, mock=False, interactive_telegram=True)
+    assert res_a["status"] == "DRY_RUN"
+    assert res_a["no_music"] is True
+    assert res_a["audio_id"] == "silent:none"
+    assert cand_calls == []
+    assert fallback_audio_calls == []
+    assert render_calls[-1] == {"audio_path": None, "use_silent_audio": True}
+    assert "Silent Reel" in video_captions[-1] and "Instagram" in video_captions[-1]
+
+    # Case B: dry_run=True + music mode returns "add" -> runs normal song picker & bakes music
+    render_calls.clear()
+    video_captions.clear()
+    cand_calls.clear()
+    monkeypatch.setattr(pipeline, "request_telegram_music_mode_selection", lambda *a, **kw: ("pick", "add"))
+    res_b = pipeline.run_reel_pipeline(settings, db, dry_run=True, mock=False, interactive_telegram=True)
+    assert res_b["status"] == "DRY_RUN"
+    assert res_b["no_music"] is False
+    assert res_b["audio_id"] == "song_1"
+    assert len(cand_calls) == 1
+    assert render_calls[-1] == {"audio_path": dummy_mp3, "use_silent_audio": False}
+
+    # Case C: dry_run=False (Direct Upload to Instagram) -> NEVER asks music mode question, adds music normally
+    music_picker_calls.clear()
+    cand_calls.clear()
+    monkeypatch.setattr(
+        pipeline,
+        "request_telegram_music_mode_selection",
+        lambda *a, **kw: music_picker_calls.append({}) or ("pick", "none"),
+    )
+    res_c = pipeline.run_reel_pipeline(settings, db, dry_run=False, mock=False, interactive_telegram=True)
+    assert res_c["status"] == "PUBLISHED"
+    assert music_picker_calls == []
+    assert len(cand_calls) == 1
+
+    # Case D: Cancel at music_mode prompt -> early clean exit
+    monkeypatch.setattr(pipeline, "request_telegram_music_mode_selection", lambda *a, **kw: ("cancel", "none"))
+    res_d = pipeline.run_reel_pipeline(settings, db, dry_run=True, mock=False, interactive_telegram=True)
+    assert res_d["status"] == "CANCELLED"
+    assert res_d["stage"] == "music_mode"
+
+    # Case E: CLI --no-music (dry_run=True, interactive_telegram=False, no_music=True) -> silent without prompts
+    music_picker_calls.clear()
+    render_calls.clear()
+    fallback_audio_calls.clear()
+    monkeypatch.setattr(
+        pipeline,
+        "request_telegram_music_mode_selection",
+        lambda *a, **kw: music_picker_calls.append({}) or ("pick", "add"),
+    )
+    res_e = pipeline.run_reel_pipeline(
+        settings,
+        db,
+        pillar="peace",
+        dry_run=True,
+        mock=False,
+        interactive_telegram=False,
+        no_music=True,
+    )
+    assert res_e["status"] == "DRY_RUN"
+    assert res_e["no_music"] is True
+    assert res_e["audio_id"] == "silent:none"
+    assert music_picker_calls == []
+    assert fallback_audio_calls == []
+    assert render_calls[-1] == {"audio_path": None, "use_silent_audio": True}
 
 
 

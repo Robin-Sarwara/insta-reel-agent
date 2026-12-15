@@ -511,7 +511,7 @@ def request_telegram_song_selection(
                         "chat_id": settings.telegram_chat_id,
                         "text": header_msg,
                         "reply_markup": {
-                            "keyboard": [[{"text": "🎧 Open IG Song Browser", "web_app": {"url": webapp_url}}]],
+                            "keyboard": [[{"text": "🎧 Open Song Browser (All Music)", "web_app": {"url": webapp_url}}]],
                             "resize_keyboard": True,
                             "one_time_keyboard": True,
                         },
@@ -529,7 +529,16 @@ def request_telegram_song_selection(
         for idx, (track, analysis, preview_path) in enumerate(options, start=1):
             start_s = round(track.start_sec, 1)
             end_s = round(start_s + clip_duration_sec, 1)
-            badge = " ✨ Native IG Audio Tag" if track.start_sec <= 2.5 else ""
+            if track.source == "ig_audio" and track.start_sec <= 2.5:
+                badge = " ✨ Native IG Audio Tag"
+            elif track.source == "ig_audio":
+                badge = " 🎵 IG Audio"
+            elif track.source == "itunes":
+                badge = " 🍎 Apple Music"
+            elif track.source == "deezer":
+                badge = " 🎧 Deezer"
+            else:
+                badge = ""
             snippet = analysis.lyric_snippet.strip() or track.lyric_snippet.strip()
             snippet_line = f'🎵 "{snippet}"\n' if snippet else ""
             cap = (
@@ -566,7 +575,7 @@ def request_telegram_song_selection(
         prompt_msg = (
             f"Tap 1-{len(options)}"
             + (f", 🔄 {len(options)} More Songs" if round_num < max_rounds else "")
-            + (", tap 🎧 Open IG Song Browser below," if webapp_url else "")
+            + (", tap 🎧 Open Song Browser (All Music) below," if webapp_url else "")
             + " paste an Instagram audio link, type any song/artist name, OR attach an MP3 "
             + f"within {wait_label} (auto-picks #1 on timeout)."
         )
@@ -705,12 +714,12 @@ def request_telegram_song_selection(
                         except (ValueError, TypeError):
                             wa_payload = {}
                         wa_aid = str(wa_payload.get("audio_id") or "").strip()
-                        if wa_aid.isdigit():
+                        if wa_aid.isdigit() or wa_aid.startswith(("itunes_", "deezer_")):
                             wa_title = str(wa_payload.get("title") or wa_aid).strip()
                             wa_start = wa_payload.get("start_sec", -1)
                             _clear_keyboard()
                             _send_confirm(
-                                f"✅ Selected via IG Song Browser: {wa_title} — building your Reel!",
+                                f"✅ Selected via Song Browser: {wa_title} — building your Reel!",
                                 remove_kb=True,
                             )
                             return (
@@ -761,7 +770,7 @@ def request_telegram_song_selection(
                         return "more", 0, ""
                     elif 2 <= len(raw_text) <= 60 and not raw_text.startswith("/"):
                         _clear_keyboard()
-                        send_telegram_message(settings, f"🔍 Searching Instagram audio for '{raw_text}'...")
+                        send_telegram_message(settings, f"🔍 Searching IG + Apple Music + Deezer for '{raw_text}'...")
                         return "search", 0, raw_text
 
         _clear_keyboard()
@@ -1233,6 +1242,194 @@ def request_telegram_reel_type_selection(
         _clear_keyboard()
         send_telegram_message(settings, f"⏱️ No Reel type selected in {wait_label} — defaulting to {default_lbl}!")
         return "timeout", default_type
+
+
+MusicChoice = Literal["none", "add"]
+
+_MUSIC_MODE_OPTIONS: tuple[tuple[MusicChoice, str], ...] = (
+    ("none", "🔇 No Music (Add in IG App)"),
+    ("add", "🎵 Add Music (Pick Song)"),
+)
+
+_MUSIC_MODE_TEXT_ALIASES: dict[str, MusicChoice] = {
+    "no": "none",
+    "none": "none",
+    "no music": "none",
+    "nomusic": "none",
+    "silent": "none",
+    "mute": "none",
+    "muted": "none",
+    "skip": "none",
+    "without music": "none",
+    "1": "none",
+    "yes": "add",
+    "add": "add",
+    "music": "add",
+    "song": "add",
+    "songs": "add",
+    "add music": "add",
+    "with music": "add",
+    "2": "add",
+}
+
+
+def request_telegram_music_mode_selection(
+    settings: Settings,
+    *,
+    default_choice: MusicChoice = "none",
+    timeout_sec: int = 180,
+) -> tuple[Literal["pick", "cancel", "timeout"], MusicChoice]:
+    """Ask the user in Telegram Chat Only mode whether to add music or keep the Reel silent."""
+    if not settings.has_telegram:
+        return "timeout", default_choice
+
+    base_url = f"https://api.telegram.org/bot{settings.telegram_bot_token}"
+    pick_id = uuid.uuid4().hex[:8]
+    mins_label = max(1, round(timeout_sec / 60)) if timeout_sec >= 60 else f"{timeout_sec}s"
+    wait_label = f"{mins_label} min" if isinstance(mins_label, int) else mins_label
+    default_lbl = "No Music (Silent)" if default_choice == "none" else "Add Music"
+
+    msg_text = (
+        f"🔇 [{settings.account_key.upper()}] Telegram Chat Only — do you want music added to this Reel?\n\n"
+        f"Tap 🔇 No Music (Silent — add any official song inside the Instagram app) or 🎵 Add Music, "
+        f"or reply 'no' / 'music' within {wait_label} (defaults to {default_lbl})."
+    )
+    keyboard = [
+        [{"text": label, "callback_data": f"musmode:{pick_id}:{key}"}]
+        for key, label in _MUSIC_MODE_OPTIONS
+    ] + [[{"text": "❌ Cancel", "callback_data": f"muscancel:{pick_id}"}]]
+
+    def _confirm_msg(choice: MusicChoice) -> str:
+        if choice == "none":
+            return (
+                "🔇 No Music selected — rendering your silent Reel for Telegram now! "
+                "(You can add any official IG song directly in the Instagram app.)"
+            )
+        return "🎧 Music requested! Searching trending IG + Apple Music + Deezer songs & slicing previews..."
+
+    with httpx.Client(timeout=35.0) as client:
+        offset = 0
+        try:
+            drain = client.get(f"{base_url}/getUpdates", params={"timeout": 0, "limit": 100})
+            if drain.status_code == 200:
+                results = drain.json().get("result") or []
+                if results:
+                    offset = int(results[-1]["update_id"]) + 1
+        except Exception as exc:
+            logger.debug("Telegram music mode drain skipped: %s", exc)
+
+        sent_msg_id: int | None = None
+        try:
+            send_resp = client.post(
+                f"{base_url}/sendMessage",
+                json={
+                    "chat_id": settings.telegram_chat_id,
+                    "text": msg_text,
+                    "reply_markup": {"inline_keyboard": keyboard},
+                    "disable_web_page_preview": True,
+                },
+            )
+            if send_resp.status_code != 200:
+                logger.warning("Telegram music mode sendMessage returned %s: %s", send_resp.status_code, send_resp.text[:200])
+                return "timeout", default_choice
+            sent_msg_id = (send_resp.json().get("result") or {}).get("message_id")
+        except Exception as exc:
+            logger.warning("Telegram music mode sendMessage failed: %s", exc)
+            return "timeout", default_choice
+
+        def _clear_keyboard() -> None:
+            if sent_msg_id is None:
+                return
+            try:
+                client.post(
+                    f"{base_url}/editMessageReplyMarkup",
+                    json={
+                        "chat_id": settings.telegram_chat_id,
+                        "message_id": sent_msg_id,
+                        "reply_markup": {"inline_keyboard": []},
+                    },
+                )
+            except Exception:
+                pass
+
+        deadline = time.monotonic() + max(timeout_sec, 1)
+        target_chat = str(settings.telegram_chat_id).strip()
+        allowed = json.dumps(["message", "callback_query"])
+
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            poll_sec = min(20, max(1, int(remaining)))
+            try:
+                upd_resp = client.get(
+                    f"{base_url}/getUpdates",
+                    params={"offset": offset, "timeout": poll_sec, "allowed_updates": allowed},
+                )
+                if upd_resp.status_code != 200:
+                    time.sleep(min(2.0, max(0.1, deadline - time.monotonic())))
+                    continue
+                updates = upd_resp.json().get("result") or []
+            except Exception as exc:
+                logger.debug("Telegram music mode poll error: %s", exc)
+                time.sleep(min(2.0, max(0.1, deadline - time.monotonic())))
+                continue
+
+            for upd in updates:
+                offset = max(offset, int(upd["update_id"]) + 1)
+                cb = upd.get("callback_query")
+                if cb:
+                    cb_chat = str(((cb.get("message") or {}).get("chat") or {}).get("id") or (cb.get("from") or {}).get("id") or "")
+                    if cb_chat != target_chat:
+                        continue
+                    data = str(cb.get("data") or "")
+                    cb_id = str(cb.get("id") or "")
+                    if data.startswith(f"musmode:{pick_id}:"):
+                        key = data.split(":")[-1]
+                        if key in ("none", "add"):
+                            chosen_choice: MusicChoice = "none" if key == "none" else "add"
+                            toast = "No Music (Silent)!" if chosen_choice == "none" else "Add Music!"
+                            try:
+                                client.post(
+                                    f"{base_url}/answerCallbackQuery",
+                                    json={"callback_query_id": cb_id, "text": toast},
+                                )
+                            except Exception:
+                                pass
+                            _clear_keyboard()
+                            send_telegram_message(settings, _confirm_msg(chosen_choice))
+                            return "pick", chosen_choice
+                    elif data == f"muscancel:{pick_id}":
+                        try:
+                            client.post(
+                                f"{base_url}/answerCallbackQuery",
+                                json={"callback_query_id": cb_id, "text": "Cancelled!"},
+                            )
+                        except Exception:
+                            pass
+                        _clear_keyboard()
+                        send_telegram_message(settings, "🛑 Reel creation cancelled.")
+                        return "cancel", default_choice
+
+                msg = upd.get("message")
+                if msg:
+                    msg_chat = str((msg.get("chat") or {}).get("id") or "")
+                    if msg_chat != target_chat:
+                        continue
+                    raw_text = str(msg.get("text") or "").strip().lower()
+                    if raw_text in _CANCEL_TEXT_ALIASES:
+                        _clear_keyboard()
+                        send_telegram_message(settings, "🛑 Reel creation cancelled.")
+                        return "cancel", default_choice
+                    if raw_text in _MUSIC_MODE_TEXT_ALIASES:
+                        chosen_choice = _MUSIC_MODE_TEXT_ALIASES[raw_text]
+                        _clear_keyboard()
+                        send_telegram_message(settings, _confirm_msg(chosen_choice))
+                        return "pick", chosen_choice
+
+        _clear_keyboard()
+        send_telegram_message(settings, f"⏱️ No music option chosen in {wait_label} — defaulting to {default_lbl}!")
+        return "timeout", default_choice
 
 
 def request_telegram_lyrics_category_selection(

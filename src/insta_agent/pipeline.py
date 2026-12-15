@@ -18,6 +18,7 @@ from insta_agent.audio import (
     extract_synced_lyrics_from_audio,
     prepare_custom_local_audio,
     resolve_audio_track_by_id,
+    safe_audio_file_stem,
     select_audio_candidates,
     select_audio_track,
     slice_audio_preview_clip,
@@ -47,6 +48,7 @@ from insta_agent.notifier import (
     request_telegram_category_selection,
     request_telegram_language_selection,
     request_telegram_lyrics_category_selection,
+    request_telegram_music_mode_selection,
     request_telegram_quote_selection,
     request_telegram_reel_type_selection,
     request_telegram_song_selection,
@@ -117,7 +119,7 @@ def _upload_and_publish_reel(
             ig_media_id=media_id,
             is_trial=1 if published_as_trial else 0,
         )
-        if audio_source == "ig_audio" and audio_id:
+        if audio_source in {"ig_audio", "itunes", "deezer"} and audio_id:
             db.mark_audio_used(audio_id)
         return media_id, container_id, published_as_trial, permalink
     finally:
@@ -319,6 +321,7 @@ def run_reel_pipeline(
     lyrics_mood: Pillar | None = None,
     interactive_telegram: bool | None = None,
     approval_timeout_sec: int | None = None,
+    no_music: bool | None = None,
 ) -> dict[str, object]:
     """Execute Trend -> (Language/Type/Category/Lyrics) -> Quote/Song -> Visual -> Render -> (Publish)."""
     language: Language = quote_language or settings.account_key
@@ -349,6 +352,24 @@ def run_reel_pipeline(
     temp_root = settings.output_dir / "_tmp"
     temp_root.mkdir(parents=True, exist_ok=True)
     audio_track: AudioTrack | None = None
+
+    def _quote_next_note(*, custom: bool = False) -> str:
+        if no_music is True:
+            return "🔇 Rendering silent Reel (no music) for Telegram..."
+        if dry_run and not (music_query or "").strip() and no_music is None:
+            return "🔇 Asking if you want music added (Telegram Chat Only defaults to silent)..."
+        if custom:
+            return "Moving to song selection..."
+        has_picker = settings.enable_catalog_music or (
+            settings.enable_native_ig_audio
+            and settings.has_meta
+            and settings.meta_auth_mode == "facebook_login"
+        )
+        return (
+            "🎧 Searching trending IG + Apple Music + Deezer songs & slicing previews for you to listen..."
+            if has_picker
+            else "🎬 Matching song & rendering your Reel..."
+        )
 
     with ExitStack() as poll_stack:
         if use_picker:
@@ -409,7 +430,7 @@ def run_reel_pipeline(
                     db.record_taste_feedback(custom_cand.pillar, custom_cand.hook, custom_cand.payoff, liked=True)
                     send_telegram_message(
                         settings,
-                        f"✅ Custom quote ready [{custom_cand.pillar}]! Moving to song selection...",
+                        f"✅ Custom quote ready [{custom_cand.pillar}]! {_quote_next_note(custom=True)}",
                     )
                 elif cat_val == "lyrics":
                     is_lyrics_mode = True
@@ -489,7 +510,7 @@ def run_reel_pipeline(
                             db.record_taste_feedback(custom_cand.pillar, custom_cand.hook, custom_cand.payoff, liked=True)
                             send_telegram_message(
                                 settings,
-                                f"✅ Custom quote ready [{custom_cand.pillar}]! Moving to song selection...",
+                                f"✅ Custom quote ready [{custom_cand.pillar}]! {_quote_next_note(custom=True)}",
                             )
                             break
                         picked_idx = int(picked_val) if isinstance(picked_val, int) else 0
@@ -498,19 +519,9 @@ def run_reel_pipeline(
                         if action == "pick":
                             picked_cand = chosen_pair[0]
                             db.record_taste_feedback(picked_cand.pillar, picked_cand.hook, picked_cand.payoff, liked=True)
-                            has_ig_song_picker = (
-                                settings.enable_native_ig_audio
-                                and settings.has_meta
-                                and settings.meta_auth_mode == "facebook_login"
-                            )
-                            status_note = (
-                                "🎧 Searching top trending IG songs & slicing previews for you to listen..."
-                                if has_ig_song_picker
-                                else "🎬 Matching song & rendering your Reel..."
-                            )
                             send_telegram_message(
                                 settings,
-                                f"✅ Picked #{safe_idx + 1} [{picked_cand.pillar}]! {status_note}",
+                                f"✅ Picked #{safe_idx + 1} [{picked_cand.pillar}]! {_quote_next_note(custom=False)}",
                             )
                         break
                 assert chosen_pair is not None
@@ -582,13 +593,49 @@ def run_reel_pipeline(
         song_pick_count = 5 if is_lyrics_mode else 3
         lyrics_song_mood = active_lyrics_mood if is_lyrics_mode else None
 
+        skip_music = False
+        if not is_lyrics_mode:
+            if no_music is True:
+                skip_music = True
+            elif dry_run and use_picker and (no_music is None) and (not effective_music_query):
+                mm_timeout = min(
+                    approval_timeout_sec
+                    if approval_timeout_sec is not None
+                    else settings.telegram_category_timeout_sec,
+                    settings.telegram_category_timeout_sec,
+                )
+                _mm_act, picked_mm = request_telegram_music_mode_selection(
+                    settings,
+                    default_choice="none",
+                    timeout_sec=mm_timeout,
+                )
+                if _mm_act == "cancel":
+                    return _cancelled_result(settings, language, "music_mode")
+                skip_music = picked_mm == "none"
+
+        if skip_music:
+            audio_track = AudioTrack(
+                audio_id="silent:none",
+                source="synthetic",
+                title="No Music (Silent — Add in IG App)",
+                artist="",
+                duration_ms=int(round(reel_duration * 1000)),
+                mood_tags=[chosen_pillar, "silent"],
+                local_path=None,
+            )
+
+        has_song_picker = settings.enable_catalog_music or (
+            settings.enable_native_ig_audio
+            and settings.has_meta
+            and settings.meta_auth_mode == "facebook_login"
+        )
+
         if (
             direct_ig_audio_id
             and use_picker
             and not mock
-            and settings.enable_native_ig_audio
-            and settings.has_meta
-            and settings.meta_auth_mode == "facebook_login"
+            and not skip_music
+            and has_song_picker
         ):
             resolved = resolve_audio_track_by_id(
                 settings,
@@ -623,9 +670,7 @@ def run_reel_pipeline(
             audio_track is None
             and use_picker
             and not mock
-            and settings.enable_native_ig_audio
-            and settings.has_meta
-            and settings.meta_auth_mode == "facebook_login"
+            and has_song_picker
         ):
             audio_max_rounds = max(1, settings.telegram_audio_max_rounds)
             audio_timeout = min(
@@ -664,7 +709,7 @@ def run_reel_pipeline(
                 if not cands and active_override:
                     send_telegram_message(
                         settings,
-                        f"⚠️ No downloadable IG audio found for '{active_override}'. Showing trending picks instead...",
+                        f"⚠️ No downloadable song found for '{active_override}'. Showing trending picks instead...",
                     )
                     active_override = ""
                     continue
@@ -677,7 +722,7 @@ def run_reel_pipeline(
                     if track.local_path:
                         preview_path = slice_audio_preview_clip(
                             Path(track.local_path),
-                            temp_root / f"preview_{track.audio_id}_r{round_num}_s{search_hops}.mp3",
+                            temp_root / f"preview_{safe_audio_file_stem(track.audio_id)}_r{round_num}_s{search_hops}.mp3",
                             start_sec=track.start_sec,
                             duration_sec=reel_duration,
                             settings=settings,
@@ -733,12 +778,12 @@ def run_reel_pipeline(
                         )
                         send_telegram_message(
                             settings,
-                            f"🎬 Using IG Song: {audio_track.title} (from {audio_track.start_sec:.1f}s) — rendering your Reel now!",
+                            f"🎬 Using Song: {audio_track.title} (from {audio_track.start_sec:.1f}s) — rendering your Reel now!",
                         )
                         break
                     send_telegram_message(
                         settings,
-                        "⚠️ Couldn't fetch stream for that Instagram audio ID (it may be region/copyright locked). Pick another song or search below.",
+                        "⚠️ Couldn't fetch stream for that audio ID (it may be region/copyright locked). Pick another song or search below.",
                     )
                     search_hops += 1
                     continue
@@ -899,7 +944,7 @@ def run_reel_pipeline(
             clip_count=clip_count,
             orientation=visual_orient,
             quote_text=visual_quote_text,
-            audio_mood=f"{audio_track.title} ({candidate.audio_mood})",
+            audio_mood=(candidate.audio_mood if skip_music else f"{audio_track.title} ({candidate.audio_mood})"),
         )
         if visual_asset.clip_ids:
             db.record_reel_visual_clips(reel_id, visual_asset.clip_ids)
@@ -920,8 +965,8 @@ def run_reel_pipeline(
             payoff=candidate.payoff,
             output_video_path=video_path,
             output_cover_path=cover_path,
-            audio_path=Path(audio_track.local_path) if audio_track.local_path else None,
-            use_silent_audio=use_native_ig_audio,
+            audio_path=(None if skip_music else (Path(audio_track.local_path) if audio_track.local_path else None)),
+            use_silent_audio=(use_native_ig_audio or skip_music),
             audio_start_sec=audio_track.start_sec,
             duration_sec=reel_duration,
             style_preset=candidate.style_preset,
@@ -964,6 +1009,7 @@ def run_reel_pipeline(
             "critic_score": critic_score.model_dump(),
             "mp4_info": mp4_info,
             "dry_run": dry_run,
+            "no_music": skip_music,
             "mock": mock,
         }
         meta_path.write_text(json.dumps(meta_payload, indent=2), encoding="utf-8")
@@ -979,10 +1025,13 @@ def run_reel_pipeline(
 
         if dry_run:
             if settings.has_telegram:
+                dry_caption = f"[DRY-RUN #{reel_id} | {chosen_pillar} | {chosen_template} | {candidate.style_preset}]\n{candidate.hook}\n{candidate.payoff}".strip()
+                if skip_music:
+                    dry_caption += "\n\n🔇 Silent Reel (no music) — open Instagram & attach any official IG song directly in the app!"
                 send_telegram_video(
                     settings,
                     video_path,
-                    caption=f"[DRY-RUN #{reel_id} | {chosen_pillar} | {chosen_template} | {candidate.style_preset}]\n{candidate.hook}\n{candidate.payoff}".strip(),
+                    caption=dry_caption,
                 )
             return {
                 "reel_id": reel_id,
@@ -995,6 +1044,7 @@ def run_reel_pipeline(
                 "visual_kind": visual_asset.kind,
                 "visual_source": visual_asset.source,
                 "has_voice": False,
+                "no_music": skip_music,
                 "hook": candidate.hook,
                 "payoff": candidate.payoff,
                 "critic_score": critic_score.overall_score,

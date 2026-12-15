@@ -265,6 +265,8 @@ class Settings(BaseSettings):
 
     # Publishing flags
     enable_native_ig_audio: bool = True
+    enable_catalog_music: bool = True
+    itunes_country: str = "IN"
     enable_trial_reels: bool = True
     trial_graduation_strategy: Literal["SS_PERFORMANCE", "MANUAL"] = "SS_PERFORMANCE"
 

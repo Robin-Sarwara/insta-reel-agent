@@ -114,6 +114,11 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Optional duration override in seconds (e.g. 6.8)",
     )
     p_dry.add_argument("--mock", action="store_true", help="Run fully offline with procedural visuals & mock LLM")
+    p_dry.add_argument(
+        "--no-music",
+        action="store_true",
+        help="Render a silent Reel without music (add any official song in the Instagram app)",
+    )
     _add_telegram_pick_args(p_dry)
 
     p_pub = sub.add_parser("publish", help="Generate, render, upload to R2, and publish to Instagram")
@@ -232,7 +237,12 @@ def _cmd_status(account: str = "en") -> int:
     env_table.add_column("Status", style="green")
     env_table.add_row("Account DB", str(settings.db_path))
     env_table.add_row("Gemini API", "Configured" if settings.has_gemini else "Not set (--mock ready)")
-    env_table.add_row("Audio Mode", "Instagram Music (/ig_audio, no AI voice)")
+    env_table.add_row(
+        "Audio Mode",
+        "Hybrid Music (IG /ig_audio + Apple Music + Deezer)"
+        if settings.enable_catalog_music
+        else "Instagram Music (/ig_audio, no AI voice)",
+    )
     env_table.add_row("Visual Provider", settings.visual_provider)
     cf_used = db.get_daily_usage("cloudflare_flux")
     env_table.add_row(
@@ -251,6 +261,15 @@ def _cmd_status(account: str = "en") -> int:
         env_table.add_row("FFmpeg", ffmpeg_path)
     except Exception as exc:
         env_table.add_row("FFmpeg", f"Unavailable: {exc}")
+    try:
+        import onnxruntime as ort  # type: ignore[import-not-found]
+
+        env_table.add_row("MMS-300M Aligner", f"Ready (onnxruntime {ort.__version__})")
+    except ImportError:
+        env_table.add_row(
+            "MMS-300M Aligner",
+            "Gemini Audio-Timing Fallback (install onnxruntime on Python 3.12 for MMS-300M)",
+        )
     console.print(env_table)
 
     weights = db.get_pillar_weights()
@@ -324,6 +343,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             lyrics_mood=args.lyrics_mood,
             interactive_telegram=_resolve_telegram_pick(args),
             approval_timeout_sec=args.pick_timeout,
+            no_music=(True if args.no_music else None),
         )
         if result.get("status") == "CANCELLED":
             console.print("[bold yellow]Reel creation cancelled by user.[/bold yellow]")
@@ -349,6 +369,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             lyrics_mood=args.lyrics_mood,
             interactive_telegram=_resolve_telegram_pick(args),
             approval_timeout_sec=args.pick_timeout,
+            no_music=(True if args.no_music else None),
         )
         if result.get("status") == "CANCELLED":
             console.print("[bold yellow]Reel creation cancelled by user.[/bold yellow]")
@@ -449,6 +470,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             quote_language=args.language,
             interactive_telegram=_resolve_telegram_pick(args),
             approval_timeout_sec=args.pick_timeout,
+            no_music=(True if args.no_music else None),
         )
         if result.get("status") == "CANCELLED":
             console.print("[bold yellow]Reel creation cancelled by user.[/bold yellow]")
