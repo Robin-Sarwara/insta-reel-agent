@@ -1339,6 +1339,151 @@ def test_cli_dispatch_publish_dry_run_and_run_slot(monkeypatch, tmp_path: Path) 
     assert "no_music" not in calls[-1]
 
 
+def test_english_language_gate_and_reroll_isolation(monkeypatch, tmp_path: Path) -> None:
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+
+    from insta_agent import ideation, pipeline
+    from insta_agent.models import CandidateBatch, CriticEvaluation, TrendBrief
+    from insta_agent.trends import build_daily_trend_brief as _real_trend_brief
+
+    # 1. Hinglish detection distinguishes Hinglish vs pure English
+    assert ideation.is_hinglish_text("Jab tum faltu ki baaton pe dhyan dena chhod dete ho") is True
+    assert ideation.is_hinglish_text("Mera sabr ab notice period pe hai.") is True
+    assert ideation.is_hinglish_text("Dil ki baat.") is True
+    assert ideation.is_hinglish_text("Quietly outgrowing the things that used to drain you.") is False
+    assert ideation.is_hinglish_text("Evening chai and quiet skies.") is False
+    assert ideation.is_hinglish_text("Not sad per se, just protecting my peace.") is False
+
+    # 2. validate_candidate rejects Hinglish & Devanagari when language='en'
+    hi_cand = _make_candidate(
+        pillar="peace",
+        hook="Sab kuch chhod ke sukoon dhoondhne nikle hain.",
+        payoff="",
+    )
+    ok_hi_on_en, reason_hi = validate_candidate(hi_cand, [], language="en")
+    assert ok_hi_on_en is False and reason_hi and "pure English" in reason_hi
+
+    dev_cand = _make_candidate(pillar="peace", hook="मन की शांति सबसे जरूरी है।", payoff="")
+    ok_dev, _ = validate_candidate(dev_cand, [], language="en")
+    assert ok_dev is False
+
+    en_cand = _make_candidate(
+        pillar="peace",
+        hook="Peace begins the moment you stop rehearsing old arguments.",
+        payoff="",
+    )
+    assert validate_candidate(en_cand, [], language="en") == (True, None)
+
+    # 3. DB seeded with Hinglish winners/likes/history must NOT leak into English Round-2 prompt,
+    #    and any Hinglish drafts returned by Gemini are deterministically filtered out.
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        output_dir=tmp_path / "out",
+        gemini_api_key="fake_gem_key",
+        enable_google_search_quotes=False,
+        telegram_bot_token="123:fake",
+        telegram_chat_id="999",
+        telegram_webhook_url="",
+        telegram_webhook_secret="",
+    )
+    db = Database(settings.for_account("hi").db_path)
+    db.record_taste_feedback("peace", "Shaam ki hawa aur zero drama.", "Dil khush hai.", liked=True)
+    db.record_taste_feedback("relatable", "Protecting my peace quietly.", "", liked=False)
+
+    brief = TrendBrief(
+        date="2026-12-16",
+        trending_themes=["slow living"],
+        winning_hook_patterns=["quiet contrast"],
+        recommended_visual_vibes=["sunlit lake"],
+        audio_picks=[],
+    )
+
+    captured_prompts: list[str] = []
+
+    class _FakeModels:
+        def generate_content(self, *, model: str, contents: str, config=None):
+            captured_prompts.append(contents)
+            if config is not None and getattr(config, "response_schema", None) is CandidateBatch:
+                batch = CandidateBatch(
+                    candidates=[
+                        _make_candidate(
+                            pillar="peace",
+                            hook="Aajkal asli khushi sirf shaanti mein milti hai.",
+                            payoff="Dil ko sukoon milta hai.",
+                        ),
+                        _make_candidate(
+                            pillar="peace",
+                            hook="Slow mornings beat rushed success every single time.",
+                            payoff="",
+                        ),
+                        _make_candidate(
+                            pillar="relatable",
+                            hook="Half of healing is enjoying your own quiet company.",
+                            payoff="",
+                        ),
+                    ]
+                )
+                return SimpleNamespace(text=batch.model_dump_json())
+            ev = CriticEvaluation(
+                scores=[
+                    CriticScore_for_test(0, 9.0),
+                    CriticScore_for_test(1, 8.9),
+                ],
+                best_index=0,
+                passed=True,
+            )
+            return SimpleNamespace(text=ev.model_dump_json())
+
+    monkeypatch.setattr(ideation.genai, "Client", lambda api_key="": SimpleNamespace(models=_FakeModels()))
+
+    _ctx, ranked = ideation.generate_ranked_candidates(
+        settings,
+        db,
+        pillar=None,
+        trend_brief=brief,
+        language="en",
+        mock=False,
+        num_candidates=10,
+        extra_excluded_quotes=[("Old English hook", "")],
+    )
+    assert captured_prompts, "expected Gemini ideation call"
+    ideation_prompt = captured_prompts[0]
+    assert "everyday Hinglish" not in ideation_prompt
+    assert "Shaam ki hawa" not in ideation_prompt
+    assert "100% PURE ENGLISH ONLY" in ideation_prompt
+    assert len(ranked) == 2
+    assert all(not ideation.is_hinglish_text(c.hook) for c, _ in ranked)
+
+    # 4. Pipeline reroll ("more") resets google_quotes_context to None & keeps language='en'
+    seen_calls: list[tuple[str, str | None]] = []
+
+    @contextmanager
+    def _fake_poll_session(cfg):
+        yield
+
+    monkeypatch.setattr(pipeline, "telegram_polling_session", _fake_poll_session)
+    monkeypatch.setattr(pipeline, "build_daily_trend_brief", lambda cfg, _db, mock=False: _real_trend_brief(cfg, _db, mock=True))
+    monkeypatch.setattr(pipeline, "request_telegram_language_selection", lambda *a, **kw: ("pick", "en"))
+    monkeypatch.setattr(pipeline, "request_telegram_reel_type_selection", lambda *a, **kw: ("pick", "quotes"))
+    monkeypatch.setattr(pipeline, "request_telegram_category_selection", lambda *a, **kw: ("pick", "peace"))
+
+    def _fake_ranked(cfg, _db, **kw):
+        seen_calls.append((kw["language"], kw.get("google_quotes_context")))
+        c = _make_candidate(pillar="peace", hook=f"English peace round {len(seen_calls)}", payoff="")
+        return f"ctx_round_{len(seen_calls)}", [(c, CriticScore_for_test(0, 9.1))]
+
+    monkeypatch.setattr(pipeline, "generate_ranked_candidates", _fake_ranked)
+    actions = iter([("more", 0), ("cancel", 0)])
+    monkeypatch.setattr(pipeline, "request_telegram_quote_selection", lambda *a, **kw: next(actions))
+    monkeypatch.setattr(pipeline, "send_telegram_message", lambda *a, **kw: True)
+
+    res = pipeline.run_reel_pipeline(settings, db, dry_run=True, mock=False, interactive_telegram=True)
+    assert res["status"] == "CANCELLED"
+    assert res["language"] == "en"
+    assert seen_calls == [("en", None), ("en", None)]
+
+
 
 def CriticScore_for_test(idx: int, score: float):
     from insta_agent.models import CriticScore

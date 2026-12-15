@@ -80,6 +80,48 @@ ARCHAIC_URDU_WORDS = (
 
 DEVANAGARI_RE = re.compile(r"[\u0900-\u097F]")
 
+_HINGLISH_STRONG_TOKENS: frozenset[str] = frozenset({
+    "hai", "hain", "nahi", "nahin", "kya", "kyun", "kyunki", "mein", "tera", "teri", "tere",
+    "mera", "meri", "mere", "tum", "tumhe", "tumhara", "tumhari", "aap", "aapka", "aapki",
+    "humara", "humari", "woh", "yeh", "kuch", "abhi", "kabhi", "hamesha", "sirf", "lekin",
+    "magar", "phir", "bahut", "thoda", "zyada", "karo", "karna", "karte", "karti", "kiya",
+    "hota", "hoti", "hote", "hua", "hui", "gaya", "gayi", "raha", "rahi", "rahe", "chahiye",
+    "sakte", "lagta", "lagti", "milta", "milti", "jaata", "jaati", "jaate", "aata", "aati",
+    "rehta", "rehti", "samajh", "kehte", "dekho", "chhod", "chhoda", "chhodna", "dhyan",
+    "baat", "baatein", "baaton", "zindagi", "dil", "sukoon", "yaad", "yaadein", "khushi",
+    "dosti", "pyar", "pyaar", "ishq", "mohabbat", "dard", "khamoshi", "waqt", "kismat",
+    "apna", "apni", "apne", "logon", "insaan", "duniya", "khud", "dimag", "dimagh",
+    "shanti", "azaad", "faltu", "khamakha", "bharosa", "rishta", "rishte", "neend", "raat",
+    "shaam", "subah", "pahad", "pahadon", "safar", "manzil", "sabr", "bachpan", "aankhon",
+    "zubaan", "jazbaat", "ehsaas", "lamhe", "lamhat", "khwahish", "tanha", "akele", "akela",
+    "bina", "saath", "paas", "agar", "kisi", "koi", "kaun", "kahan", "jahan", "waise",
+    "jaise", "kaise", "kitna", "itna", "utna", "aajkal", "badal", "badalte", "chup",
+    "chupchap", "akeli", "dhoop", "baarish", "sapne", "sapna", "deta", "deti", "dete",
+    "leta", "leti", "rakho", "rakhna", "bhejo",
+})
+
+_HINGLISH_LIGHT_TOKENS: frozenset[str] = frozenset({
+    "ka", "ki", "ke", "ko", "se", "ne", "pe", "toh", "bhi", "aur",
+    "jab", "tab", "sab", "tak", "log", "par", "hum", "har", "kal", "din",
+})
+
+
+def is_hinglish_text(text: str) -> bool:
+    """Return True when text contains Devanagari or recognizable Hinglish phrasing."""
+    if DEVANAGARI_RE.search(text or ""):
+        return True
+    tokens = re.findall(r"[a-z]+", (text or "").lower())
+    strong = sum(1 for t in tokens if t in _HINGLISH_STRONG_TOKENS)
+    light = sum(1 for t in tokens if t in _HINGLISH_LIGHT_TOKENS)
+    return strong >= 2 or (strong >= 1 and (strong + light) >= 2)
+
+
+def _matches_language(text: str, language: Language) -> bool:
+    """Return True when text matches the requested output language ('en' vs 'hi')."""
+    if language == "hi":
+        return is_hinglish_text(text)
+    return not is_hinglish_text(text)
+
 MOCK_CANDIDATES: dict[Pillar, list[QuoteCandidate]] = {
     "motivational": [
         QuoteCandidate(
@@ -570,6 +612,11 @@ def validate_candidate(
         archaic = [w for w in ARCHAIC_URDU_WORDS if w in lower_tokens]
         if archaic:
             return False, f"Contains stiff archaic word(s) {archaic}; use simple everyday Hinglish."
+    else:
+        if DEVANAGARI_RE.search(f"{hook} {payoff}"):
+            return False, "English quotes must be written in English only (no Devanagari)."
+        if is_hinglish_text(f"{hook} {payoff}"):
+            return False, "English quotes must be 100% pure English — found Hindi/Hinglish words."
 
     combined = f"{hook} {payoff}".strip()
     cliche = contains_banned_cliche(combined)
@@ -620,7 +667,11 @@ def _search_google_quotes(
 ) -> str:
     """Use Gemini Google Search Grounding to fetch famous, relatable real-world quotes."""
     client = genai.Client(api_key=settings.gemini_api_key)
-    recent_list = [h.replace("\n", " ") for h, _ in past_quotes[:20]]
+    recent_list = [
+        h.replace("\n", " ")
+        for h, p in past_quotes
+        if _matches_language(f"{h} {p}", language)
+    ][:20]
 
     if language == "hi":
         pillar_focus_map = {
@@ -769,8 +820,16 @@ def generate_ranked_candidates(
     past_quotes = db.get_last_quotes(limit=50)
     if extra_excluded_quotes:
         past_quotes = [*extra_excluded_quotes, *past_quotes]
-    top_winners = db.get_top_winning_quotes(min_reach=50, limit=5)
-    taste_profile = db.get_taste_profile(pillar=pillar, liked_limit=8, disliked_limit=5)
+    top_winners = [
+        w
+        for w in db.get_top_winning_quotes(min_reach=50, limit=5)
+        if _matches_language(f"{w.get('hook', '')} {w.get('payoff', '')}", language)
+    ]
+    raw_taste = db.get_taste_profile(pillar=pillar, liked_limit=8, disliked_limit=5)
+    taste_profile = {
+        "liked": [x for x in raw_taste.get("liked", []) if _matches_language(x, language)],
+        "disliked": [x for x in raw_taste.get("disliked", []) if _matches_language(x, language)],
+    }
     pillar_weights = db.get_pillar_weights()
     recent_styles, recent_templates = db.get_recent_styles_and_templates(limit=4)
 
@@ -914,7 +973,11 @@ def generate_winning_quote(
 ) -> tuple[QuoteCandidate, CriticScore]:
     """Retrieve famous quotes via Google Search Grounding, select & critique, return winner."""
     past_quotes = db.get_last_quotes(limit=50)
-    top_winners = db.get_top_winning_quotes(min_reach=50, limit=5)
+    top_winners = [
+        w
+        for w in db.get_top_winning_quotes(min_reach=50, limit=5)
+        if _matches_language(f"{w.get('hook', '')} {w.get('payoff', '')}", language)
+    ]
     pillar_weights = db.get_pillar_weights()
     prior_feedback = ""
     best_fallback: tuple[QuoteCandidate, CriticScore] | None = None
@@ -1048,7 +1111,11 @@ def _call_gemini_ideation(
         "visual_tone": "sunlit mountain waterfall, golden ocean sunset, green valley fog, cozy twilight rooftop, starry night sky, peaceful lake reflection",
         "audio_mood": "uplifting serene indie acoustic or soulful vocal",
     }
-    recent_lines = [f"- {h.replace(chr(10), ' ')} {p}" for h, p in past_quotes[:25]]
+    recent_lines = [
+        f"- {h.replace(chr(10), ' ')} {p}"
+        for h, p in past_quotes
+        if _matches_language(f"{h} {p}", language)
+    ][:25]
     winner_lines = [
         (
             f"- [{w['pillar']}] {w['hook']} {w['payoff']} "
@@ -1057,8 +1124,13 @@ def _call_gemini_ideation(
             f"reach={w.get('reach', 0)}, song={w.get('audio_title') or 'n/a'})"
         )
         for w in top_winners
+        if _matches_language(f"{w.get('hook', '')} {w.get('payoff', '')}", language)
     ]
-    taste = taste_profile or {"liked": [], "disliked": []}
+    raw_taste = taste_profile or {"liked": [], "disliked": []}
+    taste = {
+        "liked": [x for x in raw_taste.get("liked", []) if _matches_language(x, language)],
+        "disliked": [x for x in raw_taste.get("disliked", []) if _matches_language(x, language)],
+    }
     taste_block = ""
     if taste.get("liked") or taste.get("disliked"):
         taste_block = (
@@ -1155,6 +1227,7 @@ def _call_gemini_ideation(
         lang_rules = (
             f"LANGUAGE & MODERN AESTHETIC VOICE: Write 'hook', optional 'payoff', and 'caption' in crisp, modern, aesthetic Instagram Reels English "
             f"(NEVER stiff book-report prose and NO '— Author Name' attributions in payoff!).\n"
+            f"- STRICT LANGUAGE RULE: Write 100% PURE ENGLISH ONLY — ZERO Hindi, ZERO Hinglish, ZERO Urdu words (never use words like 'hai', 'nahi', 'kya', 'dil', 'zindagi', 'sukoon', etc.)!\n"
             f"{category_mix_rule}"
             f"{format_mix_rule}\n"
             f"- KEEP IT MINIMAL & PUNCHY! Short Instagram-native phrasing like modern Reels pages (Format A = 20–95 chars; Format B hook = 12–70 chars & payoff = 20–105 chars).\n"
@@ -1170,11 +1243,12 @@ def _call_gemini_ideation(
         if prior_feedback
         else ""
     )
+    lang_desc = "everyday Hinglish" if language == "hi" else "modern English"
     google_block = (
         f"\nREAL QUOTES & FEELINGS RETRIEVED FROM GOOGLE SEARCH (draw inspiration or preserve strongest real truths — never generic AI platitudes):\n"
         f"{google_quotes_context}\n"
         if google_quotes_context
-        else f"\nCreate {num_candidates} fresh, original, deeply felt everyday Hinglish quotes directly from human insight (zero blog-copied clichés, zero filler).\n"
+        else f"\nCreate {num_candidates} fresh, original, deeply felt {lang_desc} quotes directly from human insight (zero blog-copied clichés, zero filler).\n"
     )
     audio_line = (
         f'\nSelected background track: "{audio_track.title}" by {audio_track.artist} (mood tags: {audio_track.mood_tags}).'
@@ -1256,6 +1330,7 @@ def _call_gemini_critic(
         )
     lang_note = (
         f"These quotes are for a viral Instagram Reels page ({'Hinglish in English letters only' if language == 'hi' else 'modern aesthetic English'}). "
+        "STRICT LANGUAGE CHECK: If a candidate is in the wrong language (e.g., Hinglish/Hindi when English was requested, or pure English when Hinglish was requested), score it <= 2.0 and set approved=false! "
         "CRITICAL: Every viewer must FEEL something in <1 second and want to Like, Save, or DM someone. "
         "Reward serene mind-peace, genuine happiness/warmth, uplifting travel/love, sharp sarcasm, witty '?' scroll-stoppers, and rapid '|' drops EQUALLY alongside deep emotional hits — NEVER penalize a peaceful or happy quote just for not being sad! "
         "For `relatable` & `peace` quotes, PENALIZE depressed heartbreak gloom! "

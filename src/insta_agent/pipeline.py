@@ -495,6 +495,7 @@ def run_reel_pipeline(
                             for c, _s in ranked:
                                 excluded.append((c.hook, c.payoff))
                                 db.record_taste_feedback(c.pillar, c.hook, c.payoff, liked=False)
+                            google_ctx = None
                             continue
                         if action == "custom" and isinstance(picked_val, str) and picked_val.strip():
                             custom_cand, custom_score = build_custom_quote_candidate(
