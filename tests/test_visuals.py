@@ -241,3 +241,92 @@ def test_download_video_url_rejects_html_response(tmp_path: Path) -> None:
     assert saved is None
     assert not (tmp_path / "clip.mp4").exists()
 
+
+def test_acquire_visual_asset_image_video_and_mix_modes(tmp_path: Path) -> None:
+    from insta_agent.visuals import acquire_visual_asset
+
+    cfg = Settings(
+        data_dir=tmp_path / "data",
+        output_dir=tmp_path / "out",
+        pixabay_api_key="px_key",
+        cloudflare_account_id="",
+        cloudflare_api_token="",
+        gemini_api_key="",
+    )
+
+    # 1. Single image and multi-image (mock)
+    a1 = acquire_visual_asset(
+        cfg,
+        prompt="quiet lake dawn",
+        pillar="peace",
+        style_preset="poetic_serif",
+        out_dir=tmp_path / "img1",
+        mock=True,
+        clip_count=1,
+        bg_mode="image",
+    )
+    assert a1.kind == "image"
+    assert len(a1.clip_paths) == 1
+    assert a1.clip_paths[0].exists()
+
+    a3 = acquire_visual_asset(
+        cfg,
+        prompt="quiet lake dawn",
+        pillar="peace",
+        style_preset="poetic_serif",
+        out_dir=tmp_path / "img3",
+        mock=True,
+        clip_count=3,
+        bg_mode="image",
+    )
+    assert a3.kind == "image"
+    assert len(a3.clip_paths) == 3
+    assert all(p.exists() for p in a3.clip_paths)
+    assert len({p.name for p in a3.clip_paths}) == 3
+
+    # 2. Mix mode interleaves video + image when video API is available
+    vid0 = tmp_path / "v0.mp4"
+    vid1 = tmp_path / "v1.mp4"
+    vid0.write_bytes(b"VID0")
+    vid1.write_bytes(b"VID1")
+
+    with patch(
+        "insta_agent.visuals.fetch_multiple_broll_videos",
+        return_value=([vid0, vid1], "pixabay_video", ["px:1", "px:2"]),
+    ):
+        amix = acquire_visual_asset(
+            cfg,
+            prompt="quiet lake dawn",
+            pillar="peace",
+            style_preset="poetic_serif",
+            out_dir=tmp_path / "mix3",
+            mock=False,
+            clip_count=3,
+            bg_mode="mix",
+        )
+    assert amix.kind == "mix"
+    assert len(amix.clip_paths) == 3
+    assert amix.clip_paths[0] == vid0
+    assert amix.clip_paths[1].suffix.lower() == ".png"
+    assert amix.clip_paths[2] == vid1
+
+    # 3. Forced video mode requests count=2 clips
+    with patch(
+        "insta_agent.visuals.fetch_multiple_broll_videos",
+        return_value=([vid0, vid1], "pixabay_video", ["px:1", "px:2"]),
+    ) as mock_fetch:
+        avid = acquire_visual_asset(
+            cfg,
+            prompt="quiet lake dawn",
+            pillar="peace",
+            style_preset="poetic_serif",
+            out_dir=tmp_path / "vid2",
+            mock=False,
+            clip_count=2,
+            bg_mode="video",
+        )
+    assert avid.kind == "video"
+    assert len(avid.clip_paths) == 2
+    assert mock_fetch.call_args.kwargs["count"] == 2
+
+

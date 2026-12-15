@@ -1308,18 +1308,23 @@ def _probe_audio_duration_sec(ffmpeg_exe: str, audio_path: Path) -> float:
     return int(h) * 3600 + int(m) * 60 + float(s)
 
 
+def _is_image_path(path: Path) -> bool:
+    return path.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}
+
+
 def _build_bg_stage(
     ffmpeg_exe: str,
     *,
     video_clips: list[Path],
     bg_2x_path: Path | None,
+    styled_image_map: dict[Path, Path] | None = None,
     target_w: int,
     target_h: int,
     stage_dur: float,
     start_input_idx: int,
     label: str,
 ) -> tuple[list[str], str, int, str]:
-    """Build normalized FFmpeg background inputs and filter string for 1+ video clips or static image."""
+    """Build normalized FFmpeg background inputs and filter string for 1+ video/image clips or static image."""
     out_label = f"{label}_bg"
     if video_clips:
         k = len(video_clips)
@@ -1327,16 +1332,29 @@ def _build_bg_stage(
         input_args: list[str] = []
         filter_parts: list[str] = []
         for idx, clip in enumerate(video_clips):
-            clip_dur = _probe_audio_duration_sec(ffmpeg_exe, clip)
-            seek_arg = ["-ss", "0.5"] if clip_dur > (seg_dur + 1.0) else []
             seg_t = round(seg_dur + 0.15, 3) if idx == k - 1 else seg_dur
-            input_args.extend(["-stream_loop", "-1", *seek_arg, "-t", f"{seg_t:.3f}", "-i", str(clip)])
             in_idx = start_input_idx + idx
-            filter_parts.append(
-                f"[{in_idx}:v]scale={target_w}:{target_h}:force_original_aspect_ratio=increase,"
-                f"crop={target_w}:{target_h},setsar=1,fps={REEL_FPS},"
-                f"eq=brightness=-0.04:contrast=1.08:saturation=1.06,vignette=PI/6.0,format=rgba[{label}_c{idx}];"
-            )
+            if _is_image_path(clip):
+                img_src = (styled_image_map or {}).get(clip, clip)
+                frames_cnt = max(1, int(round(seg_t * REEL_FPS)))
+                z_step = round(0.15 / frames_cnt, 6)
+                input_args.extend(["-i", str(img_src)])
+                filter_parts.append(
+                    f"[{in_idx}:v]zoompan=z='min(zoom+{z_step},1.15)':"
+                    f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
+                    f"d={frames_cnt}:s={target_w}x{target_h}:fps={REEL_FPS},"
+                    f"setsar=1,vignette=PI/5.5,trim=duration={seg_t:.3f},setpts=PTS-STARTPTS,format=rgba[{label}_c{idx}];"
+                )
+            else:
+                clip_dur = _probe_audio_duration_sec(ffmpeg_exe, clip)
+                seek_arg = ["-ss", "0.5"] if clip_dur > (seg_dur + 1.0) else []
+                input_args.extend(["-stream_loop", "-1", *seek_arg, "-t", f"{seg_t:.3f}", "-i", str(clip)])
+                filter_parts.append(
+                    f"[{in_idx}:v]scale={target_w}:{target_h}:force_original_aspect_ratio=increase,"
+                    f"crop={target_w}:{target_h},setsar=1,fps={REEL_FPS},"
+                    f"eq=brightness=-0.04:contrast=1.08:saturation=1.06,vignette=PI/6.0,"
+                    f"trim=duration={seg_t:.3f},setpts=PTS-STARTPTS,format=rgba[{label}_c{idx}];"
+                )
         if k > 1:
             concat_ins = "".join(f"[{label}_c{i}]" for i in range(k))
             filter_parts.append(
@@ -1407,6 +1425,8 @@ def render_reel_video(
     tmp.mkdir(parents=True, exist_ok=True)
 
     fade_out_start = round(max(resolved_duration - 0.9, 0.5), 2)
+    fade_in_start = min(fade_in_start, max(0.05, round(resolved_duration * 0.1, 2)))
+    reveal_payoff_st = min(2.80, round(resolved_duration * 0.42, 2))
     ffmpeg_exe = resolve_ffmpeg_exe(settings)
 
     # Determine whether black_drop or rapid_list can cleanly split across parts
@@ -1431,14 +1451,22 @@ def render_reel_video(
         else:
             active_template = "minimal_single"
 
-    # 1. Cover frame prep & background brightness/busyness sampling across up to 4 clips
+    # 1. Cover frame prep & background brightness/busyness sampling across up to 4 clips/images
     bg_2x_path: Path | None = None
+    styled_image_map: dict[Path, Path] = {}
     sample_frames: list[Path] = []
     if video_clips:
-        for ci, clip in enumerate(video_clips[:4]):
-            sf = tmp / f"sample_frame_{ci}.png"
-            _extract_video_cover_frame(ffmpeg_exe, clip, sf)
-            sample_frames.append(sf)
+        for ci, item in enumerate(video_clips):
+            if _is_image_path(item):
+                img_2x = tmp / f"bg_media_{ci}_2x.png"
+                _prepare_styled_background(item, img_2x, style_preset, upscale_2x=True)
+                styled_image_map[item] = img_2x
+                if len(sample_frames) < 4:
+                    sample_frames.append(item)
+            elif len(sample_frames) < 4:
+                sf = tmp / f"sample_frame_{ci}.png"
+                _extract_video_cover_frame(ffmpeg_exe, item, sf)
+                sample_frames.append(sf)
         cover_bg_src = sample_frames[0]
     else:
         assert background_path is not None
@@ -1483,8 +1511,8 @@ def render_reel_video(
     filter_parts: list[str] = []
 
     if active_template == "black_drop":
-        black_dur = 2.60
-        scene_dur = round(max(resolved_duration - black_dur, 4.0), 3)
+        black_dur = min(2.60, round(resolved_duration * 0.38, 2))
+        scene_dur = round(max(resolved_duration - black_dur, 1.5), 3)
         hook_overlay = tmp / "drop_hook_overlay.png"
         payoff_overlay = tmp / "drop_payoff_overlay.png"
         _render_black_drop_overlays(
@@ -1517,6 +1545,7 @@ def render_reel_video(
             ffmpeg_exe,
             video_clips=video_clips,
             bg_2x_path=bg_2x_path,
+            styled_image_map=styled_image_map,
             target_w=REEL_WIDTH,
             target_h=REEL_HEIGHT,
             stage_dur=scene_dur,
@@ -1534,8 +1563,8 @@ def render_reel_video(
             f"[part1][part2]concat=n=2:v=1:a=0,trim=duration={resolved_duration:.3f},setpts=PTS-STARTPTS,format=yuv420p[vout];"
         )
     elif active_template == "rapid_list":
-        black_dur = 2.50
-        scene_dur = round(max(resolved_duration - black_dur, 3.6), 3)
+        black_dur = min(2.50, round(resolved_duration * 0.36, 2))
+        scene_dur = round(max(resolved_duration - black_dur, 1.8), 3)
         hook_overlay, item_overlays = _render_rapid_list_overlays(
             settings,
             hook.strip(),
@@ -1568,6 +1597,7 @@ def render_reel_video(
                 ffmpeg_exe,
                 video_clips=clip_arg,
                 bg_2x_path=bg_2x_path,
+                styled_image_map=styled_image_map,
                 target_w=REEL_WIDTH,
                 target_h=REEL_HEIGHT,
                 stage_dur=i_dur,
@@ -1592,6 +1622,7 @@ def render_reel_video(
             ffmpeg_exe,
             video_clips=video_clips,
             bg_2x_path=bg_2x_path,
+            styled_image_map=styled_image_map,
             target_w=REEL_WIDTH,
             target_h=REEL_HEIGHT,
             stage_dur=resolved_duration,
@@ -1621,6 +1652,7 @@ def render_reel_video(
                 ffmpeg_exe,
                 video_clips=video_clips,
                 bg_2x_path=bg_2x_path,
+                styled_image_map=styled_image_map,
                 target_w=REEL_WIDTH,
                 target_h=680,
                 stage_dur=resolved_duration,
@@ -1639,6 +1671,7 @@ def render_reel_video(
                 ffmpeg_exe,
                 video_clips=video_clips,
                 bg_2x_path=bg_2x_path,
+                styled_image_map=styled_image_map,
                 target_w=REEL_WIDTH,
                 target_h=REEL_HEIGHT,
                 stage_dur=resolved_duration,
@@ -1683,7 +1716,7 @@ def render_reel_video(
             audio_idx = ov_idx + 2
             filter_parts.append(
                 f"[{ov_idx}:v]format=rgba,fade=t=in:st={fade_in_start}:d=0.40:alpha=1[qh];"
-                f"[{ov_idx + 1}:v]format=rgba,fade=t=in:st=2.80:d=0.45:alpha=1[qp];"
+                f"[{ov_idx + 1}:v]format=rgba,fade=t=in:st={reveal_payoff_st}:d=0.45:alpha=1[qp];"
                 f"[bg][qh]overlay=0:0:shortest=1[bg1];"
                 f"[bg1][qp]overlay=0:0:shortest=1,format=yuv420p[vout];"
             )

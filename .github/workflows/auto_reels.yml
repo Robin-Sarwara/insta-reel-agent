@@ -19,6 +19,7 @@ on:
           - test_telegram
           - on_demand_publish
           - on_demand_dry_run
+          - on_demand_editor
       account:
         description: 'Target account profile'
         required: true
@@ -134,10 +135,13 @@ jobs:
             on_demand_dry_run)
               python -m insta_agent dry-run --account "$ACCOUNT"
               ;;
+            on_demand_editor)
+              python -m insta_agent edit --account "$ACCOUNT"
+              ;;
           esac
 
       - name: Push updated SQLite DB to Cloudflare R2
-        if: always() && steps.resolve.outputs.action != 'test_telegram' && steps.resolve.outputs.action != 'on_demand_dry_run' && steps.resolve.outputs.action != 'dry_run_morning' && steps.pull_state.outcome == 'success'
+        if: always() && steps.resolve.outputs.action != 'test_telegram' && steps.resolve.outputs.action != 'on_demand_dry_run' && steps.resolve.outputs.action != 'dry_run_morning' && steps.resolve.outputs.action != 'on_demand_editor' && steps.pull_state.outcome == 'success'
         run: |
           python -m insta_agent sync-state --account "${{ steps.resolve.outputs.account }}" --direction push
 

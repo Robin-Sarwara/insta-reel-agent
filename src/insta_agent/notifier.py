@@ -8,10 +8,11 @@ import hashlib
 import hmac
 import json
 import logging
+import re
 import time
 import uuid
 from pathlib import Path
-from typing import Literal
+from typing import Callable, Literal, Sequence, TypeVar
 from urllib.parse import quote_plus
 
 import httpx
@@ -192,6 +193,42 @@ def build_audio_picker_webapp_url(
     )
 
 
+def _download_telegram_media_file(
+    client: httpx.Client,
+    base_url: str,
+    bot_token: str,
+    file_id: str,
+    out_path: Path,
+) -> tuple[Path | None, str | None]:
+    """Download a Telegram media/voice/audio file and return `(saved_path, error_code)`."""
+    try:
+        meta_resp = client.get(f"{base_url}/getFile", params={"file_id": file_id})
+        if meta_resp.status_code != 200:
+            desc = ""
+            try:
+                desc = str((meta_resp.json() or {}).get("description") or "").lower()
+            except Exception:
+                desc = meta_resp.text.lower()
+            if "too big" in desc:
+                return None, "too_big"
+            return None, f"http_{meta_resp.status_code}"
+        file_path = str(((meta_resp.json().get("result") or {}).get("file_path") or "")).strip()
+        if not file_path:
+            return None, "no_file_path"
+        dl_url = f"https://api.telegram.org/file/bot{bot_token}/{file_path.lstrip('/')}"
+        dl_resp = client.get(dl_url)
+        if dl_resp.status_code == 200 and len(dl_resp.content) > 256:
+            ext = Path(file_path).suffix or out_path.suffix
+            final_path = out_path.with_suffix(ext) if ext else out_path
+            final_path.parent.mkdir(parents=True, exist_ok=True)
+            final_path.write_bytes(dl_resp.content)
+            return final_path, None
+        return None, f"dl_status_{dl_resp.status_code}"
+    except Exception as exc:
+        logger.warning("Telegram media download failed (%s): %s", file_id, exc)
+        return None, "exception"
+
+
 def _download_telegram_file(
     client: httpx.Client,
     base_url: str,
@@ -200,24 +237,8 @@ def _download_telegram_file(
     out_path: Path,
 ) -> Path | None:
     """Resolve and download a user-uploaded Telegram audio/voice file to `out_path`."""
-    try:
-        meta_resp = client.get(f"{base_url}/getFile", params={"file_id": file_id})
-        if meta_resp.status_code != 200:
-            return None
-        file_path = str(((meta_resp.json().get("result") or {}).get("file_path") or "")).strip()
-        if not file_path:
-            return None
-        dl_url = f"https://api.telegram.org/file/bot{bot_token}/{file_path.lstrip('/')}"
-        dl_resp = client.get(dl_url)
-        if dl_resp.status_code == 200 and len(dl_resp.content) > 2000:
-            ext = Path(file_path).suffix or out_path.suffix or ".mp3"
-            final_path = out_path.with_suffix(ext)
-            final_path.parent.mkdir(parents=True, exist_ok=True)
-            final_path.write_bytes(dl_resp.content)
-            return final_path
-    except Exception as exc:
-        logger.warning("Telegram file download failed (%s): %s", file_id, exc)
-    return None
+    saved, _err = _download_telegram_media_file(client, base_url, bot_token, file_id, out_path)
+    return saved
 
 
 def send_telegram_video(settings: Settings, video_path: Path, caption: str = "") -> bool:
@@ -1432,6 +1453,399 @@ def request_telegram_music_mode_selection(
         return "timeout", default_choice
 
 
+_ChoiceT = TypeVar("_ChoiceT")
+
+
+def _run_telegram_choice_picker(
+    settings: Settings,
+    *,
+    pick_id: str,
+    msg_text: str,
+    keyboard: list[list[dict[str, str]]],
+    cancel_callback_data: str,
+    default_value: _ChoiceT,
+    timeout_msg: str,
+    on_callback: Callable[[str], tuple[_ChoiceT, str, str] | None],
+    on_text: Callable[[str], tuple[_ChoiceT, str] | None],
+    timeout_sec: int = 120,
+) -> tuple[Literal["pick", "cancel", "timeout"], _ChoiceT]:
+    """Shared inline-keyboard + text polling helper for simple Telegram selection steps."""
+    if not settings.has_telegram:
+        return "timeout", default_value
+
+    base_url = f"https://api.telegram.org/bot{settings.telegram_bot_token}"
+    with httpx.Client(timeout=35.0) as client:
+        offset = 0
+        try:
+            drain = client.get(f"{base_url}/getUpdates", params={"timeout": 0, "limit": 100})
+            if drain.status_code == 200:
+                results = drain.json().get("result") or []
+                if results:
+                    offset = int(results[-1]["update_id"]) + 1
+        except Exception as exc:
+            logger.debug("Telegram picker drain skipped: %s", exc)
+
+        sent_msg_id: int | None = None
+        try:
+            send_resp = client.post(
+                f"{base_url}/sendMessage",
+                json={
+                    "chat_id": settings.telegram_chat_id,
+                    "text": msg_text,
+                    "reply_markup": {"inline_keyboard": keyboard},
+                    "disable_web_page_preview": True,
+                },
+            )
+            if send_resp.status_code != 200:
+                logger.warning("Telegram picker sendMessage returned %s: %s", send_resp.status_code, send_resp.text[:200])
+                return "timeout", default_value
+            sent_msg_id = (send_resp.json().get("result") or {}).get("message_id")
+        except Exception as exc:
+            logger.warning("Telegram picker sendMessage failed: %s", exc)
+            return "timeout", default_value
+
+        def _clear_keyboard() -> None:
+            if sent_msg_id is None:
+                return
+            try:
+                client.post(
+                    f"{base_url}/editMessageReplyMarkup",
+                    json={
+                        "chat_id": settings.telegram_chat_id,
+                        "message_id": sent_msg_id,
+                        "reply_markup": {"inline_keyboard": []},
+                    },
+                )
+            except Exception:
+                pass
+
+        deadline = time.monotonic() + max(timeout_sec, 1)
+        target_chat = str(settings.telegram_chat_id).strip()
+        allowed = json.dumps(["message", "callback_query"])
+
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            poll_sec = min(20, max(1, int(remaining)))
+            try:
+                upd_resp = client.get(
+                    f"{base_url}/getUpdates",
+                    params={"offset": offset, "timeout": poll_sec, "allowed_updates": allowed},
+                )
+                if upd_resp.status_code != 200:
+                    time.sleep(min(2.0, max(0.1, deadline - time.monotonic())))
+                    continue
+                updates = upd_resp.json().get("result") or []
+            except Exception as exc:
+                logger.debug("Telegram picker poll error: %s", exc)
+                time.sleep(min(2.0, max(0.1, deadline - time.monotonic())))
+                continue
+
+            for upd in updates:
+                offset = max(offset, int(upd["update_id"]) + 1)
+                cb = upd.get("callback_query")
+                if cb:
+                    cb_chat = str(((cb.get("message") or {}).get("chat") or {}).get("id") or (cb.get("from") or {}).get("id") or "")
+                    if cb_chat != target_chat:
+                        continue
+                    data = str(cb.get("data") or "")
+                    cb_id = str(cb.get("id") or "")
+                    if data == cancel_callback_data:
+                        try:
+                            client.post(f"{base_url}/answerCallbackQuery", json={"callback_query_id": cb_id, "text": "Cancelled!"})
+                        except Exception:
+                            pass
+                        _clear_keyboard()
+                        send_telegram_message(settings, "🛑 Reel creation cancelled.")
+                        return "cancel", default_value
+                    parsed_cb = on_callback(data)
+                    if parsed_cb is not None:
+                        chosen_val, toast, confirm_txt = parsed_cb
+                        try:
+                            client.post(f"{base_url}/answerCallbackQuery", json={"callback_query_id": cb_id, "text": toast})
+                        except Exception:
+                            pass
+                        _clear_keyboard()
+                        send_telegram_message(settings, confirm_txt)
+                        return "pick", chosen_val
+
+                msg = upd.get("message")
+                if msg:
+                    msg_chat = str((msg.get("chat") or {}).get("id") or "")
+                    if msg_chat != target_chat:
+                        continue
+                    raw_text = str(msg.get("text") or "").strip().lower()
+                    if raw_text in _CANCEL_TEXT_ALIASES:
+                        _clear_keyboard()
+                        send_telegram_message(settings, "🛑 Reel creation cancelled.")
+                        return "cancel", default_value
+                    parsed_txt = on_text(raw_text)
+                    if parsed_txt is not None:
+                        chosen_val, confirm_txt = parsed_txt
+                        _clear_keyboard()
+                        send_telegram_message(settings, confirm_txt)
+                        return "pick", chosen_val
+
+        _clear_keyboard()
+        send_telegram_message(settings, timeout_msg)
+        return "timeout", default_value
+
+
+BgMediaMode = Literal["video", "image", "mix"]
+
+_BG_TYPE_LABELS: dict[BgMediaMode, str] = {
+    "video": "🎬 Videos",
+    "image": "🖼️ Images",
+    "mix": "✨ Mix (Video + Image)",
+}
+
+_BG_TYPE_TEXT_ALIASES: dict[str, BgMediaMode] = {
+    "video": "video",
+    "videos": "video",
+    "vid": "video",
+    "v": "video",
+    "1": "video",
+    "image": "image",
+    "images": "image",
+    "img": "image",
+    "photo": "image",
+    "photos": "image",
+    "pic": "image",
+    "2": "image",
+    "mix": "mix",
+    "mixed": "mix",
+    "both": "mix",
+    "3": "mix",
+}
+
+
+def request_telegram_bg_type_selection(
+    settings: Settings,
+    *,
+    default_mode: BgMediaMode = "video",
+    timeout_sec: int = 120,
+) -> tuple[Literal["pick", "cancel", "timeout"], BgMediaMode]:
+    """Ask the user whether they want Videos, Images, or Mix as the Reel background."""
+    pick_id = uuid.uuid4().hex[:8]
+    mins_label = max(1, round(timeout_sec / 60)) if timeout_sec >= 60 else f"{timeout_sec}s"
+    wait_label = f"{mins_label} min" if isinstance(mins_label, int) else mins_label
+    default_lbl = _BG_TYPE_LABELS[default_mode]
+
+    msg_text = (
+        f"🎨 [{settings.account_key.upper()}] Choose Background Type for your Reel:\n\n"
+        f"Tap 🎬 Videos, 🖼️ Images, or ✨ Mix (Video + Image), or reply 'video' / 'image' / 'mix' "
+        f"within {wait_label} (defaults to {default_lbl})."
+    )
+    keyboard = [
+        [
+            {"text": "🎬 Videos", "callback_data": f"bgtype:{pick_id}:video"},
+            {"text": "🖼️ Images", "callback_data": f"bgtype:{pick_id}:image"},
+        ],
+        [{"text": "✨ Mix (Video + Image)", "callback_data": f"bgtype:{pick_id}:mix"}],
+        [{"text": "❌ Cancel", "callback_data": f"bgtypecancel:{pick_id}"}],
+    ]
+
+    def _on_cb(data: str) -> tuple[BgMediaMode, str, str] | None:
+        if not data.startswith(f"bgtype:{pick_id}:"):
+            return None
+        key = data.split(":")[-1]
+        if key in _BG_TYPE_LABELS:
+            mode: BgMediaMode = key  # type: ignore[assignment]
+            lbl = _BG_TYPE_LABELS[mode]
+            return mode, f"Background: {lbl}!", f"✅ Background Type: {lbl}!"
+        return None
+
+    def _on_txt(raw_text: str) -> tuple[BgMediaMode, str] | None:
+        mode = _BG_TYPE_TEXT_ALIASES.get(raw_text)
+        if mode is None:
+            return None
+        lbl = _BG_TYPE_LABELS[mode]
+        return mode, f"✅ Background Type: {lbl}!"
+
+    return _run_telegram_choice_picker(
+        settings,
+        pick_id=pick_id,
+        msg_text=msg_text,
+        keyboard=keyboard,
+        cancel_callback_data=f"bgtypecancel:{pick_id}",
+        default_value=default_mode,
+        timeout_msg=f"⏱️ No background type selected in {wait_label} — defaulting to {default_lbl}!",
+        on_callback=_on_cb,
+        on_text=_on_txt,
+        timeout_sec=timeout_sec,
+    )
+
+
+def request_telegram_bg_count_selection(
+    settings: Settings,
+    *,
+    bg_mode: BgMediaMode = "video",
+    default_count: int = 3,
+    timeout_sec: int = 120,
+) -> tuple[Literal["pick", "cancel", "timeout"], int]:
+    """Ask the user whether they want 1 background or multiple (2–6) backgrounds."""
+    safe_default = max(1, min(6, int(default_count)))
+    pick_id = uuid.uuid4().hex[:8]
+    mins_label = max(1, round(timeout_sec / 60)) if timeout_sec >= 60 else f"{timeout_sec}s"
+    wait_label = f"{mins_label} min" if isinstance(mins_label, int) else mins_label
+    mode_lbl = _BG_TYPE_LABELS[bg_mode]
+
+    if bg_mode == "image":
+        keyboard = [
+            [
+                {"text": "🖼️ 1 Image", "callback_data": f"bgcnt:{pick_id}:1"},
+                {"text": "🖼️🖼️ Multiple Images (3)", "callback_data": f"bgcnt:{pick_id}:3"},
+            ],
+            [
+                {"text": "2 Images", "callback_data": f"bgcnt:{pick_id}:2"},
+                {"text": "4 Images", "callback_data": f"bgcnt:{pick_id}:4"},
+            ],
+            [{"text": "❌ Cancel", "callback_data": f"bgcntcancel:{pick_id}"}],
+        ]
+    elif bg_mode == "mix":
+        keyboard = [
+            [
+                {"text": "✨ 2 Mixed (1 Vid + 1 Img)", "callback_data": f"bgcnt:{pick_id}:2"},
+                {"text": "✨ 3 Mixed (2 Vid + 1 Img)", "callback_data": f"bgcnt:{pick_id}:3"},
+            ],
+            [
+                {"text": "✨ 4 Mixed (2 Vid + 2 Img)", "callback_data": f"bgcnt:{pick_id}:4"},
+                {"text": "1 Single Scene", "callback_data": f"bgcnt:{pick_id}:1"},
+            ],
+            [{"text": "❌ Cancel", "callback_data": f"bgcntcancel:{pick_id}"}],
+        ]
+    else:
+        keyboard = [
+            [
+                {"text": "🎬 1 Video", "callback_data": f"bgcnt:{pick_id}:1"},
+                {"text": "🎬🎬 Multiple Videos (3)", "callback_data": f"bgcnt:{pick_id}:3"},
+            ],
+            [
+                {"text": "2 Videos", "callback_data": f"bgcnt:{pick_id}:2"},
+                {"text": "4 Videos", "callback_data": f"bgcnt:{pick_id}:4"},
+            ],
+            [{"text": "❌ Cancel", "callback_data": f"bgcntcancel:{pick_id}"}],
+        ]
+
+    msg_text = (
+        f"🎞️ [{settings.account_key.upper()} · {mode_lbl}] Single background or multiple?\n\n"
+        f"Tap a button or type a count from 1 to 6 (e.g. '1', '3', '5') within {wait_label} "
+        f"(defaults to {safe_default})."
+    )
+
+    def _fmt_confirm(cnt: int) -> str:
+        noun = "clip" if bg_mode == "video" else ("image" if bg_mode == "image" else "mixed scene")
+        return f"✅ Background Count: {cnt} {noun}{'s' if cnt > 1 else ''}!"
+
+    def _on_cb(data: str) -> tuple[int, str, str] | None:
+        if not data.startswith(f"bgcnt:{pick_id}:"):
+            return None
+        try:
+            cnt = int(data.split(":")[-1])
+        except ValueError:
+            return None
+        if 1 <= cnt <= 6:
+            return cnt, f"{cnt} background{'s' if cnt > 1 else ''}!", _fmt_confirm(cnt)
+        return None
+
+    def _on_txt(raw_text: str) -> tuple[int, str] | None:
+        if raw_text in {"single", "one"}:
+            return 1, _fmt_confirm(1)
+        if raw_text in {"multiple", "multi", "many"}:
+            cnt = max(3, safe_default)
+            return cnt, _fmt_confirm(cnt)
+        if raw_text in {"auto", "default"}:
+            return safe_default, _fmt_confirm(safe_default)
+        m = re.match(r"^\s*([1-6])\s*(?:videos?|vids?|images?|imgs?|photos?|clips?|scenes?|mixed|mix)?\s*$", raw_text)
+        if m:
+            cnt = int(m.group(1))
+            return cnt, _fmt_confirm(cnt)
+        return None
+
+    return _run_telegram_choice_picker(
+        settings,
+        pick_id=pick_id,
+        msg_text=msg_text,
+        keyboard=keyboard,
+        cancel_callback_data=f"bgcntcancel:{pick_id}",
+        default_value=safe_default,
+        timeout_msg=f"⏱️ No background count selected in {wait_label} — defaulting to {safe_default}!",
+        on_callback=_on_cb,
+        on_text=_on_txt,
+        timeout_sec=timeout_sec,
+    )
+
+
+def request_telegram_duration_selection(
+    settings: Settings,
+    *,
+    default_sec: float = 10.5,
+    timeout_sec: int = 120,
+) -> tuple[Literal["pick", "cancel", "timeout"], float | None]:
+    """Ask the user to pick a preset Reel duration or type a custom length (4–60s)."""
+    pick_id = uuid.uuid4().hex[:8]
+    mins_label = max(1, round(timeout_sec / 60)) if timeout_sec >= 60 else f"{timeout_sec}s"
+    wait_label = f"{mins_label} min" if isinstance(mins_label, int) else mins_label
+    auto_rounded = max(4, round(default_sec))
+
+    msg_text = (
+        f"⏱️ [{settings.account_key.upper()}] How long should this Reel be?\n\n"
+        f"Tap a length below OR type custom seconds between 4 and 60 (e.g. '8', '12', '18s', '25') "
+        f"within {wait_label} (defaults to Auto ~{default_sec:.1f}s)."
+    )
+    keyboard = [
+        [
+            {"text": f"⚡ Auto (~{auto_rounded}s)", "callback_data": f"rdur:{pick_id}:auto"},
+            {"text": "⏱️ 7s", "callback_data": f"rdur:{pick_id}:7"},
+            {"text": "⏱️ 10s", "callback_data": f"rdur:{pick_id}:10"},
+        ],
+        [
+            {"text": "⏱️ 15s", "callback_data": f"rdur:{pick_id}:15"},
+            {"text": "⏱️ 20s", "callback_data": f"rdur:{pick_id}:20"},
+            {"text": "⏱️ 30s", "callback_data": f"rdur:{pick_id}:30"},
+        ],
+        [{"text": "❌ Cancel", "callback_data": f"rdurcancel:{pick_id}"}],
+    ]
+
+    def _on_cb(data: str) -> tuple[float | None, str, str] | None:
+        if not data.startswith(f"rdur:{pick_id}:"):
+            return None
+        val_str = data.split(":")[-1]
+        if val_str == "auto":
+            return None, f"Auto (~{default_sec:.1f}s)", f"⚡ Reel Length: Auto (~{default_sec:.1f}s)!"
+        try:
+            dur = round(min(60.0, max(4.0, float(val_str))), 1)
+        except ValueError:
+            return None
+        return dur, f"Length: {dur:.1f}s", f"⏱️ Reel Length set to {dur:.1f}s!"
+
+    def _on_txt(raw_text: str) -> tuple[float | None, str] | None:
+        if raw_text in {"auto", "default"}:
+            return None, f"⚡ Reel Length: Auto (~{default_sec:.1f}s)!"
+        m = re.match(r"^\s*(\d+(?:\.\d+)?)\s*(?:s|sec|secs|second|seconds)?\s*$", raw_text)
+        if not m:
+            return None
+        raw_val = float(m.group(1))
+        if raw_val <= 0:
+            return None
+        dur = round(min(60.0, max(4.0, raw_val)), 1)
+        return dur, f"⏱️ Reel Length set to {dur:.1f}s!"
+
+    return _run_telegram_choice_picker(
+        settings,
+        pick_id=pick_id,
+        msg_text=msg_text,
+        keyboard=keyboard,
+        cancel_callback_data=f"rdurcancel:{pick_id}",
+        default_value=None,
+        timeout_msg=f"⏱️ No Reel length selected in {wait_label} — defaulting to Auto (~{default_sec:.1f}s)!",
+        on_callback=_on_cb,
+        on_text=_on_txt,
+        timeout_sec=timeout_sec,
+    )
+
+
 def request_telegram_lyrics_category_selection(
     settings: Settings,
     *,
@@ -1814,3 +2228,533 @@ def request_telegram_category_selection(
             f"⏱️ No category selected in {wait_label} — using Mixed (Peace + Happy + Sad) automatically!",
         )
         return "timeout", None
+
+
+_EDITOR_START_ALIASES: frozenset[str] = frozenset({
+    "start",
+    "done",
+    "go",
+    "render",
+    "edit now",
+    "start editing",
+    "finish",
+})
+
+
+def request_telegram_editor_intake(
+    settings: Settings,
+    *,
+    work_dir: Path,
+    timeout_sec: int = 600,
+) -> tuple[Literal["ready", "cancel", "timeout"], dict[str, object]]:
+    """Collect user-uploaded videos/images + Hindi/English voice notes or text edit instructions."""
+    bundle: dict[str, object] = {
+        "media_files": [],
+        "voice_files": [],
+        "custom_music_files": [],
+        "text_notes": [],
+    }
+    if not settings.has_telegram:
+        return "timeout", bundle
+
+    work_dir.mkdir(parents=True, exist_ok=True)
+    media_files: list[tuple[Literal["video", "image"], Path]] = []
+    voice_files: list[Path] = []
+    custom_music_files: list[Path] = []
+    text_notes: list[str] = []
+
+    base_url = f"https://api.telegram.org/bot{settings.telegram_bot_token}"
+    pick_id = uuid.uuid4().hex[:8]
+    mins_label = max(1, round(timeout_sec / 60)) if timeout_sec >= 60 else f"{timeout_sec}s"
+    wait_label = f"{mins_label} min" if isinstance(mins_label, int) else mins_label
+
+    intro_text = (
+        f"✂️ [{settings.account_key.upper()}] AI Multi-Agent Reel Editor Ready!\n\n"
+        "Send everything you want in your Reel (within " + wait_label + "):\n"
+        "1️⃣ Upload 1 or more **Videos** and/or **Photos** (up to 20MB per file)\n"
+        "2️⃣ Record a **Voice Note** (in Hindi, Hinglish, or English) explaining how to edit, trim, color-grade, add subtitles, text overlays, or music\n"
+        "3️⃣ And/or **Type your edit instructions** in text\n\n"
+        "When you're ready, tap **🎬 Start Editing** (or reply `done` / `start`)."
+    )
+    keyboard = [
+        [{"text": "🎬 Start Editing", "callback_data": f"edstart:{pick_id}"}],
+        [{"text": "❌ Cancel", "callback_data": f"edcancel:{pick_id}"}],
+    ]
+
+    with httpx.Client(timeout=90.0) as client:
+        offset = 0
+        try:
+            drain = client.get(f"{base_url}/getUpdates", params={"timeout": 0, "limit": 100})
+            if drain.status_code == 200:
+                results = drain.json().get("result") or []
+                if results:
+                    offset = int(results[-1]["update_id"]) + 1
+        except Exception as exc:
+            logger.debug("Telegram editor drain skipped: %s", exc)
+
+        sent_msg_id: int | None = None
+        try:
+            send_resp = client.post(
+                f"{base_url}/sendMessage",
+                json={
+                    "chat_id": settings.telegram_chat_id,
+                    "text": intro_text,
+                    "reply_markup": {"inline_keyboard": keyboard},
+                    "disable_web_page_preview": True,
+                },
+            )
+            if send_resp.status_code != 200:
+                logger.warning("Telegram editor intake sendMessage failed: %s", send_resp.text[:200])
+                return "timeout", bundle
+            sent_msg_id = (send_resp.json().get("result") or {}).get("message_id")
+        except Exception as exc:
+            logger.warning("Telegram editor intake error: %s", exc)
+            return "timeout", bundle
+
+        def _clear_keyboard() -> None:
+            if sent_msg_id is None:
+                return
+            try:
+                client.post(
+                    f"{base_url}/editMessageReplyMarkup",
+                    json={
+                        "chat_id": settings.telegram_chat_id,
+                        "message_id": sent_msg_id,
+                        "reply_markup": {"inline_keyboard": []},
+                    },
+                )
+            except Exception:
+                pass
+
+        deadline = time.monotonic() + max(timeout_sec, 1)
+        target_chat = str(settings.telegram_chat_id).strip()
+        allowed = json.dumps(["message", "callback_query"])
+
+        def _handle_download_err(err_code: str | None) -> None:
+            if err_code == "too_big":
+                send_telegram_message(
+                    settings,
+                    "⚠️ That file exceeds Telegram's 20MB bot download limit. Please compress or trim it under 20MB and resend.",
+                )
+            else:
+                send_telegram_message(settings, "⚠️ Couldn't download that file from Telegram. Please resend it.")
+
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            poll_sec = min(20, max(1, int(remaining)))
+            try:
+                upd_resp = client.get(
+                    f"{base_url}/getUpdates",
+                    params={"offset": offset, "timeout": poll_sec, "allowed_updates": allowed},
+                )
+                if upd_resp.status_code != 200:
+                    time.sleep(min(2.0, max(0.1, deadline - time.monotonic())))
+                    continue
+                updates = upd_resp.json().get("result") or []
+            except Exception as exc:
+                logger.debug("Telegram editor intake poll error: %s", exc)
+                time.sleep(min(2.0, max(0.1, deadline - time.monotonic())))
+                continue
+
+            for upd in updates:
+                offset = max(offset, int(upd["update_id"]) + 1)
+                cb = upd.get("callback_query")
+                if cb:
+                    cb_chat = str(((cb.get("message") or {}).get("chat") or {}).get("id") or (cb.get("from") or {}).get("id") or "")
+                    if cb_chat != target_chat:
+                        continue
+                    data = str(cb.get("data") or "")
+                    cb_id = str(cb.get("id") or "")
+                    if data == f"edstart:{pick_id}":
+                        if not media_files:
+                            try:
+                                client.post(
+                                    f"{base_url}/answerCallbackQuery",
+                                    json={"callback_query_id": cb_id, "text": "Upload at least 1 video or photo first!"},
+                                )
+                            except Exception:
+                                pass
+                            continue
+                        try:
+                            client.post(
+                                f"{base_url}/answerCallbackQuery",
+                                json={"callback_query_id": cb_id, "text": "Starting multi-agent Reel editing!"},
+                            )
+                        except Exception:
+                            pass
+                        _clear_keyboard()
+                        send_telegram_message(
+                            settings,
+                            f"🚀 Received {len(media_files)} media file(s), {len(voice_files)} voice note(s), {len(text_notes)} note(s) — launching subagents!",
+                        )
+                        bundle["media_files"] = media_files
+                        bundle["voice_files"] = voice_files
+                        bundle["custom_music_files"] = custom_music_files
+                        bundle["text_notes"] = text_notes
+                        return "ready", bundle
+                    if data == f"edcancel:{pick_id}":
+                        try:
+                            client.post(
+                                f"{base_url}/answerCallbackQuery",
+                                json={"callback_query_id": cb_id, "text": "Cancelled!"},
+                            )
+                        except Exception:
+                            pass
+                        _clear_keyboard()
+                        send_telegram_message(settings, "🛑 Editor session cancelled.")
+                        return "cancel", bundle
+
+                msg = upd.get("message")
+                if not msg:
+                    continue
+                msg_chat = str((msg.get("chat") or {}).get("id") or "")
+                if msg_chat != target_chat:
+                    continue
+
+                caption = str(msg.get("caption") or "").strip()
+                if caption:
+                    text_notes.append(caption)
+
+                video_obj = msg.get("video") or msg.get("video_note")
+                if video_obj and video_obj.get("file_id"):
+                    idx = sum(1 for k, _ in media_files if k == "video") + 1
+                    saved, err = _download_telegram_media_file(
+                        client,
+                        base_url,
+                        settings.telegram_bot_token,
+                        str(video_obj["file_id"]),
+                        work_dir / f"user_video_{idx}.mp4",
+                    )
+                    if saved:
+                        media_files.append(("video", saved))
+                        send_telegram_message(
+                            settings,
+                            f"✅ Video #{idx} received! Send more media, voice/text instructions, or tap 🎬 Start Editing.",
+                        )
+                    else:
+                        _handle_download_err(err)
+                    continue
+
+                photos = msg.get("photo")
+                if isinstance(photos, list) and photos:
+                    best_photo = photos[-1]
+                    if best_photo.get("file_id"):
+                        idx = sum(1 for k, _ in media_files if k == "image") + 1
+                        saved, err = _download_telegram_media_file(
+                            client,
+                            base_url,
+                            settings.telegram_bot_token,
+                            str(best_photo["file_id"]),
+                            work_dir / f"user_photo_{idx}.jpg",
+                        )
+                        if saved:
+                            media_files.append(("image", saved))
+                            send_telegram_message(
+                                settings,
+                                f"✅ Photo #{idx} received! Send more media, voice/text instructions, or tap 🎬 Start Editing.",
+                            )
+                        else:
+                            _handle_download_err(err)
+                        continue
+
+                voice_obj = msg.get("voice")
+                if voice_obj and voice_obj.get("file_id"):
+                    idx = len(voice_files) + 1
+                    saved, err = _download_telegram_media_file(
+                        client,
+                        base_url,
+                        settings.telegram_bot_token,
+                        str(voice_obj["file_id"]),
+                        work_dir / f"voice_note_{idx}.ogg",
+                    )
+                    if saved:
+                        voice_files.append(saved)
+                        send_telegram_message(
+                            settings,
+                            f"🎙️ Voice instruction #{idx} received! Upload more media/notes or tap 🎬 Start Editing.",
+                        )
+                    else:
+                        _handle_download_err(err)
+                    continue
+
+                audio_obj = msg.get("audio")
+                if audio_obj and audio_obj.get("file_id"):
+                    idx = len(custom_music_files) + 1
+                    saved, err = _download_telegram_media_file(
+                        client,
+                        base_url,
+                        settings.telegram_bot_token,
+                        str(audio_obj["file_id"]),
+                        work_dir / f"user_audio_{idx}.mp3",
+                    )
+                    if saved:
+                        custom_music_files.append(saved)
+                        send_telegram_message(
+                            settings,
+                            f"🎵 Audio track #{idx} received! Tap 🎬 Start Editing when ready.",
+                        )
+                    else:
+                        _handle_download_err(err)
+                    continue
+
+                doc_obj = msg.get("document")
+                if doc_obj and doc_obj.get("file_id"):
+                    doc_mime = str(doc_obj.get("mime_type") or "").lower()
+                    doc_name = str(doc_obj.get("file_name") or "").lower()
+                    if doc_mime.startswith("video/") or doc_name.endswith((".mp4", ".mov", ".m4v", ".webm")):
+                        idx = sum(1 for k, _ in media_files if k == "video") + 1
+                        saved, err = _download_telegram_media_file(
+                            client,
+                            base_url,
+                            settings.telegram_bot_token,
+                            str(doc_obj["file_id"]),
+                            work_dir / f"user_doc_video_{idx}.mp4",
+                        )
+                        if saved:
+                            media_files.append(("video", saved))
+                            send_telegram_message(settings, f"✅ Video #{idx} received! Tap 🎬 Start Editing when ready.")
+                        else:
+                            _handle_download_err(err)
+                        continue
+                    if doc_mime.startswith("image/") or doc_name.endswith((".jpg", ".jpeg", ".png", ".webp")):
+                        idx = sum(1 for k, _ in media_files if k == "image") + 1
+                        saved, err = _download_telegram_media_file(
+                            client,
+                            base_url,
+                            settings.telegram_bot_token,
+                            str(doc_obj["file_id"]),
+                            work_dir / f"user_doc_photo_{idx}.png",
+                        )
+                        if saved:
+                            media_files.append(("image", saved))
+                            send_telegram_message(settings, f"✅ Photo #{idx} received! Tap 🎬 Start Editing when ready.")
+                        else:
+                            _handle_download_err(err)
+                        continue
+                    if doc_mime.startswith("audio/") or doc_name.endswith((".mp3", ".ogg", ".oga", ".m4a", ".wav", ".aac")):
+                        if "voice" in caption.lower() or "voice" in doc_name:
+                            idx = len(voice_files) + 1
+                            saved, err = _download_telegram_media_file(
+                                client,
+                                base_url,
+                                settings.telegram_bot_token,
+                                str(doc_obj["file_id"]),
+                                work_dir / f"voice_doc_{idx}.ogg",
+                            )
+                            if saved:
+                                voice_files.append(saved)
+                                send_telegram_message(settings, f"🎙️ Voice instruction #{idx} received!")
+                            else:
+                                _handle_download_err(err)
+                        else:
+                            idx = len(custom_music_files) + 1
+                            saved, err = _download_telegram_media_file(
+                                client,
+                                base_url,
+                                settings.telegram_bot_token,
+                                str(doc_obj["file_id"]),
+                                work_dir / f"user_audio_{idx}.mp3",
+                            )
+                            if saved:
+                                custom_music_files.append(saved)
+                                send_telegram_message(settings, f"🎵 Audio file #{idx} received!")
+                            else:
+                                _handle_download_err(err)
+                        continue
+
+                raw_text = str(msg.get("text") or "").strip()
+                lower_text = raw_text.lower()
+                if lower_text in _CANCEL_TEXT_ALIASES:
+                    _clear_keyboard()
+                    send_telegram_message(settings, "🛑 Editor session cancelled.")
+                    return "cancel", bundle
+                if lower_text in _EDITOR_START_ALIASES:
+                    if not media_files:
+                        send_telegram_message(settings, "⚠️ Please upload at least 1 video or photo first!")
+                        continue
+                    _clear_keyboard()
+                    send_telegram_message(
+                        settings,
+                        f"🚀 Received {len(media_files)} media file(s), {len(voice_files)} voice note(s), {len(text_notes)} note(s) — launching subagents!",
+                    )
+                    bundle["media_files"] = media_files
+                    bundle["voice_files"] = voice_files
+                    bundle["custom_music_files"] = custom_music_files
+                    bundle["text_notes"] = text_notes
+                    return "ready", bundle
+                if raw_text and not raw_text.startswith("/"):
+                    text_notes.append(raw_text)
+                    send_telegram_message(
+                        settings,
+                        "📝 Edit instruction noted! Send more media/voice or tap 🎬 Start Editing.",
+                    )
+
+        _clear_keyboard()
+        bundle["media_files"] = media_files
+        bundle["voice_files"] = voice_files
+        bundle["custom_music_files"] = custom_music_files
+        bundle["text_notes"] = text_notes
+        if media_files:
+            send_telegram_message(
+                settings,
+                f"⏱️ Intake timer finished — starting edit with {len(media_files)} uploaded file(s)!",
+            )
+            return "ready", bundle
+        send_telegram_message(settings, "⏱️ No media uploaded before timeout — editor session ended.")
+        return "timeout", bundle
+
+
+def request_telegram_creative_choice(
+    settings: Settings,
+    question: str,
+    options: Sequence[str],
+    *,
+    default_index: int = 0,
+    timeout_sec: int = 120,
+) -> tuple[Literal["pick", "custom", "cancel", "timeout"], int | str]:
+    """Ask a quality-enhancing question with clickable choices or free-text reply."""
+    clean_opts = [str(o).strip() for o in options if str(o).strip()]
+    if not clean_opts or not settings.has_telegram:
+        return "timeout", max(0, default_index)
+
+    safe_default = max(0, min(default_index, len(clean_opts) - 1))
+    base_url = f"https://api.telegram.org/bot{settings.telegram_bot_token}"
+    pick_id = uuid.uuid4().hex[:8]
+    mins_label = max(1, round(timeout_sec / 60)) if timeout_sec >= 60 else f"{timeout_sec}s"
+    wait_label = f"{mins_label} min" if isinstance(mins_label, int) else mins_label
+
+    msg_text = (
+        f"✨ [{settings.account_key.upper()}] Quick Quality Check:\n\n"
+        f"{question.strip()}\n\n"
+        f"Tap an option below, reply 1–{len(clean_opts)}, or type your own preference "
+        f"within {wait_label} (defaults to '{clean_opts[safe_default]}')."
+    )
+    keyboard = [[{"text": opt, "callback_data": f"cc:{pick_id}:{idx}"}] for idx, opt in enumerate(clean_opts)]
+    keyboard.append([{"text": "❌ Cancel", "callback_data": f"cccancel:{pick_id}"}])
+
+    with httpx.Client(timeout=35.0) as client:
+        offset = 0
+        try:
+            drain = client.get(f"{base_url}/getUpdates", params={"timeout": 0, "limit": 100})
+            if drain.status_code == 200:
+                results = drain.json().get("result") or []
+                if results:
+                    offset = int(results[-1]["update_id"]) + 1
+        except Exception as exc:
+            logger.debug("Telegram creative choice drain skipped: %s", exc)
+
+        sent_msg_id: int | None = None
+        try:
+            send_resp = client.post(
+                f"{base_url}/sendMessage",
+                json={
+                    "chat_id": settings.telegram_chat_id,
+                    "text": msg_text,
+                    "reply_markup": {"inline_keyboard": keyboard},
+                    "disable_web_page_preview": True,
+                },
+            )
+            if send_resp.status_code != 200:
+                return "timeout", safe_default
+            sent_msg_id = (send_resp.json().get("result") or {}).get("message_id")
+        except Exception:
+            return "timeout", safe_default
+
+        def _clear_keyboard() -> None:
+            if sent_msg_id is None:
+                return
+            try:
+                client.post(
+                    f"{base_url}/editMessageReplyMarkup",
+                    json={
+                        "chat_id": settings.telegram_chat_id,
+                        "message_id": sent_msg_id,
+                        "reply_markup": {"inline_keyboard": []},
+                    },
+                )
+            except Exception:
+                pass
+
+        deadline = time.monotonic() + max(timeout_sec, 1)
+        target_chat = str(settings.telegram_chat_id).strip()
+        allowed = json.dumps(["message", "callback_query"])
+
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            poll_sec = min(20, max(1, int(remaining)))
+            try:
+                upd_resp = client.get(
+                    f"{base_url}/getUpdates",
+                    params={"offset": offset, "timeout": poll_sec, "allowed_updates": allowed},
+                )
+                if upd_resp.status_code != 200:
+                    time.sleep(min(2.0, max(0.1, deadline - time.monotonic())))
+                    continue
+                updates = upd_resp.json().get("result") or []
+            except Exception:
+                time.sleep(min(2.0, max(0.1, deadline - time.monotonic())))
+                continue
+
+            for upd in updates:
+                offset = max(offset, int(upd["update_id"]) + 1)
+                cb = upd.get("callback_query")
+                if cb:
+                    cb_chat = str(((cb.get("message") or {}).get("chat") or {}).get("id") or (cb.get("from") or {}).get("id") or "")
+                    if cb_chat != target_chat:
+                        continue
+                    data = str(cb.get("data") or "")
+                    cb_id = str(cb.get("id") or "")
+                    if data.startswith(f"cc:{pick_id}:"):
+                        try:
+                            picked_idx = int(data.split(":")[-1])
+                        except ValueError:
+                            continue
+                        if 0 <= picked_idx < len(clean_opts):
+                            try:
+                                client.post(
+                                    f"{base_url}/answerCallbackQuery",
+                                    json={"callback_query_id": cb_id, "text": clean_opts[picked_idx][:40]},
+                                )
+                            except Exception:
+                                pass
+                            _clear_keyboard()
+                            send_telegram_message(settings, f"✅ Selected: {clean_opts[picked_idx]}")
+                            return "pick", picked_idx
+                    elif data == f"cccancel:{pick_id}":
+                        try:
+                            client.post(f"{base_url}/answerCallbackQuery", json={"callback_query_id": cb_id, "text": "Cancelled!"})
+                        except Exception:
+                            pass
+                        _clear_keyboard()
+                        send_telegram_message(settings, "🛑 Editor session cancelled.")
+                        return "cancel", safe_default
+
+                msg = upd.get("message")
+                if msg:
+                    msg_chat = str((msg.get("chat") or {}).get("id") or "")
+                    if msg_chat != target_chat:
+                        continue
+                    raw_text = str(msg.get("text") or "").strip()
+                    lower_text = raw_text.lower()
+                    if lower_text in _CANCEL_TEXT_ALIASES:
+                        _clear_keyboard()
+                        send_telegram_message(settings, "🛑 Editor session cancelled.")
+                        return "cancel", safe_default
+                    if lower_text.isdigit():
+                        num = int(lower_text)
+                        if 1 <= num <= len(clean_opts):
+                            _clear_keyboard()
+                            send_telegram_message(settings, f"✅ Selected: {clean_opts[num - 1]}")
+                            return "pick", num - 1
+                    if len(raw_text) >= 2 and not raw_text.startswith("/"):
+                        _clear_keyboard()
+                        send_telegram_message(settings, f"✅ Using your custom preference: {raw_text[:80]}")
+                        return "custom", raw_text
+
+        _clear_keyboard()
+        send_telegram_message(settings, f"⏱️ No selection in {wait_label} — using '{clean_opts[safe_default]}'!")
+        return "timeout", safe_default

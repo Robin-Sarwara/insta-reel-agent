@@ -422,4 +422,87 @@ def test_lyric_sync_template_render(tmp_path: Path) -> None:
     assert 13.5 <= float(info["duration_sec"]) <= 14.5
 
 
+def test_multi_image_and_mixed_video_image_custom_duration_render(tmp_path: Path) -> None:
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        output_dir=tmp_path / "output",
+        assets_dir=tmp_path / "assets",
+    )
+    settings.ensure_directories()
+    ffmpeg_exe = resolve_ffmpeg_exe(settings)
+
+    imgs: list[Path] = []
+    for idx, pillar in enumerate(("peace", "love", "travel")):
+        p = tmp_path / f"img_{idx}.png"
+        generate_mock_background(p, pillar=pillar, style_preset="poetic_serif", seed=10 + idx)
+        imgs.append(p)
+
+    # 1. Multi-image slideshow (3 images, custom 8.0s silent MP4)
+    slideshow_mp4 = tmp_path / "slideshow.mp4"
+    slideshow_png = tmp_path / "slideshow_cover.png"
+    render_reel_video(
+        settings,
+        background_video_paths=imgs,
+        hook="Peace starts when you stop explaining yourself.",
+        payoff="",
+        output_video_path=slideshow_mp4,
+        output_cover_path=slideshow_png,
+        use_silent_audio=True,
+        duration_sec=8.0,
+        style_preset="poetic_serif",
+        template="scenic_montage",
+        language="en",
+        work_dir=tmp_path / "_tmp_slideshow",
+    )
+    s_info = verify_mp4(slideshow_mp4, settings)
+    assert s_info["resolution"] == "1080x1920"
+    assert s_info["video_codec"] == "h264"
+    assert s_info["audio_codec"] == "aac"
+    assert 7.5 <= float(s_info["duration_sec"]) <= 8.5
+
+    # 2. Mixed Video + Images (1 video + 2 images, custom short 6.0s on black_drop)
+    vid_clip = tmp_path / "mix_vid.mp4"
+    proc = subprocess.run(
+        [
+            ffmpeg_exe,
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=navy:s=720x1280:d=4:r=30",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            str(vid_clip),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0 and vid_clip.exists()
+
+    mix_mp4 = tmp_path / "mixed.mp4"
+    mix_png = tmp_path / "mixed_cover.png"
+    render_reel_video(
+        settings,
+        background_video_paths=[vid_clip, imgs[0], imgs[1]],
+        hook="Stillness hits harder?",
+        payoff="Once noise stops.",
+        output_video_path=mix_mp4,
+        output_cover_path=mix_png,
+        use_silent_audio=True,
+        duration_sec=6.0,
+        style_preset="dark_minimal",
+        template="black_drop",
+        language="en",
+        work_dir=tmp_path / "_tmp_mix",
+    )
+    m_info = verify_mp4(mix_mp4, settings)
+    assert m_info["resolution"] == "1080x1920"
+    assert m_info["video_codec"] == "h264"
+    assert m_info["audio_codec"] == "aac"
+    assert 5.5 <= float(m_info["duration_sec"]) <= 6.5
+
+
 

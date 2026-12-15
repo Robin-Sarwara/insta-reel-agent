@@ -1,0 +1,1856 @@
+"""Multi-Agent AI Video & Reel Editor powered by Gemini + FFmpeg."""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import shutil
+import subprocess
+from contextlib import ExitStack
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Literal, Sequence
+
+from google import genai
+from google.genai import types
+from PIL import Image, ImageDraw
+
+from insta_agent.audio import (
+    extract_ig_audio_id_from_text,
+    extract_synced_lyrics_from_audio,
+    prepare_custom_local_audio,
+    resolve_audio_track_by_id,
+    safe_audio_file_stem,
+    select_audio_candidates,
+    select_audio_track,
+    slice_audio_preview_clip,
+)
+from insta_agent.config import STYLE_PRESETS, Settings, resolve_ffmpeg_exe
+from insta_agent.db import ALL_PILLARS, Database
+from insta_agent.ideation import generate_ranked_candidates
+from insta_agent.lyrics_agents import LyricSyncAgent, LyricTranscriberAgent
+from insta_agent.models import (
+    AudioLyricAnalysis,
+    AudioMixSpec,
+    AudioTrack,
+    ColorGrade,
+    CreativeChoiceQuestion,
+    CropMode,
+    EditMediaAsset,
+    EditTaskPlan,
+    Language,
+    OverlayPosition,
+    Pillar,
+    StylePreset,
+    TextOverlaySpec,
+    TimelineSegmentSpec,
+    VoiceEditBrief,
+)
+from insta_agent.notifier import (
+    request_telegram_creative_choice,
+    request_telegram_editor_intake,
+    request_telegram_quote_selection,
+    request_telegram_song_selection,
+    send_telegram_message,
+    send_telegram_video,
+    telegram_polling_session,
+)
+from insta_agent.renderer import (
+    REEL_FPS,
+    REEL_HEIGHT,
+    REEL_WIDTH,
+    _extract_video_cover_frame,
+    _load_font,
+    _prepare_styled_background,
+    _wrap_text,
+    verify_mp4,
+)
+from insta_agent.trends import build_daily_trend_brief
+from insta_agent.visuals import acquire_visual_asset
+
+logger = logging.getLogger(__name__)
+
+_AUDIO_EXT_MIME: dict[str, str] = {
+    ".ogg": "audio/ogg",
+    ".oga": "audio/ogg",
+    ".mp3": "audio/mpeg",
+    ".wav": "audio/wav",
+    ".m4a": "audio/mp4",
+    ".aac": "audio/aac",
+}
+
+COLOR_GRADE_FILTERS: dict[ColorGrade, str] = {
+    "natural": "eq=contrast=1.02:saturation=1.02",
+    "cinematic": "eq=brightness=-0.03:contrast=1.10:saturation=1.05,vignette=PI/6.0",
+    "warm": "eq=contrast=1.06:saturation=1.12,colorbalance=rs=0.06:gs=0.02:bs=-0.05,vignette=PI/7.0",
+    "moody": "eq=brightness=-0.06:contrast=1.14:saturation=0.82,colorbalance=bs=0.04,vignette=PI/5.0",
+    "bw": "hue=s=0,eq=contrast=1.18:brightness=-0.02,vignette=PI/5.5",
+    "vibrant": "eq=contrast=1.10:saturation=1.28:brightness=0.01",
+    "vintage": "eq=contrast=0.96:saturation=0.85,colorbalance=rs=0.07:gs=0.04:bs=-0.06,vignette=PI/5.0",
+}
+
+
+@dataclass(frozen=True)
+class PreparedSegment:
+    """Visual timeline slice resolved and sized by VisualTimelineAgent."""
+
+    kind: Literal["video", "image"]
+    source_path: Path
+    styled_2x_path: Path | None
+    trim_start_sec: float
+    raw_duration_sec: float
+    effective_duration_sec: float
+    speed: float
+    crop_mode: CropMode
+    color_grade: ColorGrade
+    motion: Literal["none", "zoom_in", "zoom_out"]
+    transition_in: Literal["cut", "fade"]
+    has_audio: bool
+    mute_clip_audio: bool
+    label: str
+
+
+@dataclass(frozen=True)
+class PreparedOverlay:
+    """Pre-rendered transparent 1080x1920 text/subtitle PNG with exact timeline bounds."""
+
+    png_path: Path
+    start_sec: float
+    end_sec: float
+    fade_sec: float = 0.25
+
+
+@dataclass(frozen=True)
+class PreparedAudioMix:
+    """Resolved music track + gain levels produced by AudioMixAgent."""
+
+    mode: Literal["original_only", "music_only", "original_plus_music", "silent"]
+    original_volume: float = 1.0
+    music_volume: float = 0.35
+    music_path: Path | None = None
+    music_start_sec: float = 0.0
+    music_title: str = ""
+
+
+def probe_media_asset(
+    ffmpeg_exe: str,
+    path: Path,
+    *,
+    kind: Literal["video", "image"],
+    media_id: str,
+) -> EditMediaAsset:
+    """Inspect uploaded image or video dimensions, duration, and audio presence."""
+    if kind == "image":
+        w, h = 1080, 1920
+        try:
+            with Image.open(path) as im:
+                w, h = im.size
+        except Exception as exc:
+            logger.debug("Image probe fallback (%s): %s", path.name, exc)
+        return EditMediaAsset(
+            media_id=media_id,
+            kind="image",
+            local_path=str(path),
+            duration_sec=0.0,
+            width=int(w),
+            height=int(h),
+            has_audio=False,
+            filename=path.name,
+        )
+
+    proc = subprocess.run(
+        [ffmpeg_exe, "-i", str(path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    stderr = proc.stderr or ""
+    dur = 0.0
+    dur_m = re.search(r"Duration:\s+(\d+):(\d+):(\d+\.\d+)", stderr)
+    if dur_m:
+        hh, mm, ss = dur_m.groups()
+        dur = round(int(hh) * 3600 + int(mm) * 60 + float(ss), 2)
+
+    width, height = 1080, 1920
+    vid_m = re.search(r"Stream\s+#\d+:\d+.*?Video:.*?\b(\d{2,5})x(\d{2,5})\b", stderr)
+    if vid_m:
+        width, height = int(vid_m.group(1)), int(vid_m.group(2))
+
+    has_audio = bool(re.search(r"Stream\s+#\d+:\d+.*?Audio:", stderr))
+    return EditMediaAsset(
+        media_id=media_id,
+        kind="video",
+        local_path=str(path),
+        duration_sec=dur,
+        width=width,
+        height=height,
+        has_audio=has_audio,
+        filename=path.name,
+    )
+
+
+def _heuristic_voice_brief(text_notes: Sequence[str], has_voice: bool) -> VoiceEditBrief:
+    """Offline / fallback instruction parser across Hindi, Hinglish, and English hints."""
+    merged = " ".join(t.strip() for t in text_notes if t.strip()).strip()
+    lowered = merged.lower()
+
+    grade: ColorGrade = "cinematic"
+    if any(k in lowered for k in ("black and white", "b&w", "bw", "monochrome", "black & white")):
+        grade = "bw"
+    elif "vintage" in lowered or "retro" in lowered:
+        grade = "vintage"
+    elif "warm" in lowered or "golden" in lowered:
+        grade = "warm"
+    elif "moody" in lowered or "dark" in lowered:
+        grade = "moody"
+    elif "vibrant" in lowered or "colorful" in lowered or "bright" in lowered:
+        grade = "vibrant"
+    elif "natural" in lowered or "original color" in lowered:
+        grade = "natural"
+
+    mute_orig = any(k in lowered for k in ("mute", "no original", "remove original audio", "silent video", "hata do aawaz"))
+    auto_subs = any(k in lowered for k in ("subtitle", "subtitles", "captions", "caption on screen"))
+    wants_lyrics = any(k in lowered for k in ("lyrics", "lyric", "lyrical", "gaane ke bol", "song words", "singing text"))
+    add_music = (
+        wants_lyrics
+        or any(k in lowered for k in ("music", "song", "gaana", "bgm", "track", "audio"))
+    ) and not any(k in lowered for k in ("no music", "without music", "no song"))
+
+    song_query = ""
+    song_m = re.search(r"(?:song|music|gaana|track)\s*(?:like|called|named|:)?\s*['\"]?([a-zA-Z0-9\s\-]{2,40})['\"]?", merged, re.I)
+    if song_m:
+        cand = song_m.group(1).strip()
+        if cand.lower() not in {"to", "on", "in", "it", "the", "background", "bg", "lagao", "add", "with", "choices", "options", "lyrics"}:
+            song_query = cand
+
+    target_dur: float | None = None
+    dur_m = re.search(r"\b(\d+(?:\.\d+)?)\s*(?:s|sec|secs|second|seconds)\b", lowered)
+    if dur_m:
+        target_dur = round(min(60.0, max(3.0, float(dur_m.group(1)))), 1)
+
+    quoted_texts = re.findall(r"['\"]([^'\"]{2,90})['\"]", merged)
+    overlays: list[str] = list(dict.fromkeys(q.strip() for q in quoted_texts if q.strip()))
+    overlay_m = re.search(r"(?:write|text overlay|add text|likho)\s+([a-zA-Z0-9\s,!?.]{3,60})", merged, re.I)
+    if overlay_m and not overlays:
+        cand_ov = overlay_m.group(1).strip()
+        if not any(w in cand_ov.lower() for w in ("quote", "quotes", "shayari", "lyrics", "lyric", "something")):
+            overlays.append(cand_ov)
+
+    wants_quote_options = (not overlays) and (
+        any(k in lowered for k in ("quote", "quotes", "shayari", "suvichar", "caption on image", "write line", "write something", "suggest quote"))
+        or not merged
+    )
+    wants_song_choices = add_music or wants_lyrics
+
+    quote_pillar = ""
+    pillar_keywords = (
+        ("peace", ("peace", "sukoon", "calm", "relax")),
+        ("love", ("love", "romantic", "pyar", "ishq")),
+        ("heartbreak", ("sad", "heartbreak", "broken", "dard")),
+        ("travel", ("travel", "mountain", "trip", "safar")),
+        ("sarcasm", ("sarcasm", "sarcastic", "funny", "roast")),
+        ("motivational", ("motivat", "hustle", "grind", "success")),
+        ("nostalgia", ("nostalgia", "memories", "yaad", "childhood")),
+        ("betrayal", ("betrayal", "fake friend", "dhokha")),
+        ("relatable", ("relatable", "life", "real")),
+        ("emotional", ("emotional", "deep", "feeling")),
+    )
+    for pname, kws in pillar_keywords:
+        if any(k in lowered for k in kws):
+            quote_pillar = pname
+            break
+
+    extra_broll: list[str] = []
+    broll_m = re.search(r"(?:add|insert)\s+(?:extra\s+)?(?:b-?roll|video clip)\s+(?:of\s+)?([a-zA-Z\s]{3,35})", merged, re.I)
+    if broll_m:
+        extra_broll.append(broll_m.group(1).strip())
+
+    extra_imgs: list[str] = []
+    img_m = re.search(r"(?:add|generate)\s+(?:an?\s+)?(?:ai\s+)?image\s+(?:of\s+)?([a-zA-Z\s]{3,45})", merged, re.I)
+    if img_m:
+        extra_imgs.append(img_m.group(1).strip())
+
+    lang: Literal["hi", "en", "hinglish"] = (
+        "hi"
+        if re.search(r"[\u0900-\u097F]", merged)
+        else (
+            "hinglish"
+            if any(w in lowered for w in ("karo", "lagao", "chahiye", "hai", "aur", "gaana", "bhai", "banao"))
+            else "en"
+        )
+    )
+    norm = merged or (
+        "Create a polished vertical 9:16 Instagram Reel from the uploaded media."
+        if not has_voice
+        else "Edit the uploaded media as explained in the voice message."
+    )
+    return VoiceEditBrief(
+        raw_transcript=merged,
+        detected_language=lang,
+        normalized_instructions=norm,
+        requested_mood=grade,
+        requested_color_grade=grade,
+        requested_song_query=song_query,
+        add_music=add_music or wants_lyrics,
+        keep_original_audio=not mute_orig,
+        auto_subtitles=auto_subs,
+        wants_quote_options=wants_quote_options,
+        wants_lyrics_overlay=wants_lyrics,
+        wants_song_choices=wants_song_choices,
+        requested_quote_pillar=quote_pillar,
+        target_duration_sec=target_dur,
+        requested_overlays=overlays,
+        extra_broll_requests=extra_broll,
+        extra_image_requests=extra_imgs,
+    )
+
+
+class VoiceInstructionAgent:
+    """Subagent 1: understands Hindi/Hinglish/English voice notes & text edit instructions."""
+
+    @staticmethod
+    def _prepare_audio_part(ffmpeg_exe: str, path: Path, work_dir: Path, idx: int) -> tuple[bytes, str] | None:
+        ext = path.suffix.lower()
+        if ext in _AUDIO_EXT_MIME and path.exists():
+            return path.read_bytes(), _AUDIO_EXT_MIME[ext]
+        converted = work_dir / f"_voice_conv_{idx}.mp3"
+        proc = subprocess.run(
+            [ffmpeg_exe, "-y", "-i", str(path), "-acodec", "libmp3lame", "-q:a", "4", str(converted)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode == 0 and converted.exists():
+            return converted.read_bytes(), "audio/mpeg"
+        return None
+
+    @classmethod
+    def analyze(
+        cls,
+        settings: Settings,
+        *,
+        voice_files: Sequence[Path],
+        text_notes: Sequence[str],
+        work_dir: Path,
+        mock: bool = False,
+    ) -> VoiceEditBrief:
+        """Transcribe Hindi/Hinglish/English voice notes and synthesize structured edit intent."""
+        cleaned_notes = [t.strip() for t in text_notes if t and t.strip()]
+        if mock or not settings.has_gemini or (not voice_files and not cleaned_notes):
+            return _heuristic_voice_brief(cleaned_notes, has_voice=bool(voice_files))
+
+        ffmpeg_exe = resolve_ffmpeg_exe(settings)
+        parts: list[object] = []
+        for idx, vf in enumerate(voice_files):
+            prepared = cls._prepare_audio_part(ffmpeg_exe, vf, work_dir, idx)
+            if prepared:
+                raw_bytes, mime = prepared
+                parts.append(types.Part.from_bytes(data=raw_bytes, mime_type=mime))
+
+        notes_block = "\n".join(f"- {n}" for n in cleaned_notes) if cleaned_notes else "None"
+        prompt = f"""
+You are Subagent 1 (Voice & Instruction Understanding Specialist) in an AI Instagram Reel Editor.
+Listen carefully to every attached voice recording (if any — the speaker may speak Hindi, Hinglish, or pure English) AND read the user's text notes below.
+
+Additional Text Notes from User:
+{notes_block}
+
+Produce a precise `VoiceEditBrief` JSON:
+- `raw_transcript`: Complete accurate transcription of the spoken voice instructions (convert Devanagari/Hindi meaning cleanly or preserve clear Hindi/Hinglish/English phrasing) + summary if multiple voice notes exist.
+- `detected_language`: `"hi"`, `"hinglish"`, or `"en"`.
+- `normalized_instructions`: Clear step-by-step English specification of EVERY edit requested by the user (trim timings, ordering, speed changes, color tone, crop/blur background, text overlays with wording/timing/position, subtitles, music song name or mood, volume balance, original audio keep/mute, extra B-roll or AI images).
+- `requested_mood`: short 1–3 word mood phrase.
+- `requested_color_grade`: one of `natural`, `cinematic`, `warm`, `moody`, `bw`, `vibrant`, `vintage`.
+- `requested_song_query`: exact song/artist/vibe requested if the user asked for music (empty string if not).
+- `add_music`: true if user asked to add background music/song, false otherwise.
+- `keep_original_audio`: false ONLY if user wants original video audio muted/replaced.
+- `auto_subtitles`: true if user asked for captions/subtitles synced to spoken audio in the video.
+- `wants_quote_options`: true if user asked to write/add a quote, shayari, or relatable line without dictating exact verbatim quote wording (or left instructions open-ended on a photo).
+- `wants_lyrics_overlay`: true if user asked to overlay song lyrics / lyrical text synced to music onto their uploaded video or photo.
+- `wants_song_choices`: true if user asked to add music/song so we can offer playable song choices (false ONLY if no music requested).
+- `requested_quote_pillar`: optional mood/pillar hint (`peace`, `love`, `heartbreak`, `motivational`, `relatable`, `sarcasm`, `travel`, `nostalgia`, `emotional`, `betrayal`, or `""`).
+- `target_duration_sec`: requested total Reel length in seconds (null if unspecified).
+- `requested_overlays`: list of exact on-screen text strings user asked to display.
+- `extra_broll_requests`: list of stock B-roll scene keywords if user asked to insert extra video scenes.
+- `extra_image_requests`: list of AI image prompts if user asked to generate extra images.
+"""
+        parts.append(prompt)
+        genai_client = genai.Client(api_key=settings.gemini_api_key)
+        model_candidates = [
+            m
+            for m in dict.fromkeys(("gemini-2.5-flash", settings.gemini_text_model, settings.gemini_utility_model))
+            if m
+        ]
+        for model_name in model_candidates:
+            try:
+                res = genai_client.models.generate_content(
+                    model=model_name,
+                    contents=parts,
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        response_schema=VoiceEditBrief,
+                        temperature=0.1,
+                    ),
+                )
+                return VoiceEditBrief.model_validate_json(res.text)
+            except Exception as exc:
+                logger.warning("VoiceInstructionAgent failed on %s: %s", model_name, exc)
+
+        return _heuristic_voice_brief(cleaned_notes, has_voice=bool(voice_files))
+
+
+@dataclass
+class ConsultationResult:
+    """Output of CreativeConsultantAgent: enriched brief + interactive user picks."""
+
+    status: Literal["ok", "cancel"]
+    brief: VoiceEditBrief
+    cancelled_stage: str = ""
+    chosen_audio_track: AudioTrack | None = None
+    chosen_quote_text: str = ""
+    chosen_quote_payoff: str = ""
+    extra_notes: list[str] = field(default_factory=list)
+
+
+class CreativeConsultantAgent:
+    """Interactive Creative Consultant Subagent: offers quote, song, and quality choices."""
+
+    @staticmethod
+    def _build_quality_question(
+        settings: Settings,
+        brief: VoiceEditBrief,
+        media_assets: Sequence[EditMediaAsset],
+        *,
+        mock: bool = False,
+    ) -> CreativeChoiceQuestion:
+        default_q = CreativeChoiceQuestion(
+            question="Which visual finish would make your uploaded media look best?",
+            options=[
+                "🎬 Cinematic Film",
+                "🌅 Warm Golden Hour",
+                "🌙 Moody Dark",
+                "✨ Clean Natural",
+            ],
+            default_index=0,
+            apply_field="color_grade",
+        )
+        if mock or not settings.has_gemini:
+            return default_q
+        media_summary = ", ".join(f"{m.kind}({m.width}x{m.height}, {m.duration_sec:.1f}s)" for m in media_assets)
+        prompt = f"""
+You are a Creative Reel Consultant helping a creator make their edited Reel look super polished.
+Uploaded media: {media_summary}
+Current edit brief: {brief.normalized_instructions}
+
+Generate ONE short high-impact multiple-choice question (3–4 concise clickable options with emojis) to improve the visual aesthetic or vibe of this edit (e.g., color look/grade or pacing feel) WITHOUT repeating quote or song selection.
+"""
+        try:
+            client = genai.Client(api_key=settings.gemini_api_key)
+            res = client.models.generate_content(
+                model=settings.gemini_utility_model,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    response_schema=CreativeChoiceQuestion,
+                    temperature=0.35,
+                ),
+            )
+            parsed = CreativeChoiceQuestion.model_validate_json(res.text)
+            if parsed.question.strip() and len(parsed.options) >= 2:
+                return parsed
+        except Exception as exc:
+            logger.debug("CreativeConsultantAgent question generation fallback: %s", exc)
+        return default_q
+
+    @classmethod
+    def consult(
+        cls,
+        settings: Settings,
+        db: Database,
+        *,
+        brief: VoiceEditBrief,
+        media_assets: Sequence[EditMediaAsset],
+        has_custom_music: bool,
+        work_dir: Path,
+        timeout_sec: int = 120,
+        mock: bool = False,
+    ) -> ConsultationResult:
+        """Present clickable quote, playable song, and visual polish choices in Telegram."""
+        updated = brief.model_copy(deep=True)
+        chosen_track: AudioTrack | None = None
+        chosen_quote_text = ""
+        chosen_quote_payoff = ""
+        extra_notes: list[str] = []
+
+        if not settings.has_telegram:
+            return ConsultationResult(status="ok", brief=updated)
+
+        lang: Language = "en" if updated.detected_language == "en" else "hi"
+        latest = db.get_latest_trend_brief()
+        trend_brief = latest[1] if latest else build_daily_trend_brief(settings, db, mock=True)[1]
+
+        consecutive_timeouts = 0
+        user_inactive = False
+
+        def _track(act: str) -> None:
+            nonlocal consecutive_timeouts, user_inactive
+            if act == "timeout":
+                consecutive_timeouts += 1
+                if consecutive_timeouts >= 2 and not user_inactive:
+                    user_inactive = True
+                    send_telegram_message(settings, "⏱️ Proceeding with best creative defaults!")
+            else:
+                consecutive_timeouts = 0
+
+        # 1. Interactive Quote / Shayari Choices when requested
+        if updated.wants_quote_options and not updated.requested_overlays:
+            raw_p = updated.requested_quote_pillar.strip().lower()
+            valid_pillar: Pillar | None = raw_p if raw_p in ALL_PILLARS and raw_p != "lyrics" else None  # type: ignore[assignment]
+            google_ctx: str | None = None
+            excluded: list[tuple[str, str]] = []
+
+            for round_num in range(1, 3):
+                google_ctx, ranked = generate_ranked_candidates(
+                    settings,
+                    db,
+                    pillar=valid_pillar,
+                    trend_brief=trend_brief,
+                    language=lang,
+                    mock=mock,
+                    num_candidates=5,
+                    extra_excluded_quotes=excluded,
+                    google_quotes_context=google_ctx,
+                )
+                act, val = request_telegram_quote_selection(
+                    settings,
+                    valid_pillar or "mixed",
+                    ranked,
+                    round_num=round_num,
+                    max_rounds=2,
+                    timeout_sec=timeout_sec,
+                )
+                if act == "cancel":
+                    return ConsultationResult(status="cancel", cancelled_stage="quote_choice", brief=updated)
+                if act == "more" and round_num < 2:
+                    _track("pick")
+                    for c, _s in ranked:
+                        excluded.append((c.hook, c.payoff))
+                    google_ctx = None
+                    continue
+                _track(act)
+                if act == "custom" and isinstance(val, str) and val.strip():
+                    chosen_quote_text = val.strip()
+                    updated.requested_overlays.append(chosen_quote_text)
+                    extra_notes.append(f"Custom quote chosen: {chosen_quote_text}")
+                else:
+                    idx = max(0, min(int(val) if isinstance(val, int) else 0, len(ranked) - 1))
+                    picked_cand = ranked[idx][0]
+                    chosen_quote_text = picked_cand.hook.strip()
+                    chosen_quote_payoff = picked_cand.payoff.strip()
+                    full_q = f"{chosen_quote_text}\n{chosen_quote_payoff}".strip() if chosen_quote_payoff else chosen_quote_text
+                    updated.requested_overlays.append(full_q)
+                    extra_notes.append(f"Selected quote [{picked_cand.pillar}]: {full_q}")
+                updated.normalized_instructions = (
+                    f"{updated.normalized_instructions} | Overlay this exact quote on the media: {updated.requested_overlays[-1]}"
+                )
+                break
+
+        # 2. Interactive Playable Song Picker when user wants music or song lyrics
+        if (updated.wants_song_choices or updated.add_music or updated.wants_lyrics_overlay) and not has_custom_music and not user_inactive:
+            target_dur = float(updated.target_duration_sec or sum(max(3.2, m.duration_sec or 3.5) for m in media_assets))
+            target_dur = min(30.0, max(6.0, target_dur))
+            song_count = 5 if updated.wants_lyrics_overlay else 3
+            raw_p = updated.requested_quote_pillar.strip().lower()
+            song_pillar: Pillar = raw_p if raw_p in ALL_PILLARS else "peace"  # type: ignore[assignment]
+            seen_ids: set[str] = set()
+            seen_queries: list[str] = []
+            active_query = updated.requested_song_query.strip()
+
+            for round_num in range(1, 3):
+                round_queries: list[str] = []
+                cands = select_audio_candidates(
+                    settings,
+                    db,
+                    song_pillar,
+                    quote_text=(chosen_quote_text or updated.normalized_instructions),
+                    mood_hint=updated.requested_mood,
+                    music_query_override=active_query,
+                    language=lang,
+                    trend_brief=trend_brief,
+                    temp_dir=work_dir,
+                    mock=mock,
+                    max_results=song_count,
+                    exclude_audio_ids=seen_ids if not active_query else None,
+                    exclude_queries=seen_queries if not active_query else None,
+                    out_queries=round_queries,
+                    target_duration_sec=target_dur,
+                )
+                if not cands and active_query:
+                    active_query = ""
+                    continue
+                if not cands:
+                    break
+
+                options: list[tuple[AudioTrack, AudioLyricAnalysis, Path | None]] = []
+                for tr, an in cands:
+                    prev = None
+                    if tr.local_path and not mock:
+                        prev = slice_audio_preview_clip(
+                            Path(tr.local_path),
+                            work_dir / f"ed_prev_{safe_audio_file_stem(tr.audio_id)}_r{round_num}.mp3",
+                            start_sec=tr.start_sec,
+                            duration_sec=target_dur,
+                            settings=settings,
+                        )
+                    options.append((tr, an, prev))
+
+                hdr = "🎵 Pick a song to add & sync lyrics on your upload!" if updated.wants_lyrics_overlay else "🎵 Pick a background song for your edited Reel"
+                s_act, s_idx, s_custom = request_telegram_song_selection(
+                    settings,
+                    chosen_quote_text or updated.normalized_instructions[:120],
+                    song_pillar,
+                    options,
+                    round_num=round_num,
+                    max_rounds=2,
+                    timeout_sec=timeout_sec,
+                    search_label=active_query,
+                    clip_duration_sec=target_dur,
+                    download_dir=work_dir,
+                    header_context=hdr,
+                )
+                if s_act == "cancel":
+                    return ConsultationResult(status="cancel", cancelled_stage="song_choice", brief=updated)
+                if s_act == "more" and round_num < 2:
+                    _track("pick")
+                    seen_ids.update(tr.audio_id for tr, _an, _p in options)
+                    seen_queries.extend(round_queries)
+                    active_query = ""
+                    continue
+                if s_act == "search" and s_custom.strip():
+                    _track("pick")
+                    active_query = s_custom.strip()
+                    continue
+                if s_act == "audio_id" and s_custom.strip():
+                    _track("pick")
+                    try:
+                        aid_info = json.loads(s_custom)
+                    except (ValueError, TypeError):
+                        aid_info = {"audio_id": s_custom.strip(), "start_sec": -1}
+                    resolved = resolve_audio_track_by_id(
+                        settings,
+                        db,
+                        str(aid_info.get("audio_id") or ""),
+                        song_pillar,
+                        quote_text=chosen_quote_text or updated.normalized_instructions,
+                        temp_dir=work_dir,
+                        target_duration_sec=target_dur,
+                    )
+                    if resolved is not None:
+                        chosen_track = resolved
+                        break
+                    continue
+                if s_act == "local_audio" and s_custom.strip() and Path(s_custom.strip()).exists():
+                    _track("pick")
+                    chosen_track = prepare_custom_local_audio(
+                        settings,
+                        Path(s_custom.strip()),
+                        song_pillar,
+                        quote_text=updated.normalized_instructions,
+                        target_duration_sec=target_dur,
+                    )
+                    break
+
+                _track(s_act)
+                chosen_track = options[max(0, min(s_idx, len(options) - 1))][0]
+                break
+
+            if chosen_track is not None:
+                updated.add_music = True
+                updated.requested_song_query = chosen_track.title
+                extra_notes.append(f"Selected song: {chosen_track.title}")
+
+        # 3. Quality-Upgrade Creative Question (visual finish if grade wasn't explicitly specified)
+        if not user_inactive and updated.requested_color_grade == "cinematic":
+            q = cls._build_quality_question(settings, updated, media_assets, mock=mock)
+            c_act, c_val = request_telegram_creative_choice(
+                settings,
+                q.question,
+                q.options,
+                default_index=q.default_index,
+                timeout_sec=timeout_sec,
+            )
+            if c_act == "cancel":
+                return ConsultationResult(status="cancel", cancelled_stage="creative_choice", brief=updated)
+            _track(c_act)
+            picked_text = (
+                c_val.strip()
+                if c_act == "custom" and isinstance(c_val, str)
+                else q.options[max(0, min(int(c_val) if isinstance(c_val, int) else q.default_index, len(q.options) - 1))]
+            )
+            low_p = picked_text.lower()
+            if any(k in low_p for k in ("warm", "golden")):
+                updated.requested_color_grade = "warm"
+            elif any(k in low_p for k in ("moody", "dark")):
+                updated.requested_color_grade = "moody"
+            elif any(k in low_p for k in ("natural", "clean")):
+                updated.requested_color_grade = "natural"
+            elif any(k in low_p for k in ("bw", "black", "mono")):
+                updated.requested_color_grade = "bw"
+            elif "vintage" in low_p or "retro" in low_p:
+                updated.requested_color_grade = "vintage"
+            elif "vibrant" in low_p or "pop" in low_p:
+                updated.requested_color_grade = "vibrant"
+            updated.normalized_instructions = f"{updated.normalized_instructions} | Visual preference: {picked_text}"
+            extra_notes.append(f"Visual finish: {picked_text}")
+
+        return ConsultationResult(
+            status="ok",
+            brief=updated,
+            chosen_audio_track=chosen_track,
+            chosen_quote_text=chosen_quote_text,
+            chosen_quote_payoff=chosen_quote_payoff,
+            extra_notes=extra_notes,
+        )
+
+
+def sanitize_edit_plan(
+    plan: EditTaskPlan,
+    media_assets: Sequence[EditMediaAsset],
+    brief: VoiceEditBrief,
+    *,
+    has_custom_music: bool = False,
+) -> EditTaskPlan:
+    """Clamp all trim timings, speeds, durations, overlays, and audio modes to valid bounds."""
+    by_id = {m.media_id: m for m in media_assets}
+    default_id = media_assets[0].media_id if media_assets else ""
+
+    sanitized_segs: list[TimelineSegmentSpec] = []
+    src_segs = list(plan.timeline_tasks)
+    if not src_segs and media_assets:
+        for asset in media_assets:
+            dur = min(5.0, max(2.0, asset.duration_sec)) if asset.kind == "video" and asset.duration_sec > 0 else 3.5
+            src_segs.append(
+                TimelineSegmentSpec(
+                    source_type="user_media",
+                    media_id=asset.media_id,
+                    trim_start_sec=0.0,
+                    trim_end_sec=dur if asset.kind == "video" else None,
+                    display_duration_sec=dur,
+                    color_grade=brief.requested_color_grade,
+                )
+            )
+
+    for seg in src_segs:
+        seg_copy = seg.model_copy(deep=True)
+        seg_copy.speed = round(min(2.0, max(0.5, float(seg_copy.speed or 1.0))), 2)
+
+        if seg_copy.source_type == "user_media":
+            asset = by_id.get(seg_copy.media_id) or (by_id.get(default_id) if default_id else None)
+            if asset is None:
+                continue
+            seg_copy.media_id = asset.media_id
+            if asset.kind == "video":
+                max_d = asset.duration_sec if asset.duration_sec > 0 else max(3.5, seg_copy.display_duration_sec)
+                t_start = max(0.0, min(float(seg_copy.trim_start_sec or 0.0), max(0.0, max_d - 0.8)))
+                raw_end = seg_copy.trim_end_sec if seg_copy.trim_end_sec is not None else (t_start + seg_copy.display_duration_sec * seg_copy.speed)
+                t_end = min(max_d, max(t_start + 0.8, float(raw_end)))
+                seg_copy.trim_start_sec = round(t_start, 2)
+                seg_copy.trim_end_sec = round(t_end, 2)
+                eff_dur = (t_end - t_start) / seg_copy.speed
+                seg_copy.display_duration_sec = round(min(30.0, max(1.0, eff_dur)), 2)
+            else:
+                seg_copy.trim_start_sec = 0.0
+                seg_copy.trim_end_sec = None
+                seg_copy.display_duration_sec = round(min(30.0, max(1.0, float(seg_copy.display_duration_sec or 3.5))), 2)
+        else:
+            seg_copy.trim_start_sec = 0.0
+            seg_copy.trim_end_sec = None
+            seg_copy.display_duration_sec = round(min(30.0, max(1.0, float(seg_copy.display_duration_sec or 3.5))), 2)
+
+        sanitized_segs.append(seg_copy)
+
+    # Cap total timeline duration <= 90.0s proportionally
+    total_dur = sum(s.display_duration_sec for s in sanitized_segs)
+    if total_dur > 90.0 and sanitized_segs:
+        scale = 90.0 / total_dur
+        for s in sanitized_segs:
+            s.display_duration_sec = round(max(1.0, s.display_duration_sec * scale), 2)
+        total_dur = sum(s.display_duration_sec for s in sanitized_segs)
+
+    total_dur = max(1.5, total_dur)
+    sanitized_overlays: list[TextOverlaySpec] = []
+    for ov in plan.overlay_tasks:
+        txt = ov.text.strip()
+        if not txt:
+            continue
+        ov_copy = ov.model_copy(deep=True)
+        ov_copy.text = txt
+        ov_copy.start_sec = round(max(0.0, min(float(ov_copy.start_sec), max(0.0, total_dur - 0.8))), 2)
+        ov_copy.end_sec = round(min(total_dur, max(ov_copy.start_sec + 0.8, float(ov_copy.end_sec))), 2)
+        ov_copy.font_scale = round(min(1.6, max(0.6, float(ov_copy.font_scale or 1.0))), 2)
+        sanitized_overlays.append(ov_copy)
+
+    audio = plan.audio_task.model_copy(deep=True)
+    audio.original_volume = round(min(2.0, max(0.0, float(audio.original_volume))), 2)
+    audio.music_volume = round(min(1.5, max(0.05, float(audio.music_volume))), 2)
+
+    any_unmuted_orig_audio = any(
+        s.source_type == "user_media"
+        and (by_id.get(s.media_id) is not None and by_id[s.media_id].has_audio)
+        and (not s.mute_clip_audio)
+        for s in sanitized_segs
+    )
+    if has_custom_music and audio.mode in {"original_only", "silent"}:
+        audio.mode = "original_plus_music" if any_unmuted_orig_audio else "music_only"
+    elif brief.add_music and audio.mode in {"original_only", "silent"}:
+        audio.mode = "original_plus_music" if (any_unmuted_orig_audio and brief.keep_original_audio) else "music_only"
+
+    if audio.mode == "original_only" and not any_unmuted_orig_audio:
+        audio.mode = "silent"
+    elif audio.mode == "original_plus_music" and not any_unmuted_orig_audio:
+        audio.mode = "music_only"
+
+    out = plan.model_copy(deep=True)
+    out.timeline_tasks = sanitized_segs
+    out.overlay_tasks = sanitized_overlays
+    out.audio_task = audio
+    return out
+
+
+class EditDirectorAgent:
+    """Subagent 2: decomposes VoiceEditBrief + probed media into coordinated subagent tasks."""
+
+    @classmethod
+    def _fallback_plan(
+        cls,
+        brief: VoiceEditBrief,
+        media_assets: Sequence[EditMediaAsset],
+        *,
+        has_custom_music: bool,
+    ) -> EditTaskPlan:
+        n = max(1, len(media_assets) + len(brief.extra_broll_requests) + len(brief.extra_image_requests))
+        per_dur = (
+            round(max(1.5, min(12.0, brief.target_duration_sec / n)), 2)
+            if brief.target_duration_sec
+            else (4.5 if n == 1 else 3.2)
+        )
+        lower_inst = brief.normalized_instructions.lower()
+        crop_mode: CropMode = "fit_blur" if ("fit" in lower_inst or "blur" in lower_inst or "no crop" in lower_inst) else "fill"
+        speed = 0.75 if ("slow" in lower_inst or "slomo" in lower_inst or "slow-mo" in lower_inst) else (1.4 if "fast" in lower_inst else 1.0)
+
+        segs: list[TimelineSegmentSpec] = []
+        for idx, m in enumerate(media_assets):
+            clip_dur = (
+                min(m.duration_sec, per_dur * speed)
+                if m.kind == "video" and m.duration_sec > 0
+                else per_dur
+            )
+            segs.append(
+                TimelineSegmentSpec(
+                    source_type="user_media",
+                    media_id=m.media_id,
+                    trim_start_sec=0.0,
+                    trim_end_sec=clip_dur if m.kind == "video" else None,
+                    display_duration_sec=round(clip_dur / speed, 2) if m.kind == "video" else per_dur,
+                    speed=speed,
+                    crop_mode=crop_mode,
+                    color_grade=brief.requested_color_grade,
+                    motion="zoom_in" if m.kind == "image" else "none",
+                    transition_in="fade" if idx > 0 else "cut",
+                    mute_clip_audio=(not brief.keep_original_audio),
+                )
+            )
+        for q in brief.extra_broll_requests:
+            segs.append(
+                TimelineSegmentSpec(
+                    source_type="stock_broll",
+                    broll_query=q,
+                    display_duration_sec=per_dur,
+                    color_grade=brief.requested_color_grade,
+                    transition_in="fade",
+                )
+            )
+        for p in brief.extra_image_requests:
+            segs.append(
+                TimelineSegmentSpec(
+                    source_type="ai_image",
+                    ai_image_prompt=p,
+                    display_duration_sec=per_dur,
+                    color_grade=brief.requested_color_grade,
+                    motion="zoom_in",
+                    transition_in="fade",
+                )
+            )
+
+        total_dur = max(2.0, sum(s.display_duration_sec for s in segs))
+        overlays: list[TextOverlaySpec] = []
+        if brief.requested_overlays:
+            slot = total_dur / len(brief.requested_overlays)
+            for idx, txt in enumerate(brief.requested_overlays):
+                overlays.append(
+                    TextOverlaySpec(
+                        text=txt,
+                        start_sec=round(idx * slot, 2),
+                        end_sec=round(min(total_dur, (idx + 1) * slot), 2),
+                        position="center",
+                        style_preset="poetic_serif",
+                    )
+                )
+
+        has_audio = any(m.has_audio for m in media_assets)
+        if has_custom_music or brief.add_music:
+            mode: Literal["original_only", "music_only", "original_plus_music", "silent"] = (
+                "original_plus_music" if (has_audio and brief.keep_original_audio) else "music_only"
+            )
+        else:
+            mode = "original_only" if (has_audio and brief.keep_original_audio) else "silent"
+
+        lang: Language = "en" if brief.detected_language == "en" else "hi"
+        return EditTaskPlan(
+            summary=f"Edited {len(segs)} segment(s) · grade={brief.requested_color_grade} · audio={mode}",
+            timeline_tasks=segs,
+            overlay_tasks=overlays,
+            audio_task=AudioMixSpec(
+                mode=mode,
+                original_volume=1.0,
+                music_volume=0.35 if mode == "original_plus_music" else 0.85,
+                music_query=brief.requested_song_query,
+                music_language=lang,
+                music_mood=brief.requested_mood or "cinematic",
+            ),
+            auto_subtitles=brief.auto_subtitles,
+            subtitle_language=lang,
+            caption=f"Edited Reel ✨ ({brief.requested_mood})",
+            hashtags=["reels", "editedreel", "aesthetic", "trending"],
+        )
+
+    @classmethod
+    def plan_tasks(
+        cls,
+        settings: Settings,
+        *,
+        brief: VoiceEditBrief,
+        media_assets: Sequence[EditMediaAsset],
+        has_custom_music: bool = False,
+        mock: bool = False,
+    ) -> EditTaskPlan:
+        """Create and sanitize a structured EditTaskPlan for downstream specialist subagents."""
+        if mock or not settings.has_gemini:
+            raw = cls._fallback_plan(brief, media_assets, has_custom_music=has_custom_music)
+            return sanitize_edit_plan(raw, media_assets, brief, has_custom_music=has_custom_music)
+
+        media_lines = [
+            (
+                f"- media_id={m.media_id!r} | kind={m.kind} | dur={m.duration_sec:.2f}s | "
+                f"size={m.width}x{m.height} | has_audio={m.has_audio} | name={m.filename!r}"
+            )
+            for m in media_assets
+        ]
+        prompt = f"""
+You are Subagent 2 (Lead Edit Director) orchestrating specialist subagents:
+- Subagent 3 (`VisualTimelineAgent`) handles trimming, speed, fill/fit_blur framing, color grading, image Ken Burns motion, and optional stock B-roll / AI images.
+- Subagent 4 (`TextOverlayAgent`) handles timed on-screen titles/quotes and auto-subtitles.
+- Subagent 5 (`AudioMixAgent`) handles original audio + background music mixing.
+
+User Brief (from Subagent 1):
+{brief.model_dump_json(indent=2)}
+
+User Uploaded Media Assets:
+{chr(10).join(media_lines)}
+User Uploaded Custom Music Track: {has_custom_music}
+
+Rules:
+1. Assign every uploaded `media_id` cleanly in `timeline_tasks` unless the user explicitly asked to exclude one.
+2. Respect `trim_start_sec`, `trim_end_sec`, `speed` (0.5–2.0), `crop_mode` (`fill` or `fit_blur`), `color_grade`, and `transition_in` (`cut` or `fade`).
+3. Include `stock_broll` (`broll_query`) or `ai_image` (`ai_image_prompt`) segments ONLY if the user asked to add extra clips/images.
+4. Put requested text quotes/titles in `overlay_tasks` with crisp non-overlapping `[start_sec, end_sec]` within total timeline duration and `position` (`top`/`center`/`bottom`).
+5. Choose `audio_task.mode`: `original_only`, `music_only`, `original_plus_music`, or `silent`. Keep `music_language` matching Hindi/Hinglish (`hi`) vs English (`en`).
+"""
+        genai_client = genai.Client(api_key=settings.gemini_api_key)
+        model_candidates = [
+            m
+            for m in dict.fromkeys((settings.gemini_text_model, "gemini-2.5-flash", settings.gemini_utility_model))
+            if m
+        ]
+        for model_name in model_candidates:
+            try:
+                res = genai_client.models.generate_content(
+                    model=model_name,
+                    contents=prompt,
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        response_schema=EditTaskPlan,
+                        temperature=0.2,
+                    ),
+                )
+                parsed = EditTaskPlan.model_validate_json(res.text)
+                return sanitize_edit_plan(parsed, media_assets, brief, has_custom_music=has_custom_music)
+            except Exception as exc:
+                logger.warning("EditDirectorAgent failed on %s: %s", model_name, exc)
+
+        raw = cls._fallback_plan(brief, media_assets, has_custom_music=has_custom_music)
+        return sanitize_edit_plan(raw, media_assets, brief, has_custom_music=has_custom_music)
+
+
+class VisualTimelineAgent:
+    """Subagent 3: resolves every user media, stock B-roll, and AI image segment & 2x image canvas."""
+
+    @staticmethod
+    def prepare(
+        settings: Settings,
+        db: Database,
+        *,
+        plan: EditTaskPlan,
+        media_assets: Sequence[EditMediaAsset],
+        work_dir: Path,
+        mock: bool = False,
+    ) -> list[PreparedSegment]:
+        by_id = {m.media_id: m for m in media_assets}
+        style_map: dict[ColorGrade, StylePreset] = {
+            "natural": "whisper_minimal",
+            "cinematic": "cinematic_film",
+            "warm": "golden_editorial",
+            "moody": "midnight_glow",
+            "bw": "dark_minimal",
+            "vibrant": "golden_editorial",
+            "vintage": "poetic_serif",
+        }
+        prepared: list[PreparedSegment] = []
+
+        for idx, spec in enumerate(plan.timeline_tasks):
+            seg_dir = work_dir / f"seg_{idx}"
+            seg_dir.mkdir(parents=True, exist_ok=True)
+            preset = style_map.get(spec.color_grade, "cinematic_film")
+
+            if spec.source_type == "stock_broll":
+                asset = acquire_visual_asset(
+                    settings,
+                    prompt=spec.broll_query or "cinematic mood landscape",
+                    pillar="travel",
+                    style_preset=preset,
+                    out_dir=seg_dir,
+                    db=db,
+                    mock=mock,
+                    video_search_query=spec.broll_query or "cinematic landscape",
+                    clip_count=1,
+                    bg_mode="video",
+                )
+                is_img = asset.kind == "image"
+                styled_2x = None
+                if is_img:
+                    styled_2x = seg_dir / f"seg_{idx}_2x.png"
+                    _prepare_styled_background(asset.path, styled_2x, preset, upscale_2x=True)
+                prepared.append(
+                    PreparedSegment(
+                        kind="image" if is_img else "video",
+                        source_path=asset.path,
+                        styled_2x_path=styled_2x,
+                        trim_start_sec=0.0,
+                        raw_duration_sec=spec.display_duration_sec,
+                        effective_duration_sec=spec.display_duration_sec,
+                        speed=1.0 if is_img else spec.speed,
+                        crop_mode=spec.crop_mode,
+                        color_grade=spec.color_grade,
+                        motion=spec.motion,
+                        transition_in=spec.transition_in,
+                        has_audio=False,
+                        mute_clip_audio=True,
+                        label=f"broll:{spec.broll_query[:25]}",
+                    )
+                )
+                continue
+
+            if spec.source_type == "ai_image":
+                asset = acquire_visual_asset(
+                    settings,
+                    prompt=spec.ai_image_prompt or "9:16 atmospheric scene, zero text",
+                    pillar="peace",
+                    style_preset=preset,
+                    out_dir=seg_dir,
+                    db=db,
+                    mock=mock,
+                    clip_count=1,
+                    bg_mode="image",
+                )
+                styled_2x = seg_dir / f"seg_{idx}_2x.png"
+                _prepare_styled_background(asset.path, styled_2x, preset, upscale_2x=True)
+                prepared.append(
+                    PreparedSegment(
+                        kind="image",
+                        source_path=asset.path,
+                        styled_2x_path=styled_2x,
+                        trim_start_sec=0.0,
+                        raw_duration_sec=spec.display_duration_sec,
+                        effective_duration_sec=spec.display_duration_sec,
+                        speed=1.0,
+                        crop_mode=spec.crop_mode,
+                        color_grade=spec.color_grade,
+                        motion=spec.motion,
+                        transition_in=spec.transition_in,
+                        has_audio=False,
+                        mute_clip_audio=True,
+                        label=f"ai_img:{spec.ai_image_prompt[:25]}",
+                    )
+                )
+                continue
+
+            asset_meta = by_id.get(spec.media_id)
+            if asset_meta is None:
+                continue
+            src_path = Path(asset_meta.local_path)
+            if asset_meta.kind == "image":
+                styled_2x = seg_dir / f"seg_{idx}_2x.png"
+                _prepare_styled_background(src_path, styled_2x, preset, upscale_2x=True)
+                prepared.append(
+                    PreparedSegment(
+                        kind="image",
+                        source_path=src_path,
+                        styled_2x_path=styled_2x,
+                        trim_start_sec=0.0,
+                        raw_duration_sec=spec.display_duration_sec,
+                        effective_duration_sec=spec.display_duration_sec,
+                        speed=1.0,
+                        crop_mode=spec.crop_mode,
+                        color_grade=spec.color_grade,
+                        motion=spec.motion,
+                        transition_in=spec.transition_in,
+                        has_audio=False,
+                        mute_clip_audio=True,
+                        label=asset_meta.filename,
+                    )
+                )
+            else:
+                raw_dur = round(
+                    max(0.8, (spec.trim_end_sec or (spec.trim_start_sec + spec.display_duration_sec * spec.speed)) - spec.trim_start_sec),
+                    3,
+                )
+                eff_dur = round(max(0.8, raw_dur / spec.speed), 3)
+                prepared.append(
+                    PreparedSegment(
+                        kind="video",
+                        source_path=src_path,
+                        styled_2x_path=None,
+                        trim_start_sec=spec.trim_start_sec,
+                        raw_duration_sec=raw_dur,
+                        effective_duration_sec=eff_dur,
+                        speed=spec.speed,
+                        crop_mode=spec.crop_mode,
+                        color_grade=spec.color_grade,
+                        motion=spec.motion,
+                        transition_in=spec.transition_in,
+                        has_audio=asset_meta.has_audio,
+                        mute_clip_audio=spec.mute_clip_audio,
+                        label=asset_meta.filename,
+                    )
+                )
+        return prepared
+
+
+class TextOverlayAgent:
+    """Subagent 4: builds optional auto-subtitles & renders transparent 1080x1920 text PNG overlays."""
+
+    @staticmethod
+    def _render_overlay_png(
+        settings: Settings,
+        spec: TextOverlaySpec,
+        out_path: Path,
+    ) -> Path:
+        preset_cfg = STYLE_PRESETS.get(spec.style_preset, STYLE_PRESETS["poetic_serif"])
+        role = str(preset_cfg.get("hook_font", "playfair"))
+        font_size = max(36, min(88, int(round(56 * spec.font_scale))))
+        font = _load_font(settings, role, font_size)
+
+        img = Image.new("RGBA", (REEL_WIDTH, REEL_HEIGHT), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(img)
+        max_w = 820
+        lines = _wrap_text(draw, spec.text, font, max_w)
+        line_h = int(round(font_size * 1.28))
+        text_h = max(line_h, len(lines) * line_h)
+
+        widths = []
+        for ln in lines:
+            bbox = draw.textbbox((0, 0), ln, font=font)
+            widths.append(bbox[2] - bbox[0])
+        box_w = min(REEL_WIDTH - 80, max(widths or [200]) + 72)
+        box_h = text_h + 44
+
+        y_map: dict[OverlayPosition, int] = {
+            "top": 270,
+            "center": (REEL_HEIGHT - box_h) // 2,
+            "bottom": REEL_HEIGHT - box_h - 330,
+        }
+        top_y = y_map.get(spec.position, (REEL_HEIGHT - box_h) // 2)
+        left_x = (REEL_WIDTH - box_w) // 2
+
+        draw.rounded_rectangle(
+            (left_x, top_y, left_x + box_w, top_y + box_h),
+            radius=28,
+            fill=(10, 12, 18, 155),
+            outline=(255, 255, 255, 55),
+            width=2,
+        )
+        cur_y = top_y + 22
+        for ln in lines:
+            bbox = draw.textbbox((0, 0), ln, font=font)
+            lw = bbox[2] - bbox[0]
+            tx = (REEL_WIDTH - lw) // 2
+            draw.text((tx + 2, cur_y + 2), ln, font=font, fill=(0, 0, 0, 190))
+            draw.text((tx, cur_y), ln, font=font, fill=(252, 250, 246, 255))
+            cur_y += line_h
+
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        img.save(out_path, format="PNG")
+        return out_path
+
+    @classmethod
+    def prepare(
+        cls,
+        settings: Settings,
+        *,
+        plan: EditTaskPlan,
+        segments: Sequence[PreparedSegment],
+        work_dir: Path,
+        audio_mix: PreparedAudioMix | None = None,
+        preselected_track: AudioTrack | None = None,
+        wants_lyrics_overlay: bool = False,
+        mock: bool = False,
+    ) -> list[PreparedOverlay]:
+        specs = list(plan.overlay_tasks)
+        total_dur = max(1.5, sum(s.effective_duration_sec for s in segments))
+
+        if wants_lyrics_overlay and audio_mix is not None and audio_mix.music_path is not None and audio_mix.music_path.exists():
+            track_for_lyrics = preselected_track or AudioTrack(
+                audio_id="editor_song",
+                source="local",
+                title=audio_mix.music_title or "Selected Song",
+                duration_ms=int(round(total_dur * 1000)),
+                start_sec=audio_mix.music_start_sec,
+                local_path=str(audio_mix.music_path),
+            )
+            try:
+                lyrics_plan = extract_synced_lyrics_from_audio(
+                    settings,
+                    track_for_lyrics,
+                    start_sec=audio_mix.music_start_sec,
+                    duration_sec=total_dur,
+                    language=plan.subtitle_language,
+                    temp_dir=work_dir,
+                    mock=mock,
+                )
+                for cue in lyrics_plan.cues:
+                    specs.append(
+                        TextOverlaySpec(
+                            text=cue.text,
+                            start_sec=round(max(0.0, cue.start_sec), 2),
+                            end_sec=round(min(total_dur, max(cue.start_sec + 0.6, cue.end_sec)), 2),
+                            position="center",
+                            style_preset="poetic_serif",
+                        )
+                    )
+            except Exception as exc:
+                logger.warning("Song lyrics overlay extraction skipped: %s", exc)
+
+        if plan.auto_subtitles and not mock and settings.has_gemini:
+            offset_sec = 0.0
+            ffmpeg_exe = resolve_ffmpeg_exe(settings)
+            for idx, seg in enumerate(segments):
+                if seg.kind == "video" and seg.has_audio:
+                    wav_out = work_dir / f"_sub_clip_{idx}.wav"
+                    proc = subprocess.run(
+                        [
+                            ffmpeg_exe,
+                            "-y",
+                            "-ss",
+                            f"{seg.trim_start_sec:.2f}",
+                            "-t",
+                            f"{seg.raw_duration_sec:.2f}",
+                            "-i",
+                            str(seg.source_path),
+                            "-vn",
+                            "-ar",
+                            "16000",
+                            "-ac",
+                            "1",
+                            str(wav_out),
+                        ],
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+                    if proc.returncode == 0 and wav_out.exists() and wav_out.stat().st_size > 2000:
+                        try:
+                            dummy_track = AudioTrack(
+                                audio_id=f"clip_{idx}",
+                                source="synthetic",
+                                title="Spoken Audio",
+                                duration_ms=int(round(seg.effective_duration_sec * 1000)),
+                            )
+                            draft = LyricTranscriberAgent.extract_verified_lyrics(
+                                settings,
+                                wav_out.read_bytes(),
+                                "audio/wav",
+                                dummy_track,
+                                duration_sec=seg.effective_duration_sec,
+                                language=plan.subtitle_language,
+                            )
+                            if draft and draft.lines:
+                                synced = LyricSyncAgent.align_lines_to_audio(
+                                    settings,
+                                    wav_out,
+                                    draft,
+                                    duration_sec=seg.effective_duration_sec,
+                                    language=plan.subtitle_language,
+                                )
+                                for cue in synced.cues:
+                                    specs.append(
+                                        TextOverlaySpec(
+                                            text=cue.text,
+                                            start_sec=round(offset_sec + cue.start_sec, 2),
+                                            end_sec=round(offset_sec + cue.end_sec, 2),
+                                            position="bottom",
+                                            style_preset="whisper_minimal",
+                                            font_scale=0.88,
+                                        )
+                                    )
+                        except Exception as exc:
+                            logger.warning("Auto-subtitle extraction skipped for seg %d: %s", idx, exc)
+                offset_sec += seg.effective_duration_sec
+
+        overlays: list[PreparedOverlay] = []
+        for idx, spec in enumerate(specs):
+            png_path = work_dir / f"overlay_{idx}.png"
+            cls._render_overlay_png(settings, spec, png_path)
+            overlays.append(
+                PreparedOverlay(
+                    png_path=png_path,
+                    start_sec=spec.start_sec,
+                    end_sec=spec.end_sec,
+                    fade_sec=0.22,
+                )
+            )
+        return overlays
+
+
+class AudioMixAgent:
+    """Subagent 5: acquires background music (user upload or AI catalog/IG match) & sets levels."""
+
+    @staticmethod
+    def prepare(
+        settings: Settings,
+        db: Database,
+        *,
+        plan: EditTaskPlan,
+        brief: VoiceEditBrief,
+        custom_music_files: Sequence[Path],
+        total_duration_sec: float,
+        work_dir: Path,
+        preselected_track: AudioTrack | None = None,
+        mock: bool = False,
+    ) -> PreparedAudioMix:
+        spec = plan.audio_task
+        if spec.mode in {"original_only", "silent"}:
+            return PreparedAudioMix(
+                mode=spec.mode,
+                original_volume=spec.original_volume,
+                music_volume=0.0,
+            )
+
+        if custom_music_files and custom_music_files[0].exists():
+            return PreparedAudioMix(
+                mode=spec.mode,
+                original_volume=spec.original_volume,
+                music_volume=spec.music_volume,
+                music_path=custom_music_files[0],
+                music_start_sec=0.0,
+                music_title=custom_music_files[0].name,
+            )
+
+        if preselected_track is not None and preselected_track.local_path and Path(preselected_track.local_path).exists():
+            return PreparedAudioMix(
+                mode=spec.mode,
+                original_volume=spec.original_volume,
+                music_volume=spec.music_volume,
+                music_path=Path(preselected_track.local_path),
+                music_start_sec=float(preselected_track.start_sec or 0.0),
+                music_title=preselected_track.title,
+            )
+
+        latest = db.get_latest_trend_brief()
+        if latest:
+            _, trend_brief = latest
+        else:
+            _, trend_brief = build_daily_trend_brief(settings, db, mock=True)
+
+        track = select_audio_track(
+            settings,
+            db,
+            "peace",
+            quote_text=brief.normalized_instructions,
+            mood_hint=spec.music_mood or brief.requested_mood or "cinematic",
+            music_search_query=spec.music_query or brief.requested_song_query,
+            music_query_override=spec.music_query or brief.requested_song_query,
+            language=spec.music_language,
+            trend_brief=trend_brief,
+            temp_dir=work_dir,
+            mock=mock,
+            target_duration_sec=total_duration_sec,
+        )
+        if track.local_path and Path(track.local_path).exists():
+            return PreparedAudioMix(
+                mode=spec.mode,
+                original_volume=spec.original_volume,
+                music_volume=spec.music_volume,
+                music_path=Path(track.local_path),
+                music_start_sec=float(track.start_sec or 0.0),
+                music_title=track.title,
+            )
+
+        fallback_mode: Literal["original_only", "silent"] = (
+            "original_only" if spec.mode == "original_plus_music" else "silent"
+        )
+        return PreparedAudioMix(mode=fallback_mode, original_volume=spec.original_volume, music_volume=0.0)
+
+
+class FinalIntegratorAgent:
+    """Subagent 6: integrates timeline segments, overlays, subtitles, and mixed audio into final MP4."""
+
+    @staticmethod
+    def _build_atempo_chain(speed: float) -> str:
+        s = min(2.0, max(0.5, float(speed)))
+        if abs(s - 1.0) < 0.02:
+            return "anull"
+        return f"atempo={s:.3f}"
+
+    @classmethod
+    def integrate(
+        cls,
+        settings: Settings,
+        *,
+        segments: Sequence[PreparedSegment],
+        overlays: Sequence[PreparedOverlay],
+        audio_mix: PreparedAudioMix,
+        output_video_path: Path,
+        output_cover_path: Path,
+        work_dir: Path,
+    ) -> float:
+        if not segments:
+            raise ValueError("FinalIntegratorAgent requires at least one prepared segment.")
+        ffmpeg_exe = resolve_ffmpeg_exe(settings)
+        output_video_path.parent.mkdir(parents=True, exist_ok=True)
+        work_dir.mkdir(parents=True, exist_ok=True)
+
+        total_dur = round(sum(s.effective_duration_sec for s in segments), 3)
+        cmd_inputs: list[str] = []
+        filter_parts: list[str] = []
+        v_labels: list[str] = []
+        a_labels: list[str] = []
+        in_idx = 0
+
+        for idx, seg in enumerate(segments):
+            grade_filter = COLOR_GRADE_FILTERS.get(seg.color_grade, COLOR_GRADE_FILTERS["cinematic"])
+            fade_part = ",fade=t=in:st=0:d=0.30" if seg.transition_in == "fade" and idx > 0 else ""
+
+            if seg.kind == "image":
+                src = seg.styled_2x_path or seg.source_path
+                frames_cnt = max(1, int(round(seg.effective_duration_sec * REEL_FPS)))
+                z_step = round(0.14 / frames_cnt, 6)
+                cmd_inputs.extend(["-i", str(src)])
+                if seg.motion == "zoom_in":
+                    zoom_expr = f"zoompan=z='min(zoom+{z_step},1.14)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames_cnt}:s={REEL_WIDTH}x{REEL_HEIGHT}:fps={REEL_FPS}"
+                elif seg.motion == "zoom_out":
+                    zoom_expr = f"zoompan=z='if(eq(on,1),1.14,max(1.0,zoom-{z_step}))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames_cnt}:s={REEL_WIDTH}x{REEL_HEIGHT}:fps={REEL_FPS}"
+                else:
+                    zoom_expr = f"zoompan=z='1.0':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames_cnt}:s={REEL_WIDTH}x{REEL_HEIGHT}:fps={REEL_FPS}"
+
+                filter_parts.append(
+                    f"[{in_idx}:v]{zoom_expr},setsar=1,fps={REEL_FPS},{grade_filter}{fade_part},"
+                    f"trim=duration={seg.effective_duration_sec:.3f},setpts=PTS-STARTPTS,format=rgba[segv_{idx}];"
+                )
+                in_idx += 1
+            else:
+                cmd_inputs.extend([
+                    "-stream_loop", "-1",
+                    "-ss", f"{seg.trim_start_sec:.2f}",
+                    "-t", f"{seg.raw_duration_sec:.3f}",
+                    "-i", str(seg.source_path),
+                ])
+                pts_filter = f"setpts=(PTS-STARTPTS)/{seg.speed:.3f}"
+                if seg.crop_mode == "fit_blur":
+                    frame_chain = (
+                        f"[{in_idx}:v]{pts_filter},split[fb_{idx}][ff_{idx}];"
+                        f"[fb_{idx}]scale={REEL_WIDTH}:{REEL_HEIGHT}:force_original_aspect_ratio=increase,"
+                        f"crop={REEL_WIDTH}:{REEL_HEIGHT},boxblur=24:4[bg_{idx}];"
+                        f"[ff_{idx}]scale={REEL_WIDTH}:{REEL_HEIGHT}:force_original_aspect_ratio=decrease[fg_{idx}];"
+                        f"[bg_{idx}][fg_{idx}]overlay=(W-w)/2:(H-h)/2,setsar=1,fps={REEL_FPS},"
+                        f"{grade_filter}{fade_part},trim=duration={seg.effective_duration_sec:.3f},"
+                        f"setpts=PTS-STARTPTS,format=rgba[segv_{idx}];"
+                    )
+                else:
+                    frame_chain = (
+                        f"[{in_idx}:v]{pts_filter},scale={REEL_WIDTH}:{REEL_HEIGHT}:force_original_aspect_ratio=increase,"
+                        f"crop={REEL_WIDTH}:{REEL_HEIGHT},setsar=1,fps={REEL_FPS},"
+                        f"{grade_filter}{fade_part},trim=duration={seg.effective_duration_sec:.3f},"
+                        f"setpts=PTS-STARTPTS,format=rgba[segv_{idx}];"
+                    )
+                filter_parts.append(frame_chain)
+
+                if audio_mix.mode in {"original_only", "original_plus_music"} and seg.has_audio and not seg.mute_clip_audio:
+                    atempo = cls._build_atempo_chain(seg.speed)
+                    filter_parts.append(
+                        f"[{in_idx}:a]aresample=44100,aformat=channel_layouts=stereo,"
+                        f"{atempo},atrim=0:{seg.effective_duration_sec:.3f},asetpts=PTS-STARTPTS[sega_{idx}];"
+                    )
+                    a_labels.append(f"[sega_{idx}]")
+                in_idx += 1
+
+                if audio_mix.mode in {"original_only", "original_plus_music"} and (not seg.has_audio or seg.mute_clip_audio):
+                    cmd_inputs.extend([
+                        "-f", "lavfi",
+                        "-t", f"{seg.effective_duration_sec:.3f}",
+                        "-i", "anullsrc=channel_layout=stereo:sample_rate=44100",
+                    ])
+                    filter_parts.append(
+                        f"[{in_idx}:a]atrim=0:{seg.effective_duration_sec:.3f},asetpts=PTS-STARTPTS[sega_{idx}];"
+                    )
+                    a_labels.append(f"[sega_{idx}]")
+                    in_idx += 1
+
+            if seg.kind == "image" and audio_mix.mode in {"original_only", "original_plus_music"}:
+                cmd_inputs.extend([
+                    "-f", "lavfi",
+                    "-t", f"{seg.effective_duration_sec:.3f}",
+                    "-i", "anullsrc=channel_layout=stereo:sample_rate=44100",
+                ])
+                filter_parts.append(
+                    f"[{in_idx}:a]atrim=0:{seg.effective_duration_sec:.3f},asetpts=PTS-STARTPTS[sega_{idx}];"
+                )
+                a_labels.append(f"[sega_{idx}]")
+                in_idx += 1
+
+            v_labels.append(f"[segv_{idx}]")
+
+        if len(v_labels) > 1:
+            filter_parts.append(
+                f"{''.join(v_labels)}concat=n={len(v_labels)}:v=1:a=0,"
+                f"trim=duration={total_dur:.3f},setpts=PTS-STARTPTS[vbase];"
+            )
+        else:
+            filter_parts.append(f"{v_labels[0]}trim=duration={total_dur:.3f},setpts=PTS-STARTPTS[vbase];")
+
+        cur_v = "vbase"
+        for oidx, ov in enumerate(overlays):
+            cmd_inputs.extend(["-loop", "1", "-t", f"{total_dur:.3f}", "-i", str(ov.png_path)])
+            st = max(0.0, ov.start_sec)
+            en = min(total_dur, max(st + 0.5, ov.end_sec))
+            fd = min(ov.fade_sec, max(0.08, (en - st) / 3.0))
+            out_st = max(st, en - fd)
+            next_v = f"vov_{oidx}"
+            filter_parts.append(
+                f"[{in_idx}:v]format=rgba,fade=t=in:st={st:.2f}:d={fd:.2f}:alpha=1,"
+                f"fade=t=out:st={out_st:.2f}:d={fd:.2f}:alpha=1[ov_a_{oidx}];"
+                f"[{cur_v}][ov_a_{oidx}]overlay=0:0:shortest=1:enable='between(t,{st:.2f},{en:.2f})'[{next_v}];"
+            )
+            cur_v = next_v
+            in_idx += 1
+
+        filter_parts.append(f"[{cur_v}]format=yuv420p[vout];")
+
+        fade_out_st = round(max(total_dur - 0.75, 0.25), 2)
+        if audio_mix.mode == "silent" or (audio_mix.mode in {"music_only", "original_plus_music"} and audio_mix.music_path is None) or (audio_mix.mode == "original_only" and not a_labels):
+            cmd_inputs.extend([
+                "-f", "lavfi",
+                "-t", f"{total_dur:.3f}",
+                "-i", "anullsrc=channel_layout=stereo:sample_rate=44100",
+            ])
+            audio_filter = f"[{in_idx}:a]atrim=0:{total_dur:.3f},asetpts=PTS-STARTPTS[aout]"
+        elif audio_mix.mode == "original_only":
+            if len(a_labels) > 1:
+                orig_concat = f"{''.join(a_labels)}concat=n={len(a_labels)}:v=0:a=1"
+            else:
+                orig_concat = f"{a_labels[0]}acopy"
+            audio_filter = (
+                f"{orig_concat},volume={audio_mix.original_volume:.2f},"
+                f"atrim=0:{total_dur:.3f},asetpts=PTS-STARTPTS[aout]"
+            )
+        elif audio_mix.mode == "music_only":
+            assert audio_mix.music_path is not None
+            ss_args = ["-ss", f"{audio_mix.music_start_sec:.2f}"] if audio_mix.music_start_sec > 0.1 else []
+            cmd_inputs.extend([*ss_args, "-stream_loop", "-1", "-i", str(audio_mix.music_path)])
+            audio_filter = (
+                f"[{in_idx}:a]aresample=44100,aformat=channel_layouts=stereo,"
+                f"atrim=0:{total_dur:.3f},asetpts=PTS-STARTPTS,"
+                f"volume={audio_mix.music_volume:.2f},"
+                f"afade=t=in:st=0:d=0.35,afade=t=out:st={fade_out_st:.2f}:d=0.75[aout]"
+            )
+        else:
+            assert audio_mix.music_path is not None
+            ss_args = ["-ss", f"{audio_mix.music_start_sec:.2f}"] if audio_mix.music_start_sec > 0.1 else []
+            cmd_inputs.extend([*ss_args, "-stream_loop", "-1", "-i", str(audio_mix.music_path)])
+            mus_idx = in_idx
+            orig_concat = (
+                f"{''.join(a_labels)}concat=n={len(a_labels)}:v=0:a=1"
+                if len(a_labels) > 1
+                else f"{a_labels[0]}acopy"
+            )
+            audio_filter = (
+                f"{orig_concat},volume={audio_mix.original_volume:.2f},"
+                f"atrim=0:{total_dur:.3f},asetpts=PTS-STARTPTS[orig_mix];"
+                f"[{mus_idx}:a]aresample=44100,aformat=channel_layouts=stereo,"
+                f"atrim=0:{total_dur:.3f},asetpts=PTS-STARTPTS,"
+                f"volume={audio_mix.music_volume:.2f},"
+                f"afade=t=in:st=0:d=0.35,afade=t=out:st={fade_out_st:.2f}:d=0.75[mus_mix];"
+                f"[orig_mix][mus_mix]amix=inputs=2:duration=first:dropout_transition=2:normalize=0,"
+                f"atrim=0:{total_dur:.3f},asetpts=PTS-STARTPTS[aout]"
+            )
+
+        filter_complex = "".join(filter_parts) + audio_filter
+        cmd = [
+            ffmpeg_exe,
+            "-y",
+            *cmd_inputs,
+            "-filter_complex",
+            filter_complex,
+            "-map",
+            "[vout]",
+            "-map",
+            "[aout]",
+            "-t",
+            f"{total_dur:.3f}",
+            "-c:v",
+            "libx264",
+            "-profile:v",
+            "high",
+            "-level:v",
+            "4.0",
+            "-pix_fmt",
+            "yuv420p",
+            "-r",
+            str(REEL_FPS),
+            "-c:a",
+            "aac",
+            "-b:a",
+            "128k",
+            "-ar",
+            "44100",
+            "-movflags",
+            "+faststart",
+            str(output_video_path),
+        ]
+        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        if proc.returncode != 0 or not output_video_path.exists():
+            raise RuntimeError(f"FFmpeg final integration failed ({proc.returncode}): {(proc.stderr or '')[-800:]}")
+
+        _extract_video_cover_frame(ffmpeg_exe, output_video_path, output_cover_path)
+        return total_dur
+
+
+def run_editor_pipeline(
+    settings: Settings,
+    db: Database,
+    *,
+    media_paths: Sequence[Path] | None = None,
+    voice_paths: Sequence[Path] | None = None,
+    custom_music_paths: Sequence[Path] | None = None,
+    text_instructions: Sequence[str] | None = None,
+    interactive_telegram: bool | None = None,
+    intake_timeout_sec: int = 600,
+    mock: bool = False,
+) -> dict[str, object]:
+    """Run the 6-subagent AI Video/Reel Editor workflow end-to-end and deliver to Telegram."""
+    is_interactive = (settings.has_telegram if interactive_telegram is None else interactive_telegram) and not mock
+    use_intake = is_interactive and not media_paths
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    edit_dir = settings.output_dir / f"edit_{settings.account_key}_{stamp}"
+    edit_dir.mkdir(parents=True, exist_ok=True)
+    intake_dir = edit_dir / "_intake"
+    tmp_dir = edit_dir / "_tmp"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+
+    media_files: list[tuple[Literal["video", "image"], Path]] = []
+    voice_files: list[Path] = [Path(p) for p in (voice_paths or []) if Path(p).exists()]
+    music_files: list[Path] = [Path(p) for p in (custom_music_paths or []) if Path(p).exists()]
+    notes: list[str] = [t.strip() for t in (text_instructions or []) if t and t.strip()]
+
+    for p in media_paths or []:
+        path_obj = Path(p)
+        if not path_obj.exists():
+            continue
+        kind: Literal["video", "image"] = (
+            "image" if path_obj.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"} else "video"
+        )
+        media_files.append((kind, path_obj))
+
+    with ExitStack() as poll_stack:
+        if is_interactive:
+            poll_stack.enter_context(telegram_polling_session(settings))
+
+        if use_intake:
+            act, bundle = request_telegram_editor_intake(
+                settings,
+                work_dir=intake_dir,
+                timeout_sec=intake_timeout_sec,
+            )
+            if act == "cancel":
+                shutil.rmtree(edit_dir, ignore_errors=True)
+                return {"status": "CANCELLED", "cancelled": True, "stage": "intake"}
+            media_files = list(bundle.get("media_files") or [])  # type: ignore[arg-type]
+            voice_files = list(bundle.get("voice_files") or [])  # type: ignore[arg-type]
+            music_files = list(bundle.get("custom_music_files") or [])  # type: ignore[arg-type]
+            notes = [*notes, *(bundle.get("text_notes") or [])]  # type: ignore[list-item]
+
+        if not media_files:
+            return {"status": "NO_MEDIA", "cancelled": False, "error": "No media files provided to edit."}
+
+        ffmpeg_exe = resolve_ffmpeg_exe(settings)
+        probed_assets = [
+            probe_media_asset(ffmpeg_exe, path, kind=kind, media_id=f"m{i + 1}")
+            for i, (kind, path) in enumerate(media_files)
+        ]
+
+        # Subagent 1: Voice & Text Instruction Understanding
+        brief = VoiceInstructionAgent.analyze(
+            settings,
+            voice_files=voice_files,
+            text_notes=notes,
+            work_dir=tmp_dir,
+            mock=mock,
+        )
+        if settings.has_telegram and not mock:
+            spoken_preview = (brief.raw_transcript or brief.normalized_instructions)[:240]
+            send_telegram_message(
+                settings,
+                f"🧠 Subagent 1 (Voice & Brief [{brief.detected_language}]): \"{spoken_preview}\"\n"
+                f"• Grade: {brief.requested_color_grade} | Music: {brief.add_music} | Quotes: {brief.wants_quote_options} | Lyrics: {brief.wants_lyrics_overlay}",
+            )
+
+        # Subagent 2: Interactive Creative Consultant (asks quality questions + gives quote/song choices)
+        consult_res = ConsultationResult(status="ok", brief=brief)
+        if is_interactive:
+            consult_res = CreativeConsultantAgent.consult(
+                settings,
+                db,
+                brief=brief,
+                media_assets=probed_assets,
+                has_custom_music=bool(music_files),
+                work_dir=tmp_dir,
+                timeout_sec=min(intake_timeout_sec, 120),
+                mock=mock,
+            )
+            if consult_res.status == "cancel":
+                shutil.rmtree(edit_dir, ignore_errors=True)
+                return {
+                    "status": "CANCELLED",
+                    "cancelled": True,
+                    "stage": consult_res.cancelled_stage or "consult",
+                }
+            brief = consult_res.brief
+
+    # Subagent 3: Lead Edit Director Task Planning
+    plan = EditDirectorAgent.plan_tasks(
+        settings,
+        brief=brief,
+        media_assets=probed_assets,
+        has_custom_music=bool(music_files) or (consult_res.chosen_audio_track is not None),
+        mock=mock,
+    )
+    if settings.has_telegram and not mock:
+        send_telegram_message(
+            settings,
+            f"🎬 Lead Director Plan: {plan.summary or f'{len(plan.timeline_tasks)} segments planned'}\n"
+            f"Running Visual, Overlay/Lyrics & Audio subagents now...",
+        )
+
+    # Subagents 4, 5, 6: Visual Timeline, Audio Mix, Text/Lyrics Overlays
+    segments = VisualTimelineAgent.prepare(
+        settings,
+        db,
+        plan=plan,
+        media_assets=probed_assets,
+        work_dir=tmp_dir,
+        mock=mock,
+    )
+    total_dur = max(1.5, sum(s.effective_duration_sec for s in segments))
+    audio_mix = AudioMixAgent.prepare(
+        settings,
+        db,
+        plan=plan,
+        brief=brief,
+        custom_music_files=music_files,
+        total_duration_sec=total_dur,
+        work_dir=tmp_dir,
+        preselected_track=consult_res.chosen_audio_track,
+        mock=mock,
+    )
+    overlays = TextOverlayAgent.prepare(
+        settings,
+        plan=plan,
+        segments=segments,
+        work_dir=tmp_dir,
+        audio_mix=audio_mix,
+        preselected_track=consult_res.chosen_audio_track,
+        wants_lyrics_overlay=brief.wants_lyrics_overlay,
+        mock=mock,
+    )
+
+    # Final Integrator Agent
+    out_video = edit_dir / "edited_reel.mp4"
+    out_cover = edit_dir / "cover.png"
+    FinalIntegratorAgent.integrate(
+        settings,
+        segments=segments,
+        overlays=overlays,
+        audio_mix=audio_mix,
+        output_video_path=out_video,
+        output_cover_path=out_cover,
+        work_dir=tmp_dir,
+    )
+    shutil.rmtree(tmp_dir, ignore_errors=True)
+    mp4_info = verify_mp4(out_video, settings)
+
+    meta_path = edit_dir / "edit_metadata.json"
+    meta_payload = {
+        "account": settings.account_key,
+        "media_assets": [m.model_dump() for m in probed_assets],
+        "voice_brief": brief.model_dump(),
+        "consultant_choices": consult_res.extra_notes,
+        "edit_plan": plan.model_dump(),
+        "audio_mix": {
+            "mode": audio_mix.mode,
+            "original_volume": audio_mix.original_volume,
+            "music_volume": audio_mix.music_volume,
+            "music_title": audio_mix.music_title,
+        },
+        "overlays_count": len(overlays),
+        "segments_count": len(segments),
+        "mp4_info": mp4_info,
+    }
+    meta_path.write_text(json.dumps(meta_payload, indent=2), encoding="utf-8")
+
+    if settings.has_telegram and not mock:
+        tags_txt = " ".join(f"#{t.lstrip('#')}" for t in plan.hashtags[:5])
+        caption_txt = (
+            f"✂️ [AI Edited Reel]\n"
+            f"{plan.summary}\n"
+            f"Audio: {audio_mix.mode}" + (f" ({audio_mix.music_title})" if audio_mix.music_title else "") + "\n\n"
+            f"{plan.caption}\n{tags_txt}"
+        ).strip()
+        send_telegram_video(settings, out_video, caption=caption_txt)
+
+    return {
+        "status": "EDITED",
+        "account": settings.account_key,
+        "video_path": str(out_video),
+        "cover_path": str(out_cover),
+        "meta_path": str(meta_path),
+        "duration_sec": mp4_info["duration_sec"],
+        "segments_count": len(segments),
+        "overlays_count": len(overlays),
+        "audio_mode": audio_mix.mode,
+        "music_title": audio_mix.music_title,
+        "consultant_choices": consult_res.extra_notes,
+        "voice_brief": brief.model_dump(),
+        "edit_plan": plan.model_dump(),
+        "mp4_info": mp4_info,
+    }

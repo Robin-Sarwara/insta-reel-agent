@@ -32,9 +32,9 @@ SUPPORTED_VIDEO_EXTS = {".mp4", ".mov", ".m4v"}
 
 @dataclass(frozen=True)
 class VisualAsset:
-    """Resolved 9:16 visual background (either a static image or 1+ moving B-roll videos)."""
+    """Resolved 9:16 visual background (1+ images, 1+ videos, or interleaved mix)."""
 
-    kind: Literal["image", "video"]
+    kind: Literal["image", "video", "mix"]
     path: Path
     source: str
     clip_paths: tuple[Path, ...] = ()
@@ -1035,6 +1035,259 @@ def fetch_multiple_broll_videos(
     return downloaded, primary_source, clip_ids_used
 
 
+_PILLAR_BROLL_QUERIES: dict[Pillar, list[str]] = {
+    "motivational": [
+        "lonely road dawn",
+        "city skyline sunrise",
+        "ocean cliffs sunrise",
+        "runner silhouette dawn",
+        "foggy bridge morning",
+        "misty mountains sunrise",
+        "night city highway",
+        "golden horizon clouds",
+    ],
+    "emotional": [
+        "rain night window",
+        "foggy pine forest road",
+        "rainy street lights night",
+        "train window evening",
+        "calm ocean twilight",
+        "autumn leaves wind",
+        "empty bench park dusk",
+        "warm coffee rain window",
+    ],
+    "heartbreak": [
+        "rain night street",
+        "bonfire night embers",
+        "dark ocean waves night",
+        "empty highway twilight",
+        "wet asphalt neon lights",
+        "lonely railway tracks dusk",
+        "candle flame dark room",
+        "storm clouds dark sky",
+    ],
+    "nostalgia": [
+        "train window sunset",
+        "golden hour park trees",
+        "evening street lights warm",
+        "sunset beach silhouette",
+        "old bridge golden hour",
+        "foggy valley morning",
+        "warm clouds twilight",
+        "bicycle road sunset",
+    ],
+    "travel": [
+        "winding coastal road",
+        "train window valley",
+        "river valley forest aerial",
+        "desert highway sunset",
+        "ocean cliffs dusk",
+        "misty pine road",
+        "mountain pass clouds",
+        "open road golden hour",
+    ],
+    "love": [
+        "golden hour sunset sky",
+        "warm evening beach waves",
+        "candlelight rain window",
+        "sunset silhouette horizon",
+        "starry night sky clouds",
+        "soft fairy lights bokeh",
+        "twilight lake reflection",
+        "warm sunset clouds",
+    ],
+    "betrayal": [
+        "dark highway night drive",
+        "foggy forest dark",
+        "night rain bokeh street",
+        "stormy sea twilight",
+        "empty subway night",
+        "dark city lights rain",
+        "shadow alley streetlights",
+        "midnight clouds moon",
+    ],
+    "relatable": [
+        "train window evening",
+        "rainy cafe window night",
+        "night bonfire embers",
+        "highway headlights dusk",
+        "calm ocean sunset waves",
+        "foggy pine forest road",
+        "rooftop sunset clouds",
+        "peaceful river valley",
+        "misty mountain clouds",
+    ],
+    "sarcasm": [
+        "neon street night rain",
+        "train window evening",
+        "calm ocean sunset waves",
+        "dark clouds dramatic sky",
+        "empty highway night lights",
+        "moody city skyline",
+        "rainy cafe window night",
+        "twilight mountains fog",
+    ],
+    "peace": [
+        "misty mountain waterfall",
+        "golden sunset ocean waves",
+        "sunlit green valley fog",
+        "calm forest lake reflection",
+        "sunlight through green trees",
+        "peaceful morning meadow",
+        "rooftop golden sunset clouds",
+        "calm river flowing forest",
+    ],
+    "lyrics": [
+        "lush green mountain waterfall",
+        "misty forest valley clouds",
+        "golden hour lake sunset",
+        "raindrops on green leaves",
+        "scenic mountain road fog",
+        "calm ocean waves sunset",
+        "train window green valley",
+        "sunlit clouds twilight sky",
+    ],
+}
+
+_MULTI_IMAGE_ANGLES: tuple[str, ...] = (
+    "opening wide atmospheric establishing shot",
+    "intimate moody close-up lighting and texture",
+    "serene twilight horizon reflection view",
+    "soft cinematic dusk clouds stillness",
+    "quiet silhouette negative space framing",
+    "peaceful golden evening glow finale",
+)
+
+
+def _generate_multi_background_images(
+    settings: Settings,
+    prompt: str,
+    out_dir: Path,
+    *,
+    count: int,
+    pillar: Pillar,
+    style_preset: StylePreset,
+    db: Database | None,
+    mock: bool,
+    quote_text: str,
+    audio_mood: str,
+    provider: str,
+    video_search_query: str = "",
+) -> tuple[list[Path], str]:
+    """Generate 1 to 6 distinct 9:16 portrait images matching the quote & mood."""
+    target_n = max(1, min(6, int(count)))
+    scene_hints: list[str] = []
+    if target_n > 1 and not mock and settings.has_gemini and quote_text.strip():
+        scene_hints = _plan_visual_queries_with_ai(
+            settings,
+            quote_text=quote_text,
+            pillar=pillar,
+            visual_prompt=prompt,
+            audio_mood=audio_mood,
+            primary_query=video_search_query.strip(),
+            count=target_n,
+        )
+
+    use_cf = not mock and provider in {"cloudflare_flux", "mix", "image"} and settings.has_cloudflare_ai
+    paths: list[Path] = []
+    sources: list[str] = []
+    for idx in range(target_n):
+        out_path = out_dir / ("background.png" if target_n == 1 else f"bg_img_{idx}.png")
+        if target_n == 1:
+            scene_prompt = prompt
+        elif idx < len(scene_hints):
+            scene_prompt = f"{prompt.strip()}, scene focus: {scene_hints[idx]}"
+        else:
+            scene_prompt = f"{prompt.strip()}, {_MULTI_IMAGE_ANGLES[idx % len(_MULTI_IMAGE_ANGLES)]}"
+
+        if mock:
+            generate_mock_background(out_path, pillar=pillar, style_preset=style_preset, seed=101 + idx * 17)
+            paths.append(out_path)
+            sources.append("mock_procedural")
+            continue
+
+        if use_cf:
+            cf_img = generate_cloudflare_flux_image(settings, scene_prompt, out_path, db=db)
+            if cf_img:
+                paths.append(cf_img)
+                sources.append("cloudflare_flux")
+                continue
+
+        generate_background_image(
+            settings,
+            scene_prompt,
+            out_path,
+            pillar=pillar,
+            style_preset=style_preset,
+            mock=mock,
+        )
+        paths.append(out_path)
+        sources.append(
+            "mock_procedural"
+            if not settings.has_gemini
+            else ("imagen" if provider == "imagen" else "gemini_image")
+        )
+
+    unique_sources = list(dict.fromkeys(sources))
+    return paths, "+".join(unique_sources) if unique_sources else "gemini_image"
+
+
+def _fetch_broll_clips(
+    settings: Settings,
+    *,
+    prompt: str,
+    pillar: Pillar,
+    out_dir: Path,
+    db: Database | None,
+    provider: str,
+    video_search_query: str,
+    count: int,
+    orientation: str,
+    quote_text: str,
+    audio_mood: str,
+) -> tuple[list[Path], str, list[str]]:
+    fallback_queries = list(
+        _PILLAR_BROLL_QUERIES.get(pillar, ["rainy cafe window night", "train window evening", "sunset sky"])
+    )
+    random.shuffle(fallback_queries)
+    ai_queries = _plan_visual_queries_with_ai(
+        settings,
+        quote_text=quote_text,
+        pillar=pillar,
+        visual_prompt=prompt,
+        audio_mood=audio_mood,
+        primary_query=video_search_query.strip(),
+        count=max(3, int(count)),
+    )
+    candidate_queries: list[str] = []
+    seen_q_lower: set[str] = set()
+    for raw_q in [*ai_queries, video_search_query.strip(), *fallback_queries]:
+        q_clean = raw_q.strip()
+        if q_clean and q_clean.lower() not in seen_q_lower:
+            seen_q_lower.add(q_clean.lower())
+            candidate_queries.append(q_clean)
+
+    exclude_ids = (
+        db.get_recent_video_ids(last_n_reels=settings.video_repeat_window_reels)
+        if db is not None
+        else set()
+    )
+    broll_provider = "mix" if provider in {"cloudflare_flux", "gemini_image", "imagen"} else provider
+    return fetch_multiple_broll_videos(
+        settings,
+        candidate_queries[:4],
+        out_dir,
+        count=max(1, int(count)),
+        pillar=pillar,
+        provider=broll_provider,
+        orientation=orientation,
+        exclude_video_ids=exclude_ids,
+        quote_text=quote_text,
+        visual_prompt=prompt,
+        audio_mood=audio_mood,
+    )
+
+
 def acquire_visual_asset(
     settings: Settings,
     *,
@@ -1050,168 +1303,164 @@ def acquire_visual_asset(
     orientation: str = "portrait",
     quote_text: str = "",
     audio_mood: str = "",
+    bg_mode: Literal["video", "image", "mix"] | None = None,
 ) -> VisualAsset:
-    """Acquire real HD moving video(s) (or fallback image) matched to the quote & audio mood."""
+    """Acquire 1+ moving video(s), 1+ static image(s), or an interleaved video+image mix."""
     out_dir.mkdir(parents=True, exist_ok=True)
     provider = visual_provider_override or settings.visual_provider
     has_video_api = settings.has_pexels or settings.has_pixabay or settings.has_coverr
+    requested_count = max(1, min(6, int(clip_count)))
+
+    if bg_mode == "image":
+        imgs, img_src = _generate_multi_background_images(
+            settings,
+            prompt,
+            out_dir,
+            count=requested_count,
+            pillar=pillar,
+            style_preset=style_preset,
+            db=db,
+            mock=mock,
+            quote_text=quote_text,
+            audio_mood=audio_mood,
+            provider=provider,
+            video_search_query=video_search_query,
+        )
+        return VisualAsset(
+            kind="image",
+            path=imgs[0],
+            source=img_src,
+            clip_paths=tuple(imgs),
+        )
+
+    if bg_mode == "mix":
+        if requested_count >= 2 and (not mock) and has_video_api:
+            n_videos = (requested_count + 1) // 2
+            n_images = requested_count - n_videos
+            clips, vid_src, clip_ids = _fetch_broll_clips(
+                settings,
+                prompt=prompt,
+                pillar=pillar,
+                out_dir=out_dir,
+                db=db,
+                provider=provider,
+                video_search_query=video_search_query,
+                count=n_videos,
+                orientation=orientation,
+                quote_text=quote_text,
+                audio_mood=audio_mood,
+            )
+            need_imgs = max(n_images, requested_count - len(clips))
+            imgs, img_src = _generate_multi_background_images(
+                settings,
+                prompt,
+                out_dir,
+                count=need_imgs,
+                pillar=pillar,
+                style_preset=style_preset,
+                db=db,
+                mock=mock,
+                quote_text=quote_text,
+                audio_mood=audio_mood,
+                provider=provider,
+                video_search_query=video_search_query,
+            )
+            interleaved: list[Path] = []
+            max_len = max(len(clips), len(imgs))
+            for idx in range(max_len):
+                if idx < len(clips):
+                    interleaved.append(clips[idx])
+                if idx < len(imgs):
+                    interleaved.append(imgs[idx])
+            interleaved = interleaved[:requested_count]
+            has_vid = any(p in clips for p in interleaved)
+            has_img = any(p in imgs for p in interleaved)
+            if has_vid and has_img:
+                return VisualAsset(
+                    kind="mix",
+                    path=interleaved[0],
+                    source=f"{vid_src}+{img_src}",
+                    clip_paths=tuple(interleaved),
+                    clip_ids=tuple(clip_ids),
+                )
+            if clips:
+                return VisualAsset(
+                    kind="video",
+                    path=clips[0],
+                    source=vid_src or "pixabay_video",
+                    clip_paths=tuple(clips),
+                    clip_ids=tuple(clip_ids),
+                )
+            return VisualAsset(
+                kind="image",
+                path=imgs[0],
+                source=img_src,
+                clip_paths=tuple(imgs),
+            )
+        if requested_count == 1 and (not mock) and has_video_api:
+            clips, vid_src, clip_ids = _fetch_broll_clips(
+                settings,
+                prompt=prompt,
+                pillar=pillar,
+                out_dir=out_dir,
+                db=db,
+                provider=provider,
+                video_search_query=video_search_query,
+                count=1,
+                orientation=orientation,
+                quote_text=quote_text,
+                audio_mood=audio_mood,
+            )
+            if clips:
+                return VisualAsset(
+                    kind="video",
+                    path=clips[0],
+                    source=vid_src or "pixabay_video",
+                    clip_paths=tuple(clips),
+                    clip_ids=tuple(clip_ids),
+                )
+        imgs, img_src = _generate_multi_background_images(
+            settings,
+            prompt,
+            out_dir,
+            count=requested_count,
+            pillar=pillar,
+            style_preset=style_preset,
+            db=db,
+            mock=mock,
+            quote_text=quote_text,
+            audio_mood=audio_mood,
+            provider=provider,
+            video_search_query=video_search_query,
+        )
+        return VisualAsset(
+            kind="image",
+            path=imgs[0],
+            source=img_src,
+            clip_paths=tuple(imgs),
+        )
+
     want_video = (
         not mock
         and (
-            provider in {"pixabay_video", "pexels_video", "coverr_video"}
-            or (provider == "mix" and (has_video_api or clip_count > 1))
+            bg_mode == "video"
+            or provider in {"pixabay_video", "pexels_video", "coverr_video"}
+            or (provider == "mix" and (has_video_api or requested_count > 1))
         )
     )
 
     if want_video:
-        query_map: dict[Pillar, list[str]] = {
-            "motivational": [
-                "lonely road dawn",
-                "city skyline sunrise",
-                "ocean cliffs sunrise",
-                "runner silhouette dawn",
-                "foggy bridge morning",
-                "misty mountains sunrise",
-                "night city highway",
-                "golden horizon clouds",
-            ],
-            "emotional": [
-                "rain night window",
-                "foggy pine forest road",
-                "rainy street lights night",
-                "train window evening",
-                "calm ocean twilight",
-                "autumn leaves wind",
-                "empty bench park dusk",
-                "warm coffee rain window",
-            ],
-            "heartbreak": [
-                "rain night street",
-                "bonfire night embers",
-                "dark ocean waves night",
-                "empty highway twilight",
-                "wet asphalt neon lights",
-                "lonely railway tracks dusk",
-                "candle flame dark room",
-                "storm clouds dark sky",
-            ],
-            "nostalgia": [
-                "train window sunset",
-                "golden hour park trees",
-                "evening street lights warm",
-                "sunset beach silhouette",
-                "old bridge golden hour",
-                "foggy valley morning",
-                "warm clouds twilight",
-                "bicycle road sunset",
-            ],
-            "travel": [
-                "winding coastal road",
-                "train window valley",
-                "river valley forest aerial",
-                "desert highway sunset",
-                "ocean cliffs dusk",
-                "misty pine road",
-                "mountain pass clouds",
-                "open road golden hour",
-            ],
-            "love": [
-                "golden hour sunset sky",
-                "warm evening beach waves",
-                "candlelight rain window",
-                "sunset silhouette horizon",
-                "starry night sky clouds",
-                "soft fairy lights bokeh",
-                "twilight lake reflection",
-                "warm sunset clouds",
-            ],
-            "betrayal": [
-                "dark highway night drive",
-                "foggy forest dark",
-                "night rain bokeh street",
-                "stormy sea twilight",
-                "empty subway night",
-                "dark city lights rain",
-                "shadow alley streetlights",
-                "midnight clouds moon",
-            ],
-            "relatable": [
-                "train window evening",
-                "rainy cafe window night",
-                "night bonfire embers",
-                "highway headlights dusk",
-                "calm ocean sunset waves",
-                "foggy pine forest road",
-                "rooftop sunset clouds",
-                "peaceful river valley",
-                "misty mountain clouds",
-            ],
-            "sarcasm": [
-                "neon street night rain",
-                "train window evening",
-                "calm ocean sunset waves",
-                "dark clouds dramatic sky",
-                "empty highway night lights",
-                "moody city skyline",
-                "rainy cafe window night",
-                "twilight mountains fog",
-            ],
-            "peace": [
-                "misty mountain waterfall",
-                "golden sunset ocean waves",
-                "sunlit green valley fog",
-                "calm forest lake reflection",
-                "sunlight through green trees",
-                "peaceful morning meadow",
-                "rooftop golden sunset clouds",
-                "calm river flowing forest",
-            ],
-            "lyrics": [
-                "lush green mountain waterfall",
-                "misty forest valley clouds",
-                "golden hour lake sunset",
-                "raindrops on green leaves",
-                "scenic mountain road fog",
-                "calm ocean waves sunset",
-                "train window green valley",
-                "sunlit clouds twilight sky",
-            ],
-        }
-        fallback_queries = list(query_map.get(pillar, ["rainy cafe window night", "train window evening", "sunset sky"]))
-        random.shuffle(fallback_queries)
-        ai_queries = _plan_visual_queries_with_ai(
+        clips, src, clip_ids = _fetch_broll_clips(
             settings,
-            quote_text=quote_text,
+            prompt=prompt,
             pillar=pillar,
-            visual_prompt=prompt,
-            audio_mood=audio_mood,
-            primary_query=video_search_query.strip(),
-            count=max(3, int(clip_count)),
-        )
-        candidate_queries: list[str] = []
-        seen_q_lower: set[str] = set()
-        for raw_q in [*ai_queries, video_search_query.strip(), *fallback_queries]:
-            q_clean = raw_q.strip()
-            if q_clean and q_clean.lower() not in seen_q_lower:
-                seen_q_lower.add(q_clean.lower())
-                candidate_queries.append(q_clean)
-
-        exclude_ids = (
-            db.get_recent_video_ids(last_n_reels=settings.video_repeat_window_reels)
-            if db is not None
-            else set()
-        )
-        clips, src, clip_ids = fetch_multiple_broll_videos(
-            settings,
-            candidate_queries[:4],
-            out_dir,
-            count=max(1, int(clip_count)),
-            pillar=pillar,
+            out_dir=out_dir,
+            db=db,
             provider=provider,
+            video_search_query=video_search_query,
+            count=requested_count,
             orientation=orientation,
-            exclude_video_ids=exclude_ids,
             quote_text=quote_text,
-            visual_prompt=prompt,
             audio_mood=audio_mood,
         )
         if clips:
@@ -1223,21 +1472,24 @@ def acquire_visual_asset(
                 clip_ids=tuple(clip_ids),
             )
 
-    bg_path = out_dir / "background.png"
-    if not mock and provider in {"cloudflare_flux", "mix"} and settings.has_cloudflare_ai:
-        cf_img = generate_cloudflare_flux_image(settings, prompt, bg_path, db=db)
-        if cf_img:
-            return VisualAsset(kind="image", path=cf_img, source="cloudflare_flux")
-
-    generate_background_image(
+    img_count = requested_count if bg_mode == "video" else 1
+    imgs, img_src = _generate_multi_background_images(
         settings,
         prompt,
-        bg_path,
+        out_dir,
+        count=img_count,
         pillar=pillar,
         style_preset=style_preset,
+        db=db,
         mock=mock,
+        quote_text=quote_text,
+        audio_mood=audio_mood,
+        provider=provider,
+        video_search_query=video_search_query,
     )
-    img_source = "mock_procedural" if (mock or not settings.has_gemini) else (
-        "imagen" if provider == "imagen" else "gemini_image"
+    return VisualAsset(
+        kind="image",
+        path=imgs[0],
+        source=img_src,
+        clip_paths=(tuple(imgs) if img_count > 1 else ()),
     )
-    return VisualAsset(kind="image", path=bg_path, source=img_source)

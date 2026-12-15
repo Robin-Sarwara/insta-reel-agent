@@ -45,7 +45,11 @@ from insta_agent.models import (
     StylePreset,
 )
 from insta_agent.notifier import (
+    BgMediaMode,
+    request_telegram_bg_count_selection,
+    request_telegram_bg_type_selection,
     request_telegram_category_selection,
+    request_telegram_duration_selection,
     request_telegram_language_selection,
     request_telegram_lyrics_category_selection,
     request_telegram_music_mode_selection,
@@ -322,6 +326,8 @@ def run_reel_pipeline(
     interactive_telegram: bool | None = None,
     approval_timeout_sec: int | None = None,
     no_music: bool | None = None,
+    bg_mode: BgMediaMode | None = None,
+    bg_count: int | None = None,
 ) -> dict[str, object]:
     """Execute Trend -> (Language/Type/Category/Lyrics) -> Quote/Song -> Visual -> Render -> (Publish)."""
     language: Language = quote_language or settings.account_key
@@ -352,8 +358,14 @@ def run_reel_pipeline(
     temp_root = settings.output_dir / "_tmp"
     temp_root.mkdir(parents=True, exist_ok=True)
     audio_track: AudioTrack | None = None
+    consecutive_timeouts = 0
+    user_inactive = False
 
     def _quote_next_note(*, custom: bool = False) -> str:
+        if user_inactive:
+            return "⏱️ Continuing with smart defaults..."
+        if use_picker and (bg_mode is None or bg_count is None or duration_sec is None):
+            return "🎨 Choosing background & Reel length next..."
         if no_music is True:
             return "🔇 Rendering silent Reel (no music) for Telegram..."
         if dry_run and not (music_query or "").strip() and no_music is None:
@@ -372,6 +384,19 @@ def run_reel_pipeline(
         )
 
     with ExitStack() as poll_stack:
+        def _note_picker_action(act: str) -> None:
+            nonlocal consecutive_timeouts, user_inactive
+            if act == "timeout":
+                consecutive_timeouts += 1
+                if consecutive_timeouts >= 2 and not user_inactive:
+                    user_inactive = True
+                    send_telegram_message(
+                        settings,
+                        "⏱️ You seem inactive — auto-completing remaining steps with smart defaults!",
+                    )
+            else:
+                consecutive_timeouts = 0
+
         if use_picker:
             poll_stack.enter_context(telegram_polling_session(settings))
 
@@ -390,10 +415,11 @@ def run_reel_pipeline(
                 )
                 if _lang_act == "cancel":
                     return _cancelled_result(settings, language, "language")
+                _note_picker_action(_lang_act)
                 language = picked_lang
 
             selected_pillar = pillar
-            if selected_pillar is None and not is_lyrics_mode:
+            if selected_pillar is None and not is_lyrics_mode and not user_inactive:
                 _rt_act, picked_type = request_telegram_reel_type_selection(
                     settings,
                     language=language,
@@ -401,6 +427,7 @@ def run_reel_pipeline(
                 )
                 if _rt_act == "cancel":
                     return _cancelled_result(settings, language, "reel_type")
+                _note_picker_action(_rt_act)
                 if picked_type == "lyrics":
                     is_lyrics_mode = True
                     selected_pillar = "lyrics"
@@ -409,38 +436,44 @@ def run_reel_pipeline(
 
             chosen_pair: tuple[QuoteCandidate, CriticScore] | None = None
             if not is_lyrics_mode and selected_pillar is None:
-                cat_action, cat_val = request_telegram_category_selection(
-                    settings,
-                    language=language,
-                    timeout_sec=cat_timeout,
-                )
-                if cat_action == "cancel":
-                    return _cancelled_result(settings, language, "category")
-                if cat_action == "custom" and isinstance(cat_val, str) and cat_val.strip():
-                    custom_cand, custom_score = build_custom_quote_candidate(
-                        settings,
-                        db,
-                        cat_val,
-                        pillar=None,
-                        language=language,
-                        forced_style=style_preset,
-                        mock=mock,
+                if user_inactive:
+                    selected_pillar = db.pick_weighted_pillar(
+                        allowed_pillars=("motivational", "emotional", "heartbreak", "nostalgia", "travel", "love", "betrayal", "relatable", "sarcasm", "peace")
                     )
-                    chosen_pair = (custom_cand, custom_score)
-                    db.record_taste_feedback(custom_cand.pillar, custom_cand.hook, custom_cand.payoff, liked=True)
-                    send_telegram_message(
-                        settings,
-                        f"✅ Custom quote ready [{custom_cand.pillar}]! {_quote_next_note(custom=True)}",
-                    )
-                elif cat_val == "lyrics":
-                    is_lyrics_mode = True
-                    selected_pillar = "lyrics"
                 else:
-                    selected_pillar = cat_val  # type: ignore[assignment]
+                    cat_action, cat_val = request_telegram_category_selection(
+                        settings,
+                        language=language,
+                        timeout_sec=cat_timeout,
+                    )
+                    if cat_action == "cancel":
+                        return _cancelled_result(settings, language, "category")
+                    _note_picker_action(cat_action)
+                    if cat_action == "custom" and isinstance(cat_val, str) and cat_val.strip():
+                        custom_cand, custom_score = build_custom_quote_candidate(
+                            settings,
+                            db,
+                            cat_val,
+                            pillar=None,
+                            language=language,
+                            forced_style=style_preset,
+                            mock=mock,
+                        )
+                        chosen_pair = (custom_cand, custom_score)
+                        db.record_taste_feedback(custom_cand.pillar, custom_cand.hook, custom_cand.payoff, liked=True)
+                        send_telegram_message(
+                            settings,
+                            f"✅ Custom quote ready [{custom_cand.pillar}]! {_quote_next_note(custom=True)}",
+                        )
+                    elif cat_val == "lyrics":
+                        is_lyrics_mode = True
+                        selected_pillar = "lyrics"
+                    else:
+                        selected_pillar = cat_val  # type: ignore[assignment]
 
             if is_lyrics_mode:
                 chosen_pillar = "lyrics"
-                if active_lyrics_mood is None and not (music_query or "").strip():
+                if active_lyrics_mood is None and not (music_query or "").strip() and not user_inactive:
                     _lcat_act, picked_lmood = request_telegram_lyrics_category_selection(
                         settings,
                         language=language,
@@ -448,6 +481,7 @@ def run_reel_pipeline(
                     )
                     if _lcat_act == "cancel":
                         return _cancelled_result(settings, language, "lyrics_category")
+                    _note_picker_action(_lcat_act)
                     if _lcat_act == "search" and isinstance(picked_lmood, str) and picked_lmood.strip():
                         maybe_aid = extract_ig_audio_id_from_text(picked_lmood)
                         if maybe_aid:
@@ -466,6 +500,20 @@ def run_reel_pipeline(
                 max_rounds = max(1, settings.telegram_approval_max_rounds)
                 google_ctx: str | None = None
                 excluded: list[tuple[str, str]] = []
+                if chosen_pair is None and user_inactive:
+                    auto_pillar = selected_pillar or db.pick_weighted_pillar(
+                        allowed_pillars=("motivational", "emotional", "heartbreak", "nostalgia", "travel", "love", "betrayal", "relatable", "sarcasm", "peace")
+                    )
+                    chosen_pair = generate_winning_quote(
+                        settings,
+                        db,
+                        pillar=auto_pillar,
+                        trend_brief=trend_brief,
+                        audio_track=None,
+                        language=language,
+                        forced_style=style_preset,
+                        mock=mock,
+                    )
                 if chosen_pair is None:
                     for round_num in range(1, max_rounds + 1):
                         google_ctx, ranked = generate_ranked_candidates(
@@ -492,11 +540,13 @@ def run_reel_pipeline(
                         if action == "cancel":
                             return _cancelled_result(settings, language, "quote")
                         if action == "more" and round_num < max_rounds:
+                            _note_picker_action("pick")
                             for c, _s in ranked:
                                 excluded.append((c.hook, c.payoff))
                                 db.record_taste_feedback(c.pillar, c.hook, c.payoff, liked=False)
                             google_ctx = None
                             continue
+                        _note_picker_action(action)
                         if action == "custom" and isinstance(picked_val, str) and picked_val.strip():
                             custom_cand, custom_score = build_custom_quote_candidate(
                                 settings,
@@ -594,25 +644,79 @@ def run_reel_pipeline(
         song_pick_count = 5 if is_lyrics_mode else 3
         lyrics_song_mood = active_lyrics_mood if is_lyrics_mode else None
 
+        active_bg_mode: BgMediaMode | None = bg_mode
+        if bg_count is not None:
+            clip_count = max(1, min(6, int(bg_count)))
+        user_set_duration = False
+
+        if use_picker and not user_inactive:
+            bg_timeout = min(
+                approval_timeout_sec
+                if approval_timeout_sec is not None
+                else settings.telegram_category_timeout_sec,
+                settings.telegram_category_timeout_sec,
+                120,
+            )
+            if active_bg_mode is None and visual_provider is None and not user_inactive:
+                _bgt_act, picked_bgt = request_telegram_bg_type_selection(
+                    settings,
+                    default_mode="video",
+                    timeout_sec=bg_timeout,
+                )
+                if _bgt_act == "cancel":
+                    return _cancelled_result(settings, language, "bg_type")
+                _note_picker_action(_bgt_act)
+                active_bg_mode = picked_bgt
+
+            if bg_count is None and not user_inactive:
+                def_cnt = max(2, clip_count) if active_bg_mode == "mix" else clip_count
+                _bgc_act, picked_cnt = request_telegram_bg_count_selection(
+                    settings,
+                    bg_mode=active_bg_mode or "video",
+                    default_count=def_cnt,
+                    timeout_sec=bg_timeout,
+                )
+                if _bgc_act == "cancel":
+                    return _cancelled_result(settings, language, "bg_count")
+                _note_picker_action(_bgc_act)
+                clip_count = max(1, min(6, int(picked_cnt)))
+
+            if duration_sec is None and not user_inactive:
+                _dur_act, picked_dur = request_telegram_duration_selection(
+                    settings,
+                    default_sec=reel_duration,
+                    timeout_sec=bg_timeout,
+                )
+                if _dur_act == "cancel":
+                    return _cancelled_result(settings, language, "duration")
+                _note_picker_action(_dur_act)
+                if picked_dur is not None:
+                    reel_duration = float(picked_dur)
+                    user_set_duration = True
+
         skip_music = False
         if not is_lyrics_mode:
             if no_music is True:
                 skip_music = True
             elif dry_run and use_picker and (no_music is None) and (not effective_music_query):
-                mm_timeout = min(
-                    approval_timeout_sec
-                    if approval_timeout_sec is not None
-                    else settings.telegram_category_timeout_sec,
-                    settings.telegram_category_timeout_sec,
-                )
-                _mm_act, picked_mm = request_telegram_music_mode_selection(
-                    settings,
-                    default_choice="none",
-                    timeout_sec=mm_timeout,
-                )
-                if _mm_act == "cancel":
-                    return _cancelled_result(settings, language, "music_mode")
-                skip_music = picked_mm == "none"
+                if user_inactive:
+                    skip_music = True
+                else:
+                    mm_timeout = min(
+                        approval_timeout_sec
+                        if approval_timeout_sec is not None
+                        else settings.telegram_category_timeout_sec,
+                        settings.telegram_category_timeout_sec,
+                    )
+                    _mm_act, picked_mm = request_telegram_music_mode_selection(
+                        settings,
+                        default_choice="none",
+                        timeout_sec=mm_timeout,
+                    )
+                    if _mm_act == "cancel":
+                        return _cancelled_result(settings, language, "music_mode")
+                    _note_picker_action(_mm_act)
+                    skip_music = picked_mm == "none"
 
         if skip_music:
             audio_track = AudioTrack(
@@ -670,6 +774,7 @@ def run_reel_pipeline(
         if (
             audio_track is None
             and use_picker
+            and not user_inactive
             and not mock
             and has_song_picker
         ):
@@ -871,7 +976,7 @@ def run_reel_pipeline(
     cue_texts: list[str] = []
     if is_lyrics_mode:
         track_dur_sec = audio_track.duration_ms / 1000.0 if audio_track.duration_ms else 0.0
-        if duration_sec is None and track_dur_sec >= 8.0 and audio_track.source != "synthetic":
+        if (duration_sec is None and not user_set_duration) and track_dur_sec >= 8.0 and audio_track.source != "synthetic":
             avail = track_dur_sec - max(0.0, float(audio_track.start_sec or 0.0))
             if avail < reel_duration:
                 if track_dur_sec >= reel_duration:
@@ -946,6 +1051,7 @@ def run_reel_pipeline(
             orientation=visual_orient,
             quote_text=visual_quote_text,
             audio_mood=(candidate.audio_mood if skip_music else f"{audio_track.title} ({candidate.audio_mood})"),
+            bg_mode=active_bg_mode,
         )
         if visual_asset.clip_ids:
             db.record_reel_visual_clips(reel_id, visual_asset.clip_ids)
@@ -957,11 +1063,14 @@ def run_reel_pipeline(
             and (audio_track.start_sec <= 2.5)
             and (not is_lyrics_mode)
         )
+        use_media_list = bool(visual_asset.clip_paths) and (
+            visual_asset.kind in {"video", "mix"} or len(visual_asset.clip_paths) > 1
+        )
         render_reel_video(
             settings,
-            background_path=visual_asset.path if visual_asset.kind == "image" else None,
-            background_video_path=visual_asset.path if visual_asset.kind == "video" else None,
-            background_video_paths=visual_asset.clip_paths if visual_asset.kind == "video" else None,
+            background_path=(visual_asset.path if (visual_asset.kind == "image" and not use_media_list) else None),
+            background_video_path=(visual_asset.path if (visual_asset.kind == "video" and not visual_asset.clip_paths) else None),
+            background_video_paths=(visual_asset.clip_paths if use_media_list else None),
             hook=candidate.hook,
             payoff=candidate.payoff,
             output_video_path=video_path,
@@ -992,6 +1101,8 @@ def run_reel_pipeline(
             "visual_kind": visual_asset.kind,
             "visual_source": visual_asset.source,
             "visual_clips": len(visual_asset.clip_paths),
+            "bg_mode": active_bg_mode,
+            "bg_count": clip_count,
             "visual_clip_ids": list(visual_asset.clip_ids),
             "video_search_query": candidate.video_search_query,
             "music_search_query": candidate.music_search_query,
@@ -1044,6 +1155,9 @@ def run_reel_pipeline(
                 "template": chosen_template,
                 "visual_kind": visual_asset.kind,
                 "visual_source": visual_asset.source,
+                "bg_mode": active_bg_mode,
+                "bg_count": clip_count,
+                "duration_sec": reel_duration,
                 "has_voice": False,
                 "no_music": skip_music,
                 "hook": candidate.hook,
@@ -1092,6 +1206,9 @@ def run_reel_pipeline(
             "permalink": permalink,
             "audio_id": audio_track.audio_id,
             "audio_title": audio_track.title,
+            "bg_mode": active_bg_mode,
+            "bg_count": clip_count,
+            "duration_sec": reel_duration,
             "video_path": str(video_path),
             "cover_path": str(cover_path),
             "mp4_info": mp4_info,

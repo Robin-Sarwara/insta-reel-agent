@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
+from pathlib import Path
 from typing import Sequence
 
 from rich.console import Console
@@ -12,6 +13,7 @@ from rich.table import Table
 
 from insta_agent.config import STYLE_PRESETS, get_settings, resolve_ffmpeg_exe
 from insta_agent.db import Database
+from insta_agent.editor_agents import run_editor_pipeline
 from insta_agent.insights import run_insights_sync
 from insta_agent.instagram import InstagramClient
 from insta_agent.models import Pillar
@@ -113,6 +115,18 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Optional duration override in seconds (e.g. 6.8)",
     )
+    p_dry.add_argument(
+        "--bg-mode",
+        choices=["video", "image", "mix"],
+        default=None,
+        help="Override background media type (video, image, or mix)",
+    )
+    p_dry.add_argument(
+        "--bg-count",
+        type=int,
+        default=None,
+        help="Override number of background images/videos (1-6)",
+    )
     p_dry.add_argument("--mock", action="store_true", help="Run fully offline with procedural visuals & mock LLM")
     p_dry.add_argument(
         "--no-music",
@@ -157,6 +171,24 @@ def _build_parser() -> argparse.ArgumentParser:
         choices=["cloudflare_flux", "pixabay_video", "coverr_video", "gemini_image", "pexels_video", "mix"],
         default=None,
         help="Override VISUAL_PROVIDER for this run",
+    )
+    p_pub.add_argument(
+        "--duration",
+        type=float,
+        default=None,
+        help="Optional duration override in seconds (e.g. 12.0)",
+    )
+    p_pub.add_argument(
+        "--bg-mode",
+        choices=["video", "image", "mix"],
+        default=None,
+        help="Override background media type (video, image, or mix)",
+    )
+    p_pub.add_argument(
+        "--bg-count",
+        type=int,
+        default=None,
+        help="Override number of background images/videos (1-6)",
     )
     p_pub.add_argument("--no-trial", action="store_true", help="Publish directly to followers (skip Trial Reels)")
     _add_telegram_pick_args(p_pub)
@@ -224,6 +256,19 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     p_daemon.add_argument("--account", choices=["en", "hi", "both"], default="both")
     p_daemon.add_argument("--dry-run", action="store_true", help="Run scheduled jobs in local dry-run mode")
+
+    p_edit = sub.add_parser(
+        "edit",
+        help="Run the multi-agent AI Video/Reel Editor (Telegram intake or local media + voice/text)",
+    )
+    p_edit.add_argument("--account", choices=["en", "hi"], default="hi")
+    p_edit.add_argument("--media", action="append", default=None, help="Path to input video or image (repeatable)")
+    p_edit.add_argument("--voice", action="append", default=None, help="Path to voice instruction audio (repeatable)")
+    p_edit.add_argument("--music-file", action="append", default=None, help="Path to custom music track (repeatable)")
+    p_edit.add_argument("--prompt", default="", help="Text edit instructions")
+    p_edit.add_argument("--mock", action="store_true", help="Run editor offline with heuristic/mock subagents")
+    p_edit.add_argument("--no-telegram", action="store_true", help="Disable Telegram intake/notifications")
+    p_edit.add_argument("--timeout", type=int, default=600, help="Telegram intake timeout in seconds")
 
     return parser
 
@@ -344,6 +389,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             interactive_telegram=_resolve_telegram_pick(args),
             approval_timeout_sec=args.pick_timeout,
             no_music=(True if getattr(args, "no_music", False) else None),
+            bg_mode=args.bg_mode,
+            bg_count=args.bg_count,
         )
         if result.get("status") == "CANCELLED":
             console.print("[bold yellow]Reel creation cancelled by user.[/bold yellow]")
@@ -367,8 +414,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             music_query=args.music,
             quote_language=args.language,
             lyrics_mood=args.lyrics_mood,
+            duration_sec=args.duration,
             interactive_telegram=_resolve_telegram_pick(args),
             approval_timeout_sec=args.pick_timeout,
+            bg_mode=args.bg_mode,
+            bg_count=args.bg_count,
         )
         if result.get("status") == "CANCELLED":
             console.print("[bold yellow]Reel creation cancelled by user.[/bold yellow]")
@@ -546,6 +596,26 @@ def main(argv: Sequence[str] | None = None) -> int:
             secret_token=settings.telegram_webhook_secret.strip(),
         )
         console.print(f"[bold green]Restored Telegram webhook -> {raw_url}[/bold green]" if ok else "[yellow]Could not restore Telegram webhook.[/yellow]")
+        return 0
+
+    if args.command == "edit":
+        result = run_editor_pipeline(
+            settings,
+            db,
+            media_paths=[Path(p) for p in args.media] if args.media else None,
+            voice_paths=[Path(p) for p in args.voice] if args.voice else None,
+            custom_music_paths=[Path(p) for p in args.music_file] if args.music_file else None,
+            text_instructions=([args.prompt] if str(args.prompt or "").strip() else None),
+            interactive_telegram=(False if args.no_telegram else None),
+            intake_timeout_sec=int(args.timeout or 600),
+            mock=bool(args.mock),
+        )
+        if result.get("status") == "CANCELLED":
+            console.print("[bold yellow]Editor session cancelled by user.[/bold yellow]")
+            console.print(result)
+            return 0
+        console.print("[bold green]AI Editor finished![/bold green]")
+        console.print(result)
         return 0
 
     return 1

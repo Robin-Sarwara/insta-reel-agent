@@ -232,3 +232,106 @@ class VerbatimLyricsDraft(BaseModel):
     hashtags: list[str] = Field(default_factory=list, description="4 to 5 niche hashtags without '#'")
 
 
+ColorGrade = Literal["natural", "cinematic", "warm", "moody", "bw", "vibrant", "vintage"]
+CropMode = Literal["fill", "fit_blur"]
+OverlayPosition = Literal["top", "center", "bottom"]
+
+
+class EditMediaAsset(BaseModel):
+    """Probed metadata for a single user-uploaded video or image asset."""
+
+    media_id: str
+    kind: Literal["video", "image"]
+    local_path: str
+    duration_sec: float = 0.0
+    width: int = 0
+    height: int = 0
+    has_audio: bool = False
+    filename: str = ""
+
+
+class VoiceEditBrief(BaseModel):
+    """Subagent 1 output: verbatim transcript + structured edit intent from voice/text."""
+
+    raw_transcript: str = ""
+    detected_language: Literal["hi", "en", "hinglish"] = "hinglish"
+    normalized_instructions: str = ""
+    requested_mood: str = "cinematic"
+    requested_color_grade: ColorGrade = "cinematic"
+    requested_song_query: str = ""
+    add_music: bool = False
+    keep_original_audio: bool = True
+    auto_subtitles: bool = False
+    wants_quote_options: bool = False
+    wants_lyrics_overlay: bool = False
+    wants_song_choices: bool = False
+    requested_quote_pillar: str = ""
+    target_duration_sec: float | None = None
+    requested_overlays: list[str] = Field(default_factory=list)
+    extra_broll_requests: list[str] = Field(default_factory=list)
+    extra_image_requests: list[str] = Field(default_factory=list)
+
+
+class CreativeChoiceQuestion(BaseModel):
+    """Subagent creative quality-upgrade question presented to the user in Telegram."""
+
+    question: str
+    options: list[str] = Field(default_factory=list)
+    default_index: int = 0
+    apply_field: Literal["color_grade", "overlay_style", "pacing", "general"] = "color_grade"
+
+
+class TimelineSegmentSpec(BaseModel):
+    """Single timeline segment task assigned by EditDirectorAgent."""
+
+    source_type: Literal["user_media", "stock_broll", "ai_image"] = "user_media"
+    media_id: str = ""
+    trim_start_sec: float = 0.0
+    trim_end_sec: float | None = None
+    display_duration_sec: float = 3.5
+    speed: float = 1.0
+    crop_mode: CropMode = "fill"
+    color_grade: ColorGrade = "cinematic"
+    motion: Literal["none", "zoom_in", "zoom_out"] = "zoom_in"
+    transition_in: Literal["cut", "fade"] = "cut"
+    mute_clip_audio: bool = False
+    broll_query: str = ""
+    ai_image_prompt: str = ""
+
+
+class TextOverlaySpec(BaseModel):
+    """Timed text overlay task assigned by EditDirectorAgent."""
+
+    text: str
+    start_sec: float = 0.0
+    end_sec: float = 3.5
+    position: OverlayPosition = "center"
+    style_preset: StylePreset = "poetic_serif"
+    font_scale: float = 1.0
+
+
+class AudioMixSpec(BaseModel):
+    """Audio & background music mixing plan assigned by EditDirectorAgent."""
+
+    mode: Literal["original_only", "music_only", "original_plus_music", "silent"] = "original_only"
+    original_volume: float = 1.0
+    music_volume: float = 0.35
+    music_query: str = ""
+    music_language: Language = "hi"
+    music_mood: str = ""
+
+
+class EditTaskPlan(BaseModel):
+    """Subagent 2 output: coordinated timeline, overlays, subtitles, and audio plan."""
+
+    summary: str = ""
+    timeline_tasks: list[TimelineSegmentSpec] = Field(default_factory=list)
+    overlay_tasks: list[TextOverlaySpec] = Field(default_factory=list)
+    audio_task: AudioMixSpec = Field(default_factory=AudioMixSpec)
+    auto_subtitles: bool = False
+    subtitle_language: Language = "hi"
+    caption: str = ""
+    hashtags: list[str] = Field(default_factory=list)
+
+
+

@@ -797,6 +797,9 @@ def test_pipeline_interactive_lyrics_flow_order(monkeypatch, tmp_path: Path) -> 
         "request_telegram_lyrics_category_selection",
         lambda cfg, **kw: (calls.append(("lyrics_cat", kw)) or ("pick", "love")),
     )
+    monkeypatch.setattr(pipeline, "request_telegram_bg_type_selection", lambda *a, **kw: ("pick", "video"))
+    monkeypatch.setattr(pipeline, "request_telegram_bg_count_selection", lambda *a, **kw: ("pick", 4))
+    monkeypatch.setattr(pipeline, "request_telegram_duration_selection", lambda *a, **kw: ("pick", None))
 
     dummy_mp3 = tmp_path / "dummy.mp4"
     dummy_mp3.write_bytes(b"\x00" * 1024)
@@ -1002,6 +1005,9 @@ def test_pipeline_cancel_exits_cleanly_and_lyrics_search_override(monkeypatch, t
     monkeypatch.setattr(pipeline, "request_telegram_language_selection", lambda *a, **kw: ("pick", "hi"))
     monkeypatch.setattr(pipeline, "request_telegram_reel_type_selection", lambda *a, **kw: ("pick", "lyrics"))
     monkeypatch.setattr(pipeline, "request_telegram_lyrics_category_selection", lambda *a, **kw: ("search", "Zara Sa KK"))
+    monkeypatch.setattr(pipeline, "request_telegram_bg_type_selection", lambda *a, **kw: ("pick", "video"))
+    monkeypatch.setattr(pipeline, "request_telegram_bg_count_selection", lambda *a, **kw: ("pick", 4))
+    monkeypatch.setattr(pipeline, "request_telegram_duration_selection", lambda *a, **kw: ("pick", None))
     monkeypatch.setattr(pipeline, "slice_audio_preview_clip", lambda *a, **kw: None)
     monkeypatch.setattr(pipeline, "send_telegram_message", lambda *a, **kw: True)
     monkeypatch.setattr(pipeline, "send_telegram_video", lambda *a, **kw: True)
@@ -1183,6 +1189,9 @@ def test_pipeline_telegram_only_skips_music_by_default_and_adds_when_asked(monke
     monkeypatch.setattr(pipeline, "generate_ranked_candidates", lambda *a, **kw: (None, [(sample_cand, sample_score)]))
     monkeypatch.setattr(pipeline, "generate_winning_quote", lambda *a, **kw: (sample_cand, sample_score))
     monkeypatch.setattr(pipeline, "request_telegram_quote_selection", lambda *a, **kw: ("pick", 0))
+    monkeypatch.setattr(pipeline, "request_telegram_bg_type_selection", lambda *a, **kw: ("pick", "video"))
+    monkeypatch.setattr(pipeline, "request_telegram_bg_count_selection", lambda *a, **kw: ("pick", 3))
+    monkeypatch.setattr(pipeline, "request_telegram_duration_selection", lambda *a, **kw: ("pick", None))
     monkeypatch.setattr(pipeline, "slice_audio_preview_clip", lambda *a, **kw: None)
     monkeypatch.setattr(pipeline, "send_telegram_message", lambda *a, **kw: True)
     monkeypatch.setattr(pipeline, "verify_mp4", lambda p, cfg: {"duration_sec": 10.5})
@@ -1482,6 +1491,246 @@ def test_english_language_gate_and_reroll_isolation(monkeypatch, tmp_path: Path)
     assert res["status"] == "CANCELLED"
     assert res["language"] == "en"
     assert seen_calls == [("en", None), ("en", None)]
+
+
+def test_telegram_bg_type_count_and_duration_pickers(monkeypatch, tmp_path: Path) -> None:
+    import httpx
+    from insta_agent import notifier
+
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        output_dir=tmp_path / "out",
+        telegram_bot_token="123:fake",
+        telegram_chat_id="999",
+        telegram_webhook_url="",
+        telegram_webhook_secret="",
+    )
+    monkeypatch.setattr(notifier, "send_telegram_message", lambda *a, **kw: True)
+    monkeypatch.setattr(notifier.time, "sleep", lambda *_a, **_kw: None)
+
+    def _mock_updates(updates_seq):
+        state = {"pick_id": "abc", "idx": 0}
+
+        class _Resp:
+            def __init__(self, status_code: int, payload: dict):
+                self.status_code = status_code
+                self._payload = payload
+                self.text = str(payload)
+
+            def json(self) -> dict:
+                return self._payload
+
+        class _FakeClient:
+            def __init__(self, *args, **kwargs) -> None:
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args) -> None:
+                return None
+
+            def post(self, url: str, json: dict | None = None, data: dict | None = None, files: dict | None = None):
+                if url.endswith("/sendMessage") and json and "reply_markup" in json:
+                    rm = json["reply_markup"]
+                    if "inline_keyboard" in rm and rm["inline_keyboard"]:
+                        cb_data = rm["inline_keyboard"][0][0]["callback_data"]
+                        parts = cb_data.split(":")
+                        if len(parts) >= 2:
+                            state["pick_id"] = parts[1]
+                    return _Resp(200, {"ok": True, "result": {"message_id": 89}})
+                return _Resp(200, {"ok": True})
+
+            def get(self, url: str, params: dict | None = None):
+                if (params or {}).get("timeout") == 0:
+                    return _Resp(200, {"ok": True, "result": []})
+                idx = state["idx"]
+                state["idx"] += 1
+                if idx >= len(updates_seq):
+                    return _Resp(200, {"ok": True, "result": []})
+                return _Resp(200, {"ok": True, "result": updates_seq[idx](state["pick_id"])})
+
+        monkeypatch.setattr(httpx, "Client", _FakeClient)
+
+    # Background Type picker: button, text, cancel, timeout
+    _mock_updates([lambda pid: [{"update_id": 1, "callback_query": {"id": "b1", "data": f"bgtype:{pid}:image", "message": {"chat": {"id": 999}}}}]])
+    assert notifier.request_telegram_bg_type_selection(settings, timeout_sec=5) == ("pick", "image")
+
+    _mock_updates([lambda pid: [{"update_id": 2, "message": {"chat": {"id": 999}, "text": "mix"}}]])
+    assert notifier.request_telegram_bg_type_selection(settings, timeout_sec=5) == ("pick", "mix")
+
+    _mock_updates([lambda pid: [{"update_id": 3, "callback_query": {"id": "b2", "data": f"bgtypecancel:{pid}", "message": {"chat": {"id": 999}}}}]])
+    assert notifier.request_telegram_bg_type_selection(settings, timeout_sec=5) == ("cancel", "video")
+
+    _mock_updates([])
+    assert notifier.request_telegram_bg_type_selection(settings, default_mode="video", timeout_sec=1) == ("timeout", "video")
+
+    # Background Count picker: button, text, cancel, timeout
+    _mock_updates([lambda pid: [{"update_id": 4, "callback_query": {"id": "c1", "data": f"bgcnt:{pid}:1", "message": {"chat": {"id": 999}}}}]])
+    assert notifier.request_telegram_bg_count_selection(settings, bg_mode="image", timeout_sec=5) == ("pick", 1)
+
+    _mock_updates([lambda pid: [{"update_id": 5, "message": {"chat": {"id": 999}, "text": "4"}}]])
+    assert notifier.request_telegram_bg_count_selection(settings, bg_mode="mix", timeout_sec=5) == ("pick", 4)
+
+    _mock_updates([lambda pid: [{"update_id": 6, "message": {"chat": {"id": 999}, "text": "cancel"}}]])
+    assert notifier.request_telegram_bg_count_selection(settings, default_count=3, timeout_sec=5) == ("cancel", 3)
+
+    _mock_updates([])
+    assert notifier.request_telegram_bg_count_selection(settings, default_count=3, timeout_sec=1) == ("timeout", 3)
+
+    # Duration picker: button, custom text, "auto", cancel, timeout
+    _mock_updates([lambda pid: [{"update_id": 7, "callback_query": {"id": "d1", "data": f"rdur:{pid}:15", "message": {"chat": {"id": 999}}}}]])
+    assert notifier.request_telegram_duration_selection(settings, timeout_sec=5) == ("pick", 15.0)
+
+    _mock_updates([lambda pid: [{"update_id": 8, "message": {"chat": {"id": 999}, "text": "18s"}}]])
+    assert notifier.request_telegram_duration_selection(settings, timeout_sec=5) == ("pick", 18.0)
+
+    _mock_updates([lambda pid: [{"update_id": 9, "message": {"chat": {"id": 999}, "text": "auto"}}]])
+    assert notifier.request_telegram_duration_selection(settings, timeout_sec=5) == ("pick", None)
+
+    _mock_updates([lambda pid: [{"update_id": 10, "callback_query": {"id": "d2", "data": f"rdurcancel:{pid}", "message": {"chat": {"id": 999}}}}]])
+    assert notifier.request_telegram_duration_selection(settings, timeout_sec=5) == ("cancel", None)
+
+    _mock_updates([])
+    assert notifier.request_telegram_duration_selection(settings, timeout_sec=1) == ("timeout", None)
+
+
+def test_pipeline_bg_customization_and_inactivity_defaults(monkeypatch, tmp_path: Path) -> None:
+    from contextlib import contextmanager
+
+    from insta_agent import pipeline
+    from insta_agent.ideation import MOCK_CANDIDATES
+    from insta_agent.models import AudioTrack
+    from insta_agent.trends import build_daily_trend_brief as _real_trend_brief
+    from insta_agent.visuals import VisualAsset
+
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        output_dir=tmp_path / "out",
+        telegram_bot_token="123:fake",
+        telegram_chat_id="999",
+        telegram_webhook_url="",
+        telegram_webhook_secret="",
+        enable_native_ig_audio=True,
+        enable_catalog_music=True,
+        require_telegram_approval=True,
+    )
+    db = Database(settings.for_account("hi").db_path)
+    sample_cand = MOCK_CANDIDATES["peace"][0]
+    sample_score = CriticScore_for_test(0, 9.2)
+
+    @contextmanager
+    def _fake_poll_session(cfg):
+        yield
+
+    monkeypatch.setattr(pipeline, "telegram_polling_session", _fake_poll_session)
+    monkeypatch.setattr(pipeline, "build_daily_trend_brief", lambda cfg, _db, mock=False: _real_trend_brief(cfg, _db, mock=True))
+    monkeypatch.setattr(pipeline, "generate_ranked_candidates", lambda *a, **kw: (None, [(sample_cand, sample_score)]))
+    monkeypatch.setattr(pipeline, "generate_winning_quote", lambda *a, **kw: (sample_cand, sample_score))
+    monkeypatch.setattr(pipeline, "send_telegram_message", lambda *a, **kw: True)
+    monkeypatch.setattr(pipeline, "send_telegram_video", lambda *a, **kw: True)
+    monkeypatch.setattr(pipeline, "verify_mp4", lambda p, cfg: {"duration_sec": 16.0})
+
+    # Case 1: Active user selects mix (4 backgrounds) + 16s + No Music
+    seen_visual: list[dict] = []
+    seen_render: list[dict] = []
+    img_paths = []
+    for idx in range(4):
+        p = tmp_path / f"mix_{idx}.png"
+        p.write_bytes(b"PNG")
+        img_paths.append(p)
+
+    monkeypatch.setattr(pipeline, "request_telegram_language_selection", lambda *a, **kw: ("pick", "en"))
+    monkeypatch.setattr(pipeline, "request_telegram_reel_type_selection", lambda *a, **kw: ("pick", "quotes"))
+    monkeypatch.setattr(pipeline, "request_telegram_category_selection", lambda *a, **kw: ("pick", "peace"))
+    monkeypatch.setattr(pipeline, "request_telegram_quote_selection", lambda *a, **kw: ("pick", 0))
+    monkeypatch.setattr(pipeline, "request_telegram_bg_type_selection", lambda *a, **kw: ("pick", "mix"))
+    monkeypatch.setattr(pipeline, "request_telegram_bg_count_selection", lambda *a, **kw: ("pick", 4))
+    monkeypatch.setattr(pipeline, "request_telegram_duration_selection", lambda *a, **kw: ("pick", 16.0))
+    monkeypatch.setattr(pipeline, "request_telegram_music_mode_selection", lambda *a, **kw: ("pick", "none"))
+    monkeypatch.setattr(
+        pipeline,
+        "acquire_visual_asset",
+        lambda *a, **kw: (
+            seen_visual.append({"bg_mode": kw.get("bg_mode"), "clip_count": kw.get("clip_count")})
+            or VisualAsset(kind="mix", path=img_paths[0], source="pixabay_video+cloudflare_flux", clip_paths=tuple(img_paths))
+        ),
+    )
+    monkeypatch.setattr(
+        pipeline,
+        "render_reel_video",
+        lambda cfg, **kw: (
+            seen_render.append(
+                {
+                    "duration_sec": kw.get("duration_sec"),
+                    "background_video_paths": kw.get("background_video_paths"),
+                    "use_silent_audio": kw.get("use_silent_audio"),
+                }
+            )
+            or (Path(kw["output_video_path"]).write_bytes(b"MP4") and Path(kw["output_cover_path"]).write_bytes(b"PNG"))
+        ),
+    )
+
+    res1 = pipeline.run_reel_pipeline(settings, db, dry_run=True, mock=False, interactive_telegram=True)
+    assert res1["status"] == "DRY_RUN"
+    assert res1["bg_mode"] == "mix"
+    assert res1["bg_count"] == 4
+    assert res1["duration_sec"] == 16.0
+    assert seen_visual == [{"bg_mode": "mix", "clip_count": 4}]
+    assert seen_render[0]["duration_sec"] == 16.0
+    assert len(seen_render[0]["background_video_paths"]) == 4
+    assert seen_render[0]["use_silent_audio"] is True
+
+    # Case 2: Cancel at bg_type returns clean early exit
+    monkeypatch.setattr(pipeline, "request_telegram_bg_type_selection", lambda *a, **kw: ("cancel", "video"))
+    res2 = pipeline.run_reel_pipeline(settings, db, dry_run=True, mock=False, interactive_telegram=True)
+    assert res2["status"] == "CANCELLED"
+    assert res2["stage"] == "bg_type"
+
+    # Case 3: Inactivity fallback after 2 timeouts skips remaining interactive pickers
+    called_after_timeout: list[str] = []
+    monkeypatch.setattr(pipeline, "request_telegram_language_selection", lambda *a, **kw: ("timeout", "hi"))
+    monkeypatch.setattr(pipeline, "request_telegram_reel_type_selection", lambda *a, **kw: ("timeout", "quotes"))
+    monkeypatch.setattr(
+        pipeline,
+        "request_telegram_category_selection",
+        lambda *a, **kw: called_after_timeout.append("category") or ("pick", "peace"),
+    )
+    monkeypatch.setattr(
+        pipeline,
+        "request_telegram_quote_selection",
+        lambda *a, **kw: called_after_timeout.append("quote") or ("pick", 0),
+    )
+    monkeypatch.setattr(
+        pipeline,
+        "request_telegram_bg_type_selection",
+        lambda *a, **kw: called_after_timeout.append("bg_type") or ("pick", "video"),
+    )
+    monkeypatch.setattr(
+        pipeline,
+        "request_telegram_bg_count_selection",
+        lambda *a, **kw: called_after_timeout.append("bg_count") or ("pick", 3),
+    )
+    monkeypatch.setattr(
+        pipeline,
+        "request_telegram_duration_selection",
+        lambda *a, **kw: called_after_timeout.append("duration") or ("pick", None),
+    )
+    monkeypatch.setattr(
+        pipeline,
+        "request_telegram_music_mode_selection",
+        lambda *a, **kw: called_after_timeout.append("music_mode") or ("pick", "none"),
+    )
+    monkeypatch.setattr(
+        pipeline,
+        "select_audio_track",
+        lambda *a, **kw: called_after_timeout.append("fallback_audio") or AudioTrack(audio_id="a1", source="synthetic", title="t", duration_ms=10000),
+    )
+
+    res3 = pipeline.run_reel_pipeline(settings, db, dry_run=True, mock=False, interactive_telegram=True)
+    assert res3["status"] == "DRY_RUN"
+    assert res3["no_music"] is True
+    assert called_after_timeout == []
 
 
 
