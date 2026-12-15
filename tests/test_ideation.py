@@ -1302,6 +1302,43 @@ def test_pipeline_telegram_only_skips_music_by_default_and_adds_when_asked(monke
     assert render_calls[-1] == {"audio_path": None, "use_silent_audio": True}
 
 
+def test_cli_dispatch_publish_dry_run_and_run_slot(monkeypatch, tmp_path: Path) -> None:
+    from insta_agent import cli
+
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        output_dir=tmp_path / "out",
+        telegram_webhook_url="",
+        telegram_webhook_secret="",
+    )
+    calls: list[dict[str, object]] = []
+
+    monkeypatch.setattr(cli, "get_settings", lambda: settings)
+    monkeypatch.setattr(cli, "Database", lambda db_path: Database(db_path))
+
+    def _fake_pipeline(cfg, db, **kw):
+        calls.append(dict(kw))
+        return {"status": "OK"}
+
+    monkeypatch.setattr(cli, "run_reel_pipeline", _fake_pipeline)
+
+    assert cli.main(["publish", "--account", "hi", "--no-trial"]) == 0
+    assert calls[-1]["dry_run"] is False
+    assert "no_music" not in calls[-1]
+
+    assert cli.main(["dry-run", "--account", "hi", "--no-music"]) == 0
+    assert calls[-1]["dry_run"] is True
+    assert calls[-1]["no_music"] is True
+
+    assert cli.main(["dry-run", "--account", "hi"]) == 0
+    assert calls[-1]["dry_run"] is True
+    assert calls[-1]["no_music"] is None
+
+    assert cli.main(["run-slot", "--account", "hi", "--slot", "morning", "--no-trial"]) == 0
+    assert calls[-1]["dry_run"] is False
+    assert "no_music" not in calls[-1]
+
+
 
 def CriticScore_for_test(idx: int, score: float):
     from insta_agent.models import CriticScore

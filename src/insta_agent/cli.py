@@ -343,7 +343,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             lyrics_mood=args.lyrics_mood,
             interactive_telegram=_resolve_telegram_pick(args),
             approval_timeout_sec=args.pick_timeout,
-            no_music=(True if args.no_music else None),
+            no_music=(True if getattr(args, "no_music", False) else None),
         )
         if result.get("status") == "CANCELLED":
             console.print("[bold yellow]Reel creation cancelled by user.[/bold yellow]")
@@ -369,7 +369,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             lyrics_mood=args.lyrics_mood,
             interactive_telegram=_resolve_telegram_pick(args),
             approval_timeout_sec=args.pick_timeout,
-            no_music=(True if args.no_music else None),
         )
         if result.get("status") == "CANCELLED":
             console.print("[bold yellow]Reel creation cancelled by user.[/bold yellow]")
@@ -470,7 +469,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             quote_language=args.language,
             interactive_telegram=_resolve_telegram_pick(args),
             approval_timeout_sec=args.pick_timeout,
-            no_music=(True if args.no_music else None),
         )
         if result.get("status") == "CANCELLED":
             console.print("[bold yellow]Reel creation cancelled by user.[/bold yellow]")
