@@ -9,6 +9,8 @@ import hmac
 import json
 import logging
 import re
+import shutil
+import subprocess
 import time
 import uuid
 from pathlib import Path
@@ -241,26 +243,194 @@ def _download_telegram_file(
     return saved
 
 
-def send_telegram_video(settings: Settings, video_path: Path, caption: str = "") -> bool:
-    """Upload a rendered MP4 preview to Telegram if configured."""
+def _maybe_compress_for_telegram(video_path: Path, settings: Settings) -> tuple[Path, Path | None]:
+    """Compress an oversized (>48 MB) MP4 before Telegram upload; returns (upload_path, temp_path_to_clean)."""
+    try:
+        if video_path.stat().st_size <= 48 * 1024 * 1024:
+            return video_path, None
+    except OSError:
+        return video_path, None
+
+    ffmpeg_exe: str | None = None
+    try:
+        from insta_agent.renderer import resolve_ffmpeg_exe
+
+        ffmpeg_exe = resolve_ffmpeg_exe(settings)
+    except Exception:
+        ffmpeg_exe = shutil.which("ffmpeg")
+    if not ffmpeg_exe:
+        return video_path, None
+
+    temp_path = video_path.parent / f".tg_compressed_{uuid.uuid4().hex[:6]}_{video_path.name}"
+    cmd = [
+        ffmpeg_exe,
+        "-y",
+        "-i",
+        str(video_path),
+        "-c:v",
+        "libx264",
+        "-preset",
+        "fast",
+        "-crf",
+        "26",
+        "-maxrate",
+        "6M",
+        "-bufsize",
+        "12M",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "128k",
+        "-movflags",
+        "+faststart",
+        str(temp_path),
+    ]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        if (
+            proc.returncode == 0
+            and temp_path.exists()
+            and temp_path.stat().st_size > 0
+            and temp_path.stat().st_size < video_path.stat().st_size
+        ):
+            return temp_path, temp_path
+    except Exception as exc:
+        logger.debug("Telegram pre-upload compression skipped: %s", exc)
+    temp_path.unlink(missing_ok=True)
+    return video_path, None
+
+
+def send_telegram_video(
+    settings: Settings,
+    video_path: Path,
+    caption: str = "",
+    *,
+    max_attempts: int = 4,
+    retry_delays: Sequence[float] = (2.0, 4.0, 8.0),
+    allow_r2_fallback: bool = True,
+    notify_on_failure: bool = True,
+) -> bool:
+    """Upload a rendered MP4 preview to Telegram with retries, sendDocument & R2 fallbacks."""
     if not settings.has_telegram or not video_path.exists():
         return False
-    url = f"https://api.telegram.org/bot{settings.telegram_bot_token}/sendVideo"
+
+    base_url = f"https://api.telegram.org/bot{settings.telegram_bot_token}"
+    upload_path, temp_to_clean = _maybe_compress_for_telegram(video_path, settings)
+    total_attempts = max(1, max_attempts)
+    last_error = "unknown error"
+    timeout_cfg = httpx.Timeout(connect=20.0, read=120.0, write=120.0, pool=20.0)
+
     try:
-        with httpx.Client(timeout=60.0) as client:
-            with video_path.open("rb") as fh:
-                resp = client.post(
-                    url,
-                    data={
-                        "chat_id": settings.telegram_chat_id,
-                        "caption": caption[:1000],
-                    },
-                    files={"video": (video_path.name, fh, "video/mp4")},
+        for attempt in range(1, total_attempts + 1):
+            try:
+                with httpx.Client(timeout=timeout_cfg) as client:
+                    with upload_path.open("rb") as fh:
+                        resp = client.post(
+                            f"{base_url}/sendVideo",
+                            data={
+                                "chat_id": settings.telegram_chat_id,
+                                "caption": caption[:1000],
+                                "supports_streaming": "true",
+                            },
+                            files={"video": (upload_path.name, fh, "video/mp4")},
+                        )
+                if resp.status_code == 200:
+                    return True
+                last_error = f"HTTP {resp.status_code}: {resp.text[:200]}"
+                logger.warning(
+                    "Telegram sendVideo attempt %d/%d failed (%s)",
+                    attempt,
+                    total_attempts,
+                    last_error,
                 )
-                return resp.status_code == 200
-    except Exception as exc:
-        logger.warning("Telegram video send failed: %s", exc)
+                if resp.status_code in {400, 401, 403, 413}:
+                    break
+            except Exception as exc:
+                last_error = str(exc)
+                logger.warning(
+                    "Telegram sendVideo attempt %d/%d failed: %s",
+                    attempt,
+                    total_attempts,
+                    exc,
+                )
+
+            if attempt < total_attempts and retry_delays:
+                delay = retry_delays[min(attempt - 1, len(retry_delays) - 1)]
+                if delay > 0:
+                    time.sleep(delay)
+
+        # Fallback 1: sendDocument avoids video transcoding limits/drops on some Telegram edges.
+        try:
+            with httpx.Client(timeout=timeout_cfg) as client:
+                with upload_path.open("rb") as fh:
+                    resp = client.post(
+                        f"{base_url}/sendDocument",
+                        data={
+                            "chat_id": settings.telegram_chat_id,
+                            "caption": caption[:1000],
+                        },
+                        files={"document": (upload_path.name, fh, "video/mp4")},
+                    )
+            if resp.status_code == 200:
+                return True
+            last_error = f"sendDocument HTTP {resp.status_code}: {resp.text[:200]}"
+            logger.warning("Telegram sendDocument fallback failed (%s)", last_error)
+        except Exception as exc:
+            last_error = f"sendDocument: {exc}"
+            logger.warning("Telegram sendDocument fallback failed: %s", exc)
+
+        # Fallback 2: upload to Cloudflare R2 and let Telegram fetch by URL or send a link.
+        if allow_r2_fallback and settings.has_r2:
+            try:
+                from insta_agent.storage import R2Storage
+
+                r2_url = R2Storage(settings).upload_video_file(upload_path)
+                with httpx.Client(timeout=timeout_cfg) as client:
+                    resp = client.post(
+                        f"{base_url}/sendVideo",
+                        data={
+                            "chat_id": settings.telegram_chat_id,
+                            "video": r2_url,
+                            "caption": caption[:1000],
+                            "supports_streaming": "true",
+                        },
+                    )
+                if resp.status_code == 200:
+                    return True
+                logger.warning(
+                    "Telegram URL sendVideo fallback returned HTTP %s: %s",
+                    resp.status_code,
+                    resp.text[:200],
+                )
+                link_msg = (
+                    "🎬 Your Reel is ready! (Telegram upload timed out, download directly here):\n"
+                    f"{r2_url}"
+                )
+                if caption.strip():
+                    link_msg += f"\n\n{caption[:600]}"
+                if send_telegram_message(settings, link_msg):
+                    return True
+            except Exception as exc:
+                last_error = f"R2 fallback: {exc}"
+                logger.warning("Telegram R2 fallback failed: %s", exc)
+
+        # Fallback 3: never fail silently — report upload failure to the user.
+        if notify_on_failure:
+            try:
+                size_mb = upload_path.stat().st_size / (1024 * 1024)
+            except OSError:
+                size_mb = 0.0
+            send_telegram_message(
+                settings,
+                f"⚠️ Your Reel finished rendering ({size_mb:.1f} MB), but Telegram upload failed after "
+                f"{total_attempts} attempts ({last_error[:180]}). Please try again.",
+            )
         return False
+    finally:
+        if temp_to_clean is not None:
+            temp_to_clean.unlink(missing_ok=True)
 
 
 def request_telegram_quote_selection(

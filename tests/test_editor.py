@@ -1647,6 +1647,175 @@ def test_creative_consultant_matches_quotes_and_songs_to_uploaded_media(monkeypa
     assert res.chosen_audio_track is not None and res.chosen_audio_track.title == "Matched Track 2"
 
 
+def test_send_telegram_video_retries_on_connection_reset(monkeypatch, tmp_path: Path) -> None:
+    import httpx
+    import insta_agent.notifier as notifier
+
+    mp4 = tmp_path / "reel.mp4"
+    mp4.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"0" * 512)
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        output_dir=tmp_path / "out",
+        telegram_bot_token="123:fake",
+        telegram_chat_id="999",
+    )
+
+    calls = 0
+
+    def _fake_post(self, url, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls < 3:
+            raise ConnectionResetError(104, "Connection reset by peer")
+        return SimpleNamespace(status_code=200, text="ok")
+
+    monkeypatch.setattr(httpx.Client, "post", _fake_post)
+
+    ok = notifier.send_telegram_video(
+        settings,
+        mp4,
+        caption="Test caption",
+        max_attempts=4,
+        retry_delays=(0.0, 0.0, 0.0),
+    )
+    assert ok is True
+    assert calls == 3
+
+
+def test_send_telegram_video_r2_fallback_and_failure_alert(monkeypatch, tmp_path: Path) -> None:
+    import httpx
+    import insta_agent.notifier as notifier
+    import insta_agent.storage as storage_mod
+
+    mp4 = tmp_path / "reel.mp4"
+    mp4.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"0" * 512)
+
+    # Case 1: R2 configured -> multipart sendVideo + sendDocument fail, R2 URL succeeds via sendMessage/sendVideo.
+    settings_r2 = Settings(
+        data_dir=tmp_path / "data",
+        output_dir=tmp_path / "out",
+        telegram_bot_token="123:fake",
+        telegram_chat_id="999",
+        r2_endpoint_url="https://r2.example.com",
+        r2_access_key_id="ak",
+        r2_secret_access_key="sk",
+        r2_bucket_name="bucket",
+    )
+
+    class _FakeR2:
+        def __init__(self, cfg):
+            self.cfg = cfg
+
+        def upload_video_file(self, video_path: Path, prefix: str = "telegram-fallback") -> str:
+            return "https://cdn.example.com/reel.mp4"
+
+    posted_urls: list[tuple[str, dict]] = []
+
+    def _fake_post_case1(self, url, **kwargs):
+        data = dict(kwargs.get("data") or {})
+        posted_urls.append((url, data))
+        if "video" in data and data["video"] == "https://cdn.example.com/reel.mp4":
+            return SimpleNamespace(status_code=200, text="ok")
+        raise ConnectionResetError(104, "Connection reset by peer")
+
+    monkeypatch.setattr(storage_mod, "R2Storage", _FakeR2)
+    monkeypatch.setattr(httpx.Client, "post", _fake_post_case1)
+
+    ok_r2 = notifier.send_telegram_video(
+        settings_r2,
+        mp4,
+        caption="R2 fallback",
+        max_attempts=2,
+        retry_delays=(0.0, 0.0),
+    )
+    assert ok_r2 is True
+    assert any(u.endswith("/sendVideo") and d.get("video") == "https://cdn.example.com/reel.mp4" for u, d in posted_urls)
+
+    # Case 2: No R2 + all uploads fail -> returns False AND sends an explicit failure alert to Telegram.
+    settings_no_r2 = Settings(
+        data_dir=tmp_path / "data2",
+        output_dir=tmp_path / "out2",
+        telegram_bot_token="123:fake",
+        telegram_chat_id="999",
+    )
+    sent_alerts: list[str] = []
+
+    def _fake_post_always_fail(self, url, **kwargs):
+        raise ConnectionResetError(104, "Connection reset by peer")
+
+    monkeypatch.setattr(httpx.Client, "post", _fake_post_always_fail)
+    monkeypatch.setattr(notifier, "send_telegram_message", lambda cfg, text, **kw: sent_alerts.append(text) or True)
+
+    ok_fail = notifier.send_telegram_video(
+        settings_no_r2,
+        mp4,
+        caption="Will fail",
+        max_attempts=2,
+        retry_delays=(0.0, 0.0),
+        allow_r2_fallback=False,
+    )
+    assert ok_fail is False
+    assert len(sent_alerts) == 1
+    assert "Telegram upload failed after 2 attempts" in sent_alerts[0]
+
+
+def test_build_quality_question_forces_original_no_filter_default(monkeypatch, tmp_path: Path) -> None:
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        output_dir=tmp_path / "out",
+        gemini_api_key="fake-key",
+    )
+    brief = VoiceEditBrief(
+        normalized_instructions="Add mountain quote on my video.",
+        detected_language="en",
+        requested_color_grade="natural",
+    )
+    media = [
+        EditMediaAsset(
+            media_id="m1",
+            kind="video",
+            local_path=str(tmp_path / "clip.mp4"),
+            width=1080,
+            height=1920,
+            duration_sec=5.0,
+            filename="clip.mp4",
+        )
+    ]
+
+    gemini_q = editor_agents.CreativeChoiceQuestion(
+        question="What color grade would you like to set the mood for your mountain quote?",
+        options=[
+            "🌲 Moody Pine (Deep & Cinematic)",
+            "🌅 Golden Hour",
+            "🎬 Film Look",
+        ],
+        default_index=0,
+        apply_field="color_grade",
+    )
+
+    class _FakeModels:
+        def generate_content(self, **kwargs):
+            return SimpleNamespace(text=gemini_q.model_dump_json())
+
+    class _FakeClient:
+        def __init__(self, api_key: str = ""):
+            self.models = _FakeModels()
+
+    monkeypatch.setattr(editor_agents.genai, "Client", _FakeClient)
+
+    q = editor_agents.CreativeConsultantAgent._build_quality_question(
+        settings,
+        brief,
+        media,
+        mock=False,
+    )
+    assert q.options[0] == "✨ Original (No Filter)"
+    assert q.default_index == 0
+    assert q.apply_field == "color_grade"
+    assert len(q.options) == 4
+
+
+
 
 
 

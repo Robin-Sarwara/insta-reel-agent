@@ -491,6 +491,7 @@ Uploaded media: {media_summary}
 Current edit brief: {brief.normalized_instructions}
 
 Generate ONE short high-impact multiple-choice question (3–4 concise clickable options with emojis) to improve the visual aesthetic or vibe of this edit (e.g., color look/grade or pacing feel) WITHOUT repeating quote or song selection.
+If asking about color look/grade/filter, ALWAYS put '✨ Original (No Filter)' as the first option (`default_index=0`) so original colors are preserved unless chosen.
 """
         try:
             client = genai.Client(api_key=settings.gemini_api_key)
@@ -505,6 +506,30 @@ Generate ONE short high-impact multiple-choice question (3–4 concise clickable
             )
             parsed = CreativeChoiceQuestion.model_validate_json(res.text)
             if parsed.question.strip() and len(parsed.options) >= 2:
+                opts = [o.strip() for o in parsed.options if o and o.strip()]
+                if opts:
+                    parsed.options = opts
+                    parsed.default_index = max(0, min(parsed.default_index, len(opts) - 1))
+                    is_color_q = parsed.apply_field == "color_grade" or any(
+                        kw in parsed.question.lower() for kw in ("color", "grade", "filter", "look")
+                    )
+                    if is_color_q:
+                        orig_idx = next(
+                            (
+                                idx
+                                for idx, opt in enumerate(opts)
+                                if any(tok in opt.lower() for tok in ("original", "no filter", "natural"))
+                            ),
+                            None,
+                        )
+                        if orig_idx is not None:
+                            orig_opt = opts.pop(orig_idx)
+                            opts.insert(0, orig_opt)
+                        else:
+                            opts.insert(0, "✨ Original (No Filter)")
+                        parsed.options = opts[:4]
+                        parsed.default_index = 0
+                        parsed.apply_field = "color_grade"
                 return parsed
         except Exception as exc:
             logger.debug("CreativeConsultantAgent question generation fallback: %s", exc)
@@ -2595,6 +2620,10 @@ class FinalIntegratorAgent:
             "medium",
             "-crf",
             "18",
+            "-maxrate",
+            "10M",
+            "-bufsize",
+            "20M",
             "-profile:v",
             "high",
             "-level:v",
@@ -2848,6 +2877,7 @@ def run_editor_pipeline(
     }
     meta_path.write_text(json.dumps(meta_payload, indent=2), encoding="utf-8")
 
+    telegram_delivered: bool | None = None
     if settings.has_telegram and not mock:
         tags_txt = " ".join(f"#{t.lstrip('#')}" for t in plan.hashtags[:5])
         caption_txt = (
@@ -2856,10 +2886,13 @@ def run_editor_pipeline(
             f"Audio: {audio_mix.mode}" + (f" ({audio_mix.music_title})" if audio_mix.music_title else "") + "\n\n"
             f"{plan.caption}\n{tags_txt}"
         ).strip()
-        send_telegram_video(settings, out_video, caption=caption_txt)
+        telegram_delivered = send_telegram_video(settings, out_video, caption=caption_txt)
+        if not telegram_delivered:
+            logger.error("Failed to deliver edited Reel %s to Telegram.", out_video)
 
     return {
         "status": "EDITED",
+        "telegram_delivered": telegram_delivered,
         "account": settings.account_key,
         "video_path": str(out_video),
         "cover_path": str(out_cover),

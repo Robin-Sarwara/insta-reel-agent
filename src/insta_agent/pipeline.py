@@ -1146,11 +1146,13 @@ def run_reel_pipeline(
                 dry_caption = f"[DRY-RUN #{reel_id} | {chosen_pillar} | {chosen_template} | {candidate.style_preset}]\n{candidate.hook}\n{candidate.payoff}".strip()
                 if skip_music:
                     dry_caption += "\n\n🔇 Silent Reel (no music) — open Instagram & attach any official IG song directly in the app!"
-                send_telegram_video(
+                sent_ok = send_telegram_video(
                     settings,
                     video_path,
                     caption=dry_caption,
                 )
+                if not sent_ok:
+                    logger.error("Failed to deliver dry-run Reel #%s to Telegram.", reel_id)
             return {
                 "reel_id": reel_id,
                 "account": settings.account_key,

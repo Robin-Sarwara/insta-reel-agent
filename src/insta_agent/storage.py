@@ -7,6 +7,7 @@ import io
 import sqlite3
 from pathlib import Path
 from typing import Iterable
+import uuid
 
 import boto3
 from botocore.config import Config
@@ -82,6 +83,18 @@ class R2Storage:
             result["cover_key"] = cover_key
             result["cover_url"] = self._public_url(cover_key)
         return result
+
+    def upload_video_file(self, video_path: Path, prefix: str = "telegram-fallback") -> str:
+        """Upload an MP4 file directly to R2 and return its public URL."""
+        stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d_%H%M%S")
+        key = f"reels/{prefix}/{stamp}_{uuid.uuid4().hex[:6]}_{video_path.name}"
+        self._client.upload_file(
+            str(video_path),
+            self.settings.r2_bucket_name,
+            key,
+            ExtraArgs={"ContentType": "video/mp4"},
+        )
+        return self._public_url(key)
 
     def _public_url(self, key: str) -> str:
         base = self.settings.r2_public_base_url.strip().rstrip("/")
