@@ -861,7 +861,10 @@ def run_reel_pipeline(
                         aid_info = json.loads(custom_query)
                     except (ValueError, TypeError):
                         aid_info = {"audio_id": custom_query.strip(), "start_sec": -1}
-                    raw_start = float(aid_info.get("start_sec", -1))
+                    try:
+                        raw_start = float(aid_info.get("start_sec", -1))
+                    except (ValueError, TypeError):
+                        raw_start = -1.0
                     resolved = resolve_audio_track_by_id(
                         settings,
                         db,
@@ -871,6 +874,9 @@ def run_reel_pipeline(
                         temp_dir=temp_root,
                         target_duration_sec=reel_duration,
                         custom_start_sec=raw_start if raw_start >= 0 else None,
+                        fallback_download_url=str(aid_info.get("preview_url") or ""),
+                        fallback_title=str(aid_info.get("title") or ""),
+                        fallback_artist=str(aid_info.get("artist") or ""),
                     )
                     if resolved is not None:
                         audio_track = resolved

@@ -82,6 +82,12 @@ jobs:
           python-version: '3.12'
           cache: 'pip'
 
+      - name: Cache rembg ONNX models
+        uses: actions/cache@v4
+        with:
+          path: ~/.rembg
+          key: rembg-models-v1
+
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip

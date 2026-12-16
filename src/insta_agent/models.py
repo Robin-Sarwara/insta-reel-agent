@@ -235,6 +235,19 @@ class VerbatimLyricsDraft(BaseModel):
 ColorGrade = Literal["natural", "cinematic", "warm", "moody", "bw", "vibrant", "vintage"]
 CropMode = Literal["fill", "fit_blur"]
 OverlayPosition = Literal["top", "center", "bottom"]
+TransitionType = Literal[
+    "cut",
+    "fade",
+    "dissolve",
+    "fadeblack",
+    "fadewhite",
+    "smoothleft",
+    "smoothright",
+    "smoothup",
+    "wipeleft",
+    "hblur",
+    "zoomin",
+]
 
 
 class EditMediaAsset(BaseModel):
@@ -257,7 +270,8 @@ class VoiceEditBrief(BaseModel):
     detected_language: Literal["hi", "en", "hinglish"] = "hinglish"
     normalized_instructions: str = ""
     requested_mood: str = "cinematic"
-    requested_color_grade: ColorGrade = "cinematic"
+    requested_color_grade: ColorGrade = "natural"
+    explicit_color_grade: bool = False
     requested_song_query: str = ""
     add_music: bool = False
     keep_original_audio: bool = True
@@ -291,21 +305,48 @@ class TimelineSegmentSpec(BaseModel):
     display_duration_sec: float = 3.5
     speed: float = 1.0
     crop_mode: CropMode = "fill"
-    color_grade: ColorGrade = "cinematic"
+    color_grade: ColorGrade = "natural"
     motion: Literal["none", "zoom_in", "zoom_out"] = "zoom_in"
-    transition_in: Literal["cut", "fade"] = "cut"
+    transition_in: TransitionType = "cut"
     mute_clip_audio: bool = False
+    depth_parallax: bool = True
     broll_query: str = ""
     ai_image_prompt: str = ""
+
+
+TextZone = Literal["upper_sky", "upper_third", "center", "lower_third"]
+InkMode = Literal["auto", "dark_ink", "light_ink"]
+
+
+class VisualCompositionAnalysis(BaseModel):
+    """Gemini Vision + OpenCV negative-space analysis for editorial typography."""
+
+    subject_box: list[float] = Field(default_factory=lambda: [0.25, 0.35, 0.75, 0.90])
+    safe_zone: TextZone = "upper_sky"
+    y_ratio: float = 0.14
+    x_ratio: float = 0.5
+    zone_luma: float = 0.72
+    recommended_ink: InkMode = "dark_ink"
+    recommended_grade: ColorGrade = "natural"
+    use_depth_parallax: bool = False
+    text_behind_subject: bool = False
+    eyebrow_hint: str = ""
+    scene_summary: str = ""
 
 
 class TextOverlaySpec(BaseModel):
     """Timed text overlay task assigned by EditDirectorAgent."""
 
     text: str
+    eyebrow: str = ""
     start_sec: float = 0.0
     end_sec: float = 3.5
     position: OverlayPosition = "center"
+    y_ratio: float | None = None
+    x_ratio: float = 0.5
+    ink_mode: InkMode = "auto"
+    behind_subject: bool = False
+    kinetic: bool = True
     style_preset: StylePreset = "poetic_serif"
     font_scale: float = 1.0
 
@@ -319,6 +360,29 @@ class AudioMixSpec(BaseModel):
     music_query: str = ""
     music_language: Language = "hi"
     music_mood: str = ""
+
+
+class VideoHighlightClip(BaseModel):
+    """Autonomous highlight window selected by VideoUnderstandingAgent."""
+
+    media_id: str
+    start_sec: float = 0.0
+    end_sec: float = 3.0
+    energy_score: float = 8.0
+    recommended_speed: float = 1.0
+    transition_in: TransitionType = "dissolve"
+    reason: str = ""
+    suggested_overlay: str = ""
+
+
+class VideoUnderstandingReport(BaseModel):
+    """Gemini Vision + Audio full-timeline edit breakdown of uploaded video(s)."""
+
+    overall_story: str = ""
+    recommended_music_mood: str = ""
+    recommended_hook_overlay: str = ""
+    cut_out_notes: list[str] = Field(default_factory=list)
+    highlights: list[VideoHighlightClip] = Field(default_factory=list)
 
 
 class EditTaskPlan(BaseModel):

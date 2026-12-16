@@ -13,7 +13,8 @@ import subprocess
 import wave
 from difflib import SequenceMatcher
 from pathlib import Path
-from typing import Sequence
+from typing import Literal, Sequence
+from urllib.parse import urlparse
 
 import httpx
 from google import genai
@@ -636,10 +637,48 @@ def _find_local_tracks(settings: Settings, pillar: Pillar) -> list[Path]:
     return sorted(candidates)
 
 
+_BROWSER_HEADERS: dict[str, str] = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+    ),
+    "Accept": "application/json",
+}
+
+_SAFE_AUDIO_FALLBACK_SUFFIXES: tuple[str, ...] = (
+    ".apple.com",
+    ".mzstatic.com",
+    ".dzcdn.net",
+    ".deezer.com",
+    ".cdninstagram.com",
+    ".fbcdn.net",
+)
+
+
+def _is_safe_audio_fallback_url(url: str) -> bool:
+    """Allow only HTTPS audio preview URLs from known Apple/Deezer/Meta media CDNs."""
+    raw = str(url or "").strip()
+    if not raw:
+        return False
+    try:
+        parsed = urlparse(raw)
+    except Exception:
+        return False
+    if parsed.scheme.lower() != "https":
+        return False
+    host = (parsed.hostname or "").lower().strip(".")
+    if not host:
+        return False
+    return any(
+        host == suffix.lstrip(".") or host.endswith(suffix)
+        for suffix in _SAFE_AUDIO_FALLBACK_SUFFIXES
+    )
+
+
 def _download_ig_audio(url: str, out_path: Path) -> Path | None:
     """Download an audio preview stream (IG /ig_audio, iTunes, or Deezer) for verification and rendering."""
     try:
-        with httpx.Client(timeout=25.0, follow_redirects=True) as client:
+        with httpx.Client(timeout=25.0, follow_redirects=True, headers={"User-Agent": _BROWSER_HEADERS["User-Agent"]}) as client:
             resp = client.get(url)
             if resp.status_code == 200 and len(resp.content) > 10_000:
                 out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -693,7 +732,7 @@ def search_itunes_audio(
     if not clean_q:
         return []
     try:
-        with httpx.Client(timeout=10.0, follow_redirects=True) as client:
+        with httpx.Client(timeout=10.0, follow_redirects=True, headers=_BROWSER_HEADERS) as client:
             resp = client.get(
                 "https://itunes.apple.com/search",
                 params={
@@ -742,18 +781,22 @@ def fetch_itunes_track_by_id(track_id: str, *, country: str = "IN") -> AudioTrac
     numeric_id = re.sub(r"\D", "", str(track_id or "").strip())
     if not numeric_id:
         return None
+    primary_country = (country or "IN").strip().upper()
+    storefronts = list(dict.fromkeys([primary_country, "US", ""]))
+    items: list[dict] = []
     try:
-        with httpx.Client(timeout=10.0, follow_redirects=True) as client:
-            items: list[dict] = []
-            for params in (
-                {"id": numeric_id, "country": (country or "IN").strip().upper()},
-                {"id": numeric_id},
-            ):
+        with httpx.Client(timeout=10.0, follow_redirects=True, headers=_BROWSER_HEADERS) as client:
+            for sf in storefronts:
+                params: dict[str, str] = {"id": numeric_id}
+                if sf:
+                    params["country"] = sf
                 resp = client.get("https://itunes.apple.com/lookup", params=params)
-                if resp.status_code == 200:
-                    items = resp.json().get("results") or []
-                    if items:
-                        break
+                if resp.status_code != 200:
+                    continue
+                found_items = resp.json().get("results") or []
+                if any(str(it.get("previewUrl") or "").strip() for it in found_items):
+                    items = found_items
+                    break
     except Exception as exc:
         logger.debug("iTunes lookup failed for %s: %s", numeric_id, exc)
         return None
@@ -1021,7 +1064,7 @@ Candidate tracks:
 {chr(10).join(catalog_lines)}
 
 Strict selection rules:
-- STRONGLY PREFER {'recognizable studio / slowed+reverb English Indie / Acoustic / Pop songs matching the mood — REJECT any Hindi or Punjabi songs!' if language == 'en' else 'recognizable studio / slowed+reverb HINDI, URDU, PUNJABI, or INDIAN INDIE songs (Anuv Jain, Aditya Rikhari, Prateek Kuhad, The Local Train, AUR, Arijit Singh, KK, Mohit Chauhan, Atif Aslam) — REJECT any English/Western tracks like Coldplay, Cigarettes After Sex, Paper Kites, Tom Odell, Lord Huron!'}
+- {('IGNORE language restrictions because the user explicitly requested a song/artist above — STRICTLY prioritize tracks matching `' + music_query_override.strip() + '` in ANY language!') if music_query_override.strip() else ('STRONGLY PREFER ' + ('recognizable studio / slowed+reverb English Indie / Acoustic / Pop songs matching the mood — REJECT any Hindi or Punjabi songs!' if language == 'en' else 'recognizable studio / slowed+reverb HINDI, URDU, PUNJABI, or INDIAN INDIE songs (Anuv Jain, Aditya Rikhari, Prateek Kuhad, The Local Train, AUR, Arijit Singh, KK, Mohit Chauhan, Atif Aslam) — REJECT any English/Western tracks like Coldplay, Cigarettes After Sex, Paper Kites, Tom Odell, Lord Huron!'))}
 - DIVERSITY REQUIREMENT: Unless user explicitly requested one specific song title above, EVERY track index you return MUST be a DIFFERENT SONG TITLE (never select two versions or uploads of the same song!).
 - PREFER 10s–45s viral slowed Reel cuts (they usually start directly on the best chorus line).
 - CRITICAL SUBJECT MATCH: Unless user specifically requested a song title above, match the mood of `{effective_pillar}` accurately (e.g. romantic for love, calm for peace, emotional/breakup for heartbreak).
@@ -1309,10 +1352,11 @@ def _collect_ig_candidates(
 
         if override_clean and has_catalog:
             it_tracks = search_itunes_audio(override_clean, country=itunes_country, limit=6)
-            if itunes_country != "US" and len(it_tracks) < 3:
-                it_us = search_itunes_audio(override_clean, country="US", limit=4)
+            alt_country = "US" if itunes_country != "US" else "IN"
+            if len(it_tracks) < 3:
+                it_alt = search_itunes_audio(override_clean, country=alt_country, limit=4)
                 seen_it = {t.audio_id for t in it_tracks}
-                it_tracks.extend(t for t in it_us if t.audio_id not in seen_it)
+                it_tracks.extend(t for t in it_alt if t.audio_id not in seen_it)
             dz_tracks = search_deezer_audio(override_clean, limit=4)
             combined_cat = [*it_tracks, *dz_tracks]
             if combined_cat:
@@ -1328,25 +1372,6 @@ def _collect_ig_candidates(
         lang_fallback_map = PILLAR_IG_AUDIO_QUERIES_EN if language == "en" else PILLAR_IG_AUDIO_QUERIES
         fallback_default = ["Sparks Coldplay"] if language == "en" else ["Alag Aasmaan"]
         dl_count = sum(1 for t in by_id.values() if t.download_url)
-        if override_clean and dl_count == 0:
-            for q in lang_fallback_map.get(effective_pillar, fallback_default)[:2]:
-                if ig_client is not None:
-                    try:
-                        fetched = ig_client.fetch_trending_audio(audio_type="original_sound", search_query=q)
-                        if fetched:
-                            db.upsert_audio_tracks(fetched)
-                        for tr in fetched:
-                            if tr.duration_ms >= 8000 and tr.audio_id not in by_id:
-                                if not (exclude_audio_ids and tr.audio_id in exclude_audio_ids):
-                                    by_id[tr.audio_id] = tr
-                    except Exception as exc:
-                        logger.warning("Override fallback IG audio query %r failed: %s", q, exc)
-                if has_catalog:
-                    for tr in _query_catalog_tracks(q, itunes_limit=3, deezer_limit=2):
-                        if tr.duration_ms >= 8000 and tr.audio_id not in by_id:
-                            if not (exclude_audio_ids and tr.audio_id in exclude_audio_ids):
-                                db.upsert_audio_tracks([tr])
-                                by_id[tr.audio_id] = tr
 
         dl_count = sum(1 for t in by_id.values() if t.download_url)
         distinct_dl_families = {
@@ -1680,15 +1705,27 @@ def select_audio_candidates(
         )
         return evaluated[:max_results]
 
+    def _query_match_score(query: str, title: str, artist: str) -> float:
+        q_clean = _clean_catalog_query(query).lower()
+        q_toks = [w for w in re.sub(r"[^a-z0-9\s]", " ", q_clean).split() if len(w) >= 2]
+        if not q_toks:
+            return 0.0
+        meta_toks = set(re.sub(r"[^a-z0-9\s]", " ", f"{title} {artist}".lower()).split())
+        hits = sum(1 for t in q_toks if t in meta_toks)
+        return hits / len(q_toks)
+
     def _sort_key(pair: tuple[AudioTrack, AudioLyricAnalysis]) -> tuple:
         tr, an = pair
         avg_score = (an.mood_fit_score + an.audio_quality_score) / 2.0
         native_bonus = 0.35 if (tr.source == "ig_audio" and tr.start_sec <= 2.5) else 0.0
         if has_override:
+            q_match = _query_match_score(music_query_override, tr.title, tr.artist)
+            match_tier = 2 if q_match >= 0.7 else (1 if q_match >= 0.34 else 0)
             return (
+                match_tier,
                 1 if (an.has_singing_vocals and not an.is_spoken_monologue and not an.is_amateur_cover_or_remix) else 0,
                 1 if (an.approved and an.has_singing_vocals) else 0,
-                round(avg_score + (0.25 if (tr.source == "ig_audio" and tr.start_sec <= 2.5) else 0.0), 3),
+                round(avg_score + q_match + (0.25 if (tr.source == "ig_audio" and tr.start_sec <= 2.5) else 0.0), 3),
             )
         return (
             1 if (an.approved and an.subject_match and not an.is_amateur_cover_or_remix) else 0,
@@ -1753,6 +1790,23 @@ def select_audio_track(
         target_duration_sec=target_duration_sec,
         song_mood_pillar=song_mood_pillar,
     )
+    if not candidates and music_query_override.strip():
+        candidates = select_audio_candidates(
+            settings,
+            db,
+            pillar,
+            quote_text=quote_text,
+            mood_hint=mood_hint,
+            music_search_query=music_search_query,
+            music_query_override="",
+            language=language,
+            trend_brief=trend_brief,
+            temp_dir=work_dir,
+            mock=mock,
+            max_results=1,
+            target_duration_sec=target_duration_sec,
+            song_mood_pillar=song_mood_pillar,
+        )
     if candidates:
         chosen_track, chosen_analysis = candidates[0]
         logger.info(
@@ -1842,6 +1896,9 @@ def resolve_audio_track_by_id(
     temp_dir: Path | None = None,
     target_duration_sec: float = 10.5,
     custom_start_sec: float | None = None,
+    fallback_download_url: str = "",
+    fallback_title: str = "",
+    fallback_artist: str = "",
 ) -> AudioTrack | None:
     """Fetch a specific IG/iTunes/Deezer track by ID, download stream, and locate chorus or clamp user timestamp."""
     raw_id = str(audio_id or "").strip()
@@ -1864,14 +1921,62 @@ def resolve_audio_track_by_id(
         finally:
             ig_client.close()
 
-    if track is None or not track.download_url:
+    safe_fb_url = fallback_download_url.strip() if _is_safe_audio_fallback_url(fallback_download_url) else ""
+    if (track is None or not track.download_url) and safe_fb_url:
+        inferred_source: Literal["itunes", "deezer", "ig_audio"] = (
+            "itunes"
+            if raw_id.startswith(("itunes_", "itunes:"))
+            else ("deezer" if raw_id.startswith(("deezer_", "deezer:")) else "ig_audio")
+        )
+        track = AudioTrack(
+            audio_id=raw_id,
+            source=inferred_source,
+            title=fallback_title.strip() or raw_id,
+            artist=fallback_artist.strip() or "Unknown",
+            duration_ms=30000,
+            mood_tags=["custom_pick"],
+            download_url=safe_fb_url,
+        )
+
+    local_audio: Path | None = None
+    if track is not None and track.download_url:
+        dl_path = work_dir / f"audio_{safe_audio_file_stem(track.audio_id)}{_audio_ext_for_track(track)}"
+        local_audio = _download_ig_audio(track.download_url, dl_path)
+        if local_audio is None and safe_fb_url and safe_fb_url != track.download_url:
+            track.download_url = safe_fb_url
+            dl_path = work_dir / f"audio_{safe_audio_file_stem(track.audio_id)}{_audio_ext_for_track(track)}"
+            local_audio = _download_ig_audio(safe_fb_url, dl_path)
+
+    if (track is None or local_audio is None) and settings.enable_catalog_music and fallback_title.strip():
+        search_q = f"{fallback_title.strip()} {fallback_artist.strip()}".strip()
+        cand_lists: list[list[AudioTrack]] = []
+        if raw_id.startswith(("itunes_", "itunes:")):
+            cand_lists.append(search_deezer_audio(search_q, limit=5))
+            cand_lists.append(search_itunes_audio(search_q, country=settings.itunes_country, limit=5))
+            if (settings.itunes_country or "IN").strip().upper() != "US":
+                cand_lists.append(search_itunes_audio(search_q, country="US", limit=5))
+        else:
+            cand_lists.append(search_itunes_audio(search_q, country=settings.itunes_country, limit=5))
+            if (settings.itunes_country or "IN").strip().upper() != "US":
+                cand_lists.append(search_itunes_audio(search_q, country="US", limit=5))
+            cand_lists.append(search_deezer_audio(search_q, limit=5))
+        for cand_list in cand_lists:
+            for cand in cand_list:
+                if not cand.download_url:
+                    continue
+                dl_cand = work_dir / f"audio_{safe_audio_file_stem(cand.audio_id)}{_audio_ext_for_track(cand)}"
+                got = _download_ig_audio(cand.download_url, dl_cand)
+                if got is not None:
+                    track = cand
+                    local_audio = got
+                    break
+            if local_audio is not None:
+                break
+
+    if track is None or local_audio is None:
         return None
 
     db.upsert_audio_tracks([track])
-    dl_path = work_dir / f"audio_{safe_audio_file_stem(track.audio_id)}{_audio_ext_for_track(track)}"
-    local_audio = _download_ig_audio(track.download_url, dl_path)
-    if not local_audio:
-        return None
     track.local_path = str(local_audio)
     if track.source in {"itunes", "deezer"}:
         probed_sec = _probe_audio_duration_sec(local_audio, settings)

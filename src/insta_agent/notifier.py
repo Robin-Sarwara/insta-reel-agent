@@ -737,6 +737,8 @@ def request_telegram_song_selection(
                         wa_aid = str(wa_payload.get("audio_id") or "").strip()
                         if wa_aid.isdigit() or wa_aid.startswith(("itunes_", "deezer_")):
                             wa_title = str(wa_payload.get("title") or wa_aid).strip()
+                            wa_artist = str(wa_payload.get("artist") or "").strip()
+                            wa_preview_url = str(wa_payload.get("preview_url") or "").strip()
                             wa_start = wa_payload.get("start_sec", -1)
                             _clear_keyboard()
                             _send_confirm(
@@ -746,7 +748,15 @@ def request_telegram_song_selection(
                             return (
                                 "audio_id",
                                 0,
-                                json.dumps({"audio_id": wa_aid, "start_sec": wa_start, "title": wa_title}),
+                                json.dumps(
+                                    {
+                                        "audio_id": wa_aid,
+                                        "start_sec": wa_start,
+                                        "title": wa_title,
+                                        "artist": wa_artist,
+                                        "preview_url": wa_preview_url,
+                                    }
+                                ),
                             )
 
                     audio_obj = msg.get("audio") or msg.get("voice")

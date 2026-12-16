@@ -134,11 +134,13 @@ async function searchItunesAudio(query, country = "IN", limit = 10) {
 }
 
 async function fetchItunesTrackById(numericId, country = "IN") {
-  for (const useCountry of [true, false]) {
+  const storeCode = String(country || "IN").toUpperCase();
+  const storefronts = [...new Set([storeCode, "US", ""])];
+  for (const sf of storefronts) {
     try {
       const url = new URL("https://itunes.apple.com/lookup");
       url.searchParams.set("id", numericId);
-      if (useCountry && country) url.searchParams.set("country", country);
+      if (sf) url.searchParams.set("country", sf);
       const resp = await fetch(url.toString(), {
         headers: {
           "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
@@ -152,7 +154,7 @@ async function fetchItunesTrackById(numericId, country = "IN") {
         return { previewUrl: String(item.previewUrl), contentType: "audio/mp4" };
       }
     } catch {
-      // try fallback without country
+      // try next storefront
     }
   }
   return null;
@@ -570,6 +572,7 @@ function renderPickerHtml({ exp, sig, initialQuery, quoteText }) {
         audio_id: track.audio_id,
         title: track.title,
         artist: track.artist,
+        preview_url: track.direct_stream_url || "",
         start_sec: startSec
       });
       if (tg && tg.sendData) {

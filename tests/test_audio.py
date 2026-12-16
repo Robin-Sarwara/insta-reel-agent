@@ -894,6 +894,218 @@ def test_telegram_song_picker_accepts_itunes_and_deezer_webapp_ids(monkeypatch, 
     assert json.loads(payload)["start_sec"] == 4
 
 
+def test_resolve_audio_track_by_id_fallback_url_and_catalog_search(monkeypatch, tmp_path: Path) -> None:
+    from insta_agent import audio
+    from insta_agent.db import Database
+
+    cfg = Settings(
+        data_dir=tmp_path / "data",
+        output_dir=tmp_path / "out",
+        enable_catalog_music=True,
+        itunes_country="IN",
+    )
+    db = Database(tmp_path / "data" / "test.db")
+
+    # 1. Primary lookup returns None -> falls back to safe fallback_download_url
+    monkeypatch.setattr(audio, "fetch_itunes_track_by_id", lambda *a, **kw: None)
+    monkeypatch.setattr(audio, "_probe_audio_duration_sec", lambda *a, **kw: 29.5)
+    monkeypatch.setattr(
+        audio,
+        "_download_ig_audio",
+        lambda url, out_path: (out_path.write_bytes(b"M4A" * 5000), out_path)[1],
+    )
+    fb_track = audio.resolve_audio_track_by_id(
+        cfg,
+        db,
+        "itunes_123456",
+        "love",
+        temp_dir=tmp_path / "tmp1",
+        custom_start_sec=6.0,
+        fallback_download_url="https://audio-ssl.itunes.apple.com/itunes-assets/test.m4a",
+        fallback_title="Jo Tum Mere Ho",
+        fallback_artist="Anuv Jain",
+    )
+    assert fb_track is not None
+    assert fb_track.audio_id == "itunes_123456"
+    assert fb_track.title == "Jo Tum Mere Ho"
+    assert fb_track.start_sec == 6.0
+
+    # 2. Unsafe fallback URL is rejected -> falls back to catalog search by title+artist
+    dz_match = AudioTrack(
+        audio_id="deezer_777888",
+        source="deezer",
+        title="Jo Tum Mere Ho",
+        artist="Anuv Jain",
+        duration_ms=30000,
+        download_url="https://cdnt-preview.dzcdn.net/api/1/1/test.mp3",
+    )
+    monkeypatch.setattr(audio, "search_deezer_audio", lambda q, limit=5: [dz_match.model_copy()])
+    monkeypatch.setattr(audio, "search_itunes_audio", lambda *a, **kw: [])
+    cat_track = audio.resolve_audio_track_by_id(
+        cfg,
+        db,
+        "itunes_123456",
+        "love",
+        temp_dir=tmp_path / "tmp2",
+        custom_start_sec=4.0,
+        fallback_download_url="https://evil.example.com/payload.mp3",
+        fallback_title="Jo Tum Mere Ho",
+        fallback_artist="Anuv Jain",
+    )
+    assert cat_track is not None
+    assert cat_track.audio_id == "deezer_777888"
+    assert cat_track.start_sec == 4.0
+
+
+def test_collect_ig_candidates_override_en_searches_us_and_in_without_random_fallback(monkeypatch, tmp_path: Path) -> None:
+    from insta_agent import audio
+    from insta_agent.db import Database
+
+    cfg = Settings(
+        data_dir=tmp_path / "data",
+        output_dir=tmp_path / "out",
+        enable_catalog_music=True,
+        enable_native_ig_audio=False,
+    )
+    db = Database(tmp_path / "data" / "test.db")
+    itunes_countries: list[str] = []
+
+    def _fake_itunes(query: str, *, country: str = "IN", limit: int = 8):
+        itunes_countries.append(country)
+        if country == "IN":
+            return [
+                AudioTrack(
+                    audio_id="itunes_555",
+                    source="itunes",
+                    title="Sahiba",
+                    artist="Aditya Rikhari",
+                    duration_ms=30000,
+                    download_url="https://audio-ssl.itunes.apple.com/sahiba.m4a",
+                )
+            ]
+        return []
+
+    monkeypatch.setattr(audio, "search_itunes_audio", _fake_itunes)
+    monkeypatch.setattr(audio, "search_deezer_audio", lambda *a, **kw: [])
+
+    res = audio._collect_ig_candidates(
+        cfg,
+        db,
+        "peace",
+        quote_text="",
+        language="en",
+        mood_hint="calm",
+        music_search_query="",
+        music_query_override="Sahiba Aditya Rikhari",
+    )
+    assert itunes_countries == ["US", "IN"]
+    assert [t.audio_id for t in res] == ["itunes_555"]
+
+    # When nothing matches an explicit override, return [] instead of random fallback tracks
+    itunes_countries.clear()
+    monkeypatch.setattr(audio, "search_itunes_audio", lambda *a, **kw: [])
+    empty_res = audio._collect_ig_candidates(
+        cfg,
+        db,
+        "peace",
+        quote_text="",
+        language="en",
+        mood_hint="calm",
+        music_search_query="",
+        music_query_override="NonexistentSongXYZ123",
+    )
+    assert empty_res == []
+
+
+def test_telegram_song_picker_preserves_artist_and_preview_url(monkeypatch, tmp_path: Path) -> None:
+    import json
+
+    from insta_agent import notifier
+
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        output_dir=tmp_path / "out",
+        telegram_bot_token="123:fake",
+        telegram_chat_id="999",
+        audio_picker_url="https://insta-reel-audio.example.workers.dev",
+        audio_picker_secret="sec_key",
+    )
+    options = [
+        (
+            AudioTrack(audio_id="a1", source="ig_audio", title="Choo Lo", artist="The Local Train", duration_ms=20000),
+            AudioLyricAnalysis(has_singing_vocals=True, is_spoken_monologue=False, mood_fit_score=9.0, audio_quality_score=9.0, approved=True),
+            None,
+        )
+    ]
+
+    class _Resp:
+        def __init__(self, status_code: int, payload: dict) -> None:
+            self.status_code = status_code
+            self._payload = payload
+            self.text = ""
+
+        def json(self) -> dict:
+            return self._payload
+
+    class _FakeClient:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args) -> None:
+            return None
+
+        def post(self, url: str, json: dict | None = None, data: dict | None = None, files: dict | None = None):
+            return _Resp(200, {"ok": True, "result": {"message_id": 51}})
+
+        def get(self, url: str, params: dict | None = None):
+            if (params or {}).get("timeout") == 0:
+                return _Resp(200, {"ok": True, "result": []})
+            return _Resp(
+                200,
+                {
+                    "ok": True,
+                    "result": [
+                        {
+                            "update_id": 99,
+                            "message": {
+                                "chat": {"id": 999},
+                                "web_app_data": {
+                                    "data": json.dumps(
+                                        {
+                                            "audio_id": "itunes_1758669726",
+                                            "title": "Jo Tum Mere Ho",
+                                            "artist": "Anuv Jain",
+                                            "preview_url": "https://audio-ssl.itunes.apple.com/test.m4a",
+                                            "start_sec": 7,
+                                        }
+                                    )
+                                },
+                            },
+                        }
+                    ],
+                },
+            )
+
+    monkeypatch.setattr(notifier.httpx, "Client", _FakeClient)
+    act, _, payload = notifier.request_telegram_song_selection(
+        settings,
+        "Sample quote",
+        "love",
+        options,
+        timeout_sec=5,
+        download_dir=tmp_path / "dl",
+    )
+    assert act == "audio_id"
+    parsed = json.loads(payload)
+    assert parsed["audio_id"] == "itunes_1758669726"
+    assert parsed["artist"] == "Anuv Jain"
+    assert parsed["preview_url"] == "https://audio-ssl.itunes.apple.com/test.m4a"
+    assert parsed["start_sec"] == 7
+
+
 def test_lyric_sync_agent_uses_gemini_fallback_when_onnx_returns_empty(monkeypatch, tmp_path: Path) -> None:
     from insta_agent import audio
     from insta_agent.lyrics_agents import LyricSyncAgent
