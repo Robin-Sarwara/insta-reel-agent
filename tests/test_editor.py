@@ -1508,6 +1508,146 @@ def test_autonomous_video_editor_multi_cut_mixed_transitions_and_natural_colors(
     assert info["fps"] == 30.0
 
 
+def test_creative_consultant_matches_quotes_and_songs_to_uploaded_media(monkeypatch, tmp_path: Path) -> None:
+    import types as pytypes
+    from insta_agent.models import (
+        AudioLyricAnalysis,
+        AudioTrack,
+        QuoteCandidate,
+        VideoHighlightClip,
+        VideoUnderstandingReport,
+        VisualCompositionAnalysis,
+    )
+
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        output_dir=tmp_path / "out",
+        telegram_bot_token="123:fake",
+        telegram_chat_id="999",
+        gemini_api_key="AIzaFakeKey",
+        telegram_audio_max_rounds=2,
+    )
+    settings.ensure_directories()
+    db = Database(settings.for_account("hi").db_path)
+    media = [
+        EditMediaAsset(
+            media_id="m1",
+            kind="video",
+            local_path=str(tmp_path / "drive.mp4"),
+            duration_sec=10.0,
+            width=1080,
+            height=1920,
+            has_audio=True,
+            filename="drive.mp4",
+        )
+    ]
+    brief = VoiceEditBrief(
+        normalized_instructions="Add a quote and music to my video",
+        detected_language="hi",
+        requested_color_grade="natural",
+        explicit_color_grade=True,
+        add_music=True,
+        wants_quote_options=True,
+        wants_song_choices=True,
+        requested_quote_pillar="",
+    )
+    video_report = VideoUnderstandingReport(
+        overall_story="Friends laughing on a late night highway car drive in rain",
+        detected_pillar="nostalgia",
+        recommended_music_mood="late night nostalgic drive",
+        recommended_song_queries=["Khaabon Ke Parinday", "Ilahi road trip"],
+        highlights=[VideoHighlightClip(media_id="m1", start_sec=0.0, end_sec=6.0, transition_in="cut")],
+    )
+    composition = VisualCompositionAnalysis(
+        scene_summary="Raindrops on windshield with neon highway lights.",
+        detected_pillar="travel",
+        recommended_music_mood="calm highway drive",
+        recommended_song_queries=["Safarnama"],
+    )
+
+    seen_quote_prompts: list[str] = []
+    batch = editor_agents._MediaQuoteBatch(
+        candidates=[
+            QuoteCandidate(
+                pillar="nostalgia",
+                hook="Baarish aur highway — yeh raatein hamesha yaad rehti hain.",
+                payoff="",
+                visual_prompt="Rainy highway car ride",
+                audio_mood="late night nostalgic drive",
+                mood="nostalgic",
+                caption="Late night drives with the right people.",
+                hashtags=["nostalgia", "longdrive", "rainyday"],
+            )
+        ]
+    )
+
+    class _FakeModels:
+        def generate_content(self, **kwargs):
+            seen_quote_prompts.append(str(kwargs.get("contents") or ""))
+            return pytypes.SimpleNamespace(text=batch.model_dump_json())
+
+    class _FakeClient:
+        def __init__(self, api_key: str = ""):
+            self.models = _FakeModels()
+
+    monkeypatch.setattr(editor_agents.genai, "Client", _FakeClient)
+    monkeypatch.setattr(editor_agents, "request_telegram_quote_selection", lambda *a, **kw: ("pick", 0))
+
+    audio_calls: list[dict] = []
+
+    def _fake_select_audio(cfg, database, pillar, **kwargs):
+        audio_calls.append({"pillar": pillar, **kwargs})
+        idx = len(audio_calls)
+        return [
+            (
+                AudioTrack(
+                    audio_id=f"tr_{idx}",
+                    source="itunes",
+                    title=f"Matched Track {idx}",
+                    artist="Singer",
+                    duration_ms=24000,
+                ),
+                AudioLyricAnalysis(
+                    has_singing_vocals=True,
+                    is_spoken_monologue=False,
+                    mood_fit_score=9.4,
+                    audio_quality_score=9.2,
+                    approved=True,
+                ),
+            )
+        ]
+
+    song_actions = iter([("more", 0, ""), ("pick", 0, "")])
+    monkeypatch.setattr(editor_agents, "select_audio_candidates", _fake_select_audio)
+    monkeypatch.setattr(editor_agents, "slice_audio_preview_clip", lambda *a, **kw: None)
+    monkeypatch.setattr(editor_agents, "request_telegram_song_selection", lambda *a, **kw: next(song_actions))
+    monkeypatch.setattr(editor_agents, "send_telegram_message", lambda *a, **kw: True)
+
+    res = editor_agents.CreativeConsultantAgent.consult(
+        settings,
+        db,
+        brief=brief,
+        media_assets=media,
+        has_custom_music=False,
+        work_dir=tmp_path,
+        composition=composition,
+        video_report=video_report,
+        timeout_sec=5,
+        mock=False,
+    )
+    assert res.status == "ok"
+    assert seen_quote_prompts and "late night highway car drive in rain" in seen_quote_prompts[0]
+    assert "Baarish aur highway" in res.brief.requested_overlays[0]
+    assert len(audio_calls) == 2
+    assert audio_calls[0]["pillar"] == "nostalgia"
+    assert "late night nostalgic drive" in audio_calls[0]["mood_hint"]
+    assert "late night highway car drive in rain" in audio_calls[0]["quote_text"]
+    assert audio_calls[0]["music_query_override"] == "Khaabon Ke Parinday"
+    assert audio_calls[1]["music_query_override"] == "Ilahi road trip"
+    assert res.chosen_audio_track is not None and res.chosen_audio_track.title == "Matched Track 2"
+
+
+
 
 
 

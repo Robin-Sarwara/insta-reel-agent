@@ -16,6 +16,7 @@ from typing import Literal, Sequence
 from google import genai
 from google.genai import types
 from PIL import Image, ImageDraw
+from pydantic import BaseModel, Field
 
 from insta_agent.audio import (
     extract_ig_audio_id_from_text,
@@ -38,6 +39,7 @@ from insta_agent.models import (
     AudioTrack,
     ColorGrade,
     CreativeChoiceQuestion,
+    CriticScore,
     CropMode,
     EditMediaAsset,
     EditTaskPlan,
@@ -45,11 +47,13 @@ from insta_agent.models import (
     Language,
     OverlayPosition,
     Pillar,
+    QuoteCandidate,
     StylePreset,
     TextOverlaySpec,
     TextZone,
     TimelineSegmentSpec,
     TransitionType,
+    TrendBrief,
     VideoHighlightClip,
     VideoUnderstandingReport,
     VisualCompositionAnalysis,
@@ -450,6 +454,12 @@ class ConsultationResult:
     extra_notes: list[str] = field(default_factory=list)
 
 
+class _MediaQuoteBatch(BaseModel):
+    """Structured batch of quotes generated specifically for user-uploaded media."""
+
+    candidates: list[QuoteCandidate] = Field(default_factory=list)
+
+
 class CreativeConsultantAgent:
     """Interactive Creative Consultant Subagent: offers quote, song, and quality choices."""
 
@@ -501,6 +511,109 @@ Generate ONE short high-impact multiple-choice question (3–4 concise clickable
         return default_q
 
     @classmethod
+    def _generate_media_matched_quotes(
+        cls,
+        settings: Settings,
+        db: Database,
+        *,
+        media_context: str,
+        user_instructions: str,
+        pillar: Pillar | None,
+        language: Language,
+        trend_brief: TrendBrief,
+        num_candidates: int = 5,
+        excluded: Sequence[tuple[str, str]] = (),
+        google_ctx: str | None = None,
+        mock: bool = False,
+    ) -> tuple[str | None, list[tuple[QuoteCandidate, CriticScore]]]:
+        """Generate 5 Reel quote candidates grounded directly in the uploaded video/image scene."""
+        if mock or not settings.has_gemini or not media_context.strip():
+            return generate_ranked_candidates(
+                settings,
+                db,
+                pillar=pillar,
+                trend_brief=trend_brief,
+                language=language,
+                mock=mock,
+                num_candidates=num_candidates,
+                extra_excluded_quotes=excluded,
+                google_quotes_context=google_ctx,
+            )
+
+        target_pillar: Pillar = pillar or "relatable"
+        lang_desc = (
+            "natural conversational Hinglish (Roman Hindi/English mix) or heartfelt simple Hindi"
+            if language == "hi"
+            else "crisp, relatable modern English"
+        )
+        excl_block = (
+            "\nAvoid repeating these previous quotes:\n" + "\n".join(f"- {h} / {p}" for h, p in excluded)
+            if excluded
+            else ""
+        )
+        prompt = f"""
+You are writing Instagram Reel text overlays matched DIRECTLY to a user's uploaded photo/video.
+
+What is actually happening / visible in the uploaded media:
+{media_context.strip()}
+
+User's edit instructions:
+{user_instructions.strip()}
+
+Requirements:
+- Language: {lang_desc} (MUST match `{language}`).
+- Primary niche vibe: `{target_pillar}`.
+- Generate {num_candidates} completely distinct, scroll-stopping, emotionally resonant quotes (`hook` = concise 1–2 line headline, optional short `payoff` reveal line, plus `caption`, `hashtags`, `visual_prompt`, `audio_mood`).
+- Every quote MUST feel unmistakably written for the scene/moment described above (NOT random generic heartbreak/motivational filler).{excl_block}
+"""
+        client = genai.Client(api_key=settings.gemini_api_key)
+        for model_name in dict.fromkeys((settings.gemini_text_model, "gemini-2.5-flash", settings.gemini_utility_model)):
+            if not model_name:
+                continue
+            try:
+                res = client.models.generate_content(
+                    model=model_name,
+                    contents=prompt,
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        response_schema=_MediaQuoteBatch,
+                        temperature=0.65,
+                    ),
+                )
+                batch = _MediaQuoteBatch.model_validate_json(res.text)
+                ranked_out: list[tuple[QuoteCandidate, CriticScore]] = []
+                for idx, cand in enumerate(batch.candidates[:num_candidates]):
+                    if not cand.hook.strip():
+                        continue
+                    score = CriticScore(
+                        candidate_index=idx,
+                        scroll_stop=9.0,
+                        anti_cliche=9.0,
+                        shareability=9.0,
+                        audio_visual_fit=9.2,
+                        overall_score=9.1,
+                        reasoning="Matched directly to uploaded video/image scene.",
+                        approved=True,
+                    )
+                    ranked_out.append((cand, score))
+                if ranked_out:
+                    return google_ctx, ranked_out
+            except Exception as exc:
+                logger.warning("Media-matched quote generation failed on %s: %s", model_name, exc)
+
+        return generate_ranked_candidates(
+            settings,
+            db,
+            pillar=pillar,
+            trend_brief=trend_brief,
+            language=language,
+            mock=mock,
+            num_candidates=num_candidates,
+            extra_excluded_quotes=excluded,
+            google_quotes_context=google_ctx,
+        )
+
+    @classmethod
     def consult(
         cls,
         settings: Settings,
@@ -510,10 +623,12 @@ Generate ONE short high-impact multiple-choice question (3–4 concise clickable
         media_assets: Sequence[EditMediaAsset],
         has_custom_music: bool,
         work_dir: Path,
+        composition: VisualCompositionAnalysis | None = None,
+        video_report: VideoUnderstandingReport | None = None,
         timeout_sec: int = 120,
         mock: bool = False,
     ) -> ConsultationResult:
-        """Present clickable quote, playable song, and visual polish choices in Telegram."""
+        """Present clickable quote, playable song, and visual polish choices matched to the uploaded media."""
         updated = brief.model_copy(deep=True)
         chosen_track: AudioTrack | None = None
         chosen_quote_text = ""
@@ -526,6 +641,36 @@ Generate ONE short high-impact multiple-choice question (3–4 concise clickable
         lang: Language = "en" if updated.detected_language == "en" else "hi"
         latest = db.get_latest_trend_brief()
         trend_brief = latest[1] if latest else build_daily_trend_brief(settings, db, mock=True)[1]
+
+        ctx_parts = [
+            p.strip()
+            for p in (
+                video_report.overall_story if video_report is not None else "",
+                composition.scene_summary if composition is not None else "",
+            )
+            if p and p.strip()
+        ]
+        media_context = " | ".join(dict.fromkeys(ctx_parts))
+
+        raw_p = updated.requested_quote_pillar.strip().lower()
+        explicit_pillar: Pillar | None = raw_p if raw_p in ALL_PILLARS and raw_p != "lyrics" else None  # type: ignore[assignment]
+        inferred_pillar: Pillar | None = None
+        if video_report is not None and video_report.detected_pillar in ALL_PILLARS and video_report.detected_pillar != "lyrics":
+            inferred_pillar = video_report.detected_pillar
+        elif composition is not None and composition.detected_pillar in ALL_PILLARS and composition.detected_pillar != "lyrics":
+            inferred_pillar = composition.detected_pillar
+
+        media_mood = (
+            (video_report.recommended_music_mood.strip() if video_report is not None else "")
+            or (composition.recommended_music_mood.strip() if composition is not None else "")
+            or (updated.requested_mood.strip() if updated.requested_mood.strip().lower() not in {"", "natural"} else "")
+        )
+        raw_queries: list[str] = []
+        if video_report is not None:
+            raw_queries.extend(video_report.recommended_song_queries)
+        if composition is not None:
+            raw_queries.extend(composition.recommended_song_queries)
+        media_song_queries = list(dict.fromkeys(q.strip() for q in raw_queries if q and q.strip()))
 
         consecutive_timeouts = 0
         user_inactive = False
@@ -542,22 +687,25 @@ Generate ONE short high-impact multiple-choice question (3–4 concise clickable
 
         # 1. Interactive Quote / Shayari Choices when requested
         if updated.wants_quote_options and not updated.requested_overlays:
-            raw_p = updated.requested_quote_pillar.strip().lower()
-            valid_pillar: Pillar | None = raw_p if raw_p in ALL_PILLARS and raw_p != "lyrics" else None  # type: ignore[assignment]
+            valid_pillar: Pillar | None = explicit_pillar or inferred_pillar
             google_ctx: str | None = None
             excluded: list[tuple[str, str]] = []
+            if media_context and not mock:
+                send_telegram_message(settings, f"👀 Matched quotes to your uploaded media: {media_context[:140]}")
 
             for round_num in range(1, 3):
-                google_ctx, ranked = generate_ranked_candidates(
+                google_ctx, ranked = cls._generate_media_matched_quotes(
                     settings,
                     db,
+                    media_context=media_context,
+                    user_instructions=updated.normalized_instructions,
                     pillar=valid_pillar,
-                    trend_brief=trend_brief,
                     language=lang,
-                    mock=mock,
+                    trend_brief=trend_brief,
                     num_candidates=5,
-                    extra_excluded_quotes=excluded,
-                    google_quotes_context=google_ctx,
+                    excluded=excluded,
+                    google_ctx=google_ctx,
+                    mock=mock,
                 )
                 act, val = request_telegram_quote_selection(
                     settings,
@@ -598,13 +746,19 @@ Generate ONE short high-impact multiple-choice question (3–4 concise clickable
             target_dur = float(updated.target_duration_sec or sum(max(3.2, m.duration_sec or 3.5) for m in media_assets))
             target_dur = min(30.0, max(6.0, target_dur))
             song_count = 5 if updated.wants_lyrics_overlay else 3
-            raw_p = updated.requested_quote_pillar.strip().lower()
-            song_pillar: Pillar = raw_p if raw_p in ALL_PILLARS else "peace"  # type: ignore[assignment]
+            explicit_song_pillar: Pillar | None = raw_p if raw_p in ALL_PILLARS else None  # type: ignore[assignment]
+            song_pillar: Pillar = explicit_song_pillar or inferred_pillar or "peace"
             audio_max_rounds = max(1, settings.telegram_audio_max_rounds)
             seen_ids: set[str] = set()
             seen_song_keys: set[str] = set()
             seen_queries: list[str] = []
             active_query = updated.requested_song_query.strip()
+            quote_text_for_song = (
+                f"{chosen_quote_text or updated.normalized_instructions} | Visual scene: {media_context}".strip(" |")
+                if media_context
+                else (chosen_quote_text or updated.normalized_instructions)
+            )
+            mood_hint_for_song = media_mood or updated.requested_mood
 
             direct_aid = extract_ig_audio_id_from_text(active_query)
             if direct_aid:
@@ -613,7 +767,7 @@ Generate ONE short high-impact multiple-choice question (3–4 concise clickable
                     db,
                     direct_aid,
                     song_pillar,
-                    quote_text=chosen_quote_text or updated.normalized_instructions,
+                    quote_text=quote_text_for_song,
                     temp_dir=work_dir,
                     target_duration_sec=target_dur,
                 )
@@ -630,13 +784,19 @@ Generate ONE short high-impact multiple-choice question (3–4 concise clickable
             search_hops = 0
             while chosen_track is None and round_num <= audio_max_rounds and search_hops <= 4:
                 round_queries: list[str] = []
+                suggested_query = (
+                    media_song_queries[round_num - 1]
+                    if (not active_query and media_song_queries and round_num <= len(media_song_queries))
+                    else ""
+                )
+                round_query = active_query or suggested_query
                 cands = select_audio_candidates(
                     settings,
                     db,
                     song_pillar,
-                    quote_text=(chosen_quote_text or updated.normalized_instructions),
-                    mood_hint=updated.requested_mood,
-                    music_query_override=active_query,
+                    quote_text=quote_text_for_song,
+                    mood_hint=mood_hint_for_song,
+                    music_query_override=round_query,
                     language=lang,
                     trend_brief=trend_brief,
                     temp_dir=work_dir,
@@ -648,10 +808,29 @@ Generate ONE short high-impact multiple-choice question (3–4 concise clickable
                     out_queries=round_queries,
                     target_duration_sec=target_dur,
                 )
+                if not cands and suggested_query and not active_query:
+                    cands = select_audio_candidates(
+                        settings,
+                        db,
+                        song_pillar,
+                        quote_text=quote_text_for_song,
+                        mood_hint=mood_hint_for_song,
+                        music_query_override="",
+                        language=lang,
+                        trend_brief=trend_brief,
+                        temp_dir=work_dir,
+                        mock=mock,
+                        max_results=song_count,
+                        exclude_audio_ids=seen_ids,
+                        exclude_queries=seen_queries,
+                        exclude_song_keys=seen_song_keys,
+                        out_queries=round_queries,
+                        target_duration_sec=target_dur,
+                    )
                 if not cands and active_query:
                     send_telegram_message(
                         settings,
-                        f"⚠️ No downloadable song found for '{active_query}'. Showing trending picks instead...",
+                        f"⚠️ No downloadable song found for '{active_query}'. Showing scene-matched picks instead...",
                     )
                     active_query = ""
                     search_hops += 1
@@ -1019,8 +1198,11 @@ class VisualCompositionAgent:
             "`zone_luma` (0.0 dark .. 1.0 bright of that safe zone), "
             "`recommended_ink` ('dark_ink' when zone_luma >= 0.56 like bright overcast/misty skies, 'light_ink' otherwise), "
             "`recommended_grade` ('natural', 'cinematic', 'warm', 'moody', 'bw', 'vibrant', or 'vintage'), "
-            "and `eyebrow_hint`: an optional 1-2 word atmospheric micro-label (e.g. 'STILLNESS' or '') "
-            "plus concise 1-sentence `scene_summary`."
+            "`eyebrow_hint` (optional 1-2 word atmospheric micro-label e.g. 'STILLNESS' or ''), "
+            "plus `scene_summary` (concise 1 sentence describing what's visible), "
+            "`detected_pillar` (best matching category from motivational, emotional, heartbreak, nostalgia, travel, love, betrayal, relatable, sarcasm, peace), "
+            "`recommended_music_mood` (short 2-4 word song vibe matching the scene), and "
+            f"`recommended_song_queries` (2-3 real song/artist or mood queries matching this scene in `{settings.account_key}` / Hindi-English fit)."
         )
         genai_client = genai.Client(api_key=settings.gemini_api_key)
         raw_bytes = sample_path.read_bytes()
@@ -1094,6 +1276,8 @@ class VideoUnderstandingAgent:
             overall_story=(report.overall_story or fallback.overall_story).strip()[:240],
             recommended_music_mood=(report.recommended_music_mood or fallback.recommended_music_mood).strip()[:40],
             recommended_hook_overlay=(report.recommended_hook_overlay or "").strip()[:80],
+            detected_pillar=report.detected_pillar if report.detected_pillar in ALL_PILLARS else fallback.detected_pillar,
+            recommended_song_queries=[q.strip()[:60] for q in report.recommended_song_queries if q and q.strip()][:4],
             cut_out_notes=[n.strip()[:120] for n in report.cut_out_notes if n and n.strip()][:6],
             highlights=cleaned[:6],
         )
@@ -1189,7 +1373,7 @@ Instructions:
 2. Return 1 to 6 punchy `highlights` (each typically `1.5s` to `5.0s` within `0 <= start_sec < end_sec <= duration_sec`) that turn the raw upload into an engaging vertical Instagram Reel. For very short clean clips (<= 5s), 1 trimmed highlight is fine.
 3. Set `transition_in` to `"cut"` on the first highlight (`highlights[0]`), and choose varied smooth cinema transitions for subsequent clips from: `dissolve`, `smoothleft`, `smoothright`, `smoothup`, `hblur`, `zoomin`, `fadeblack`, `fade`, `wipeleft`.
 4. Recommend `recommended_speed` (`1.0` normal, `0.75` gentle slow-mo for dramatic motion, `1.25`-`1.5` speed-ramp for long walks).
-5. Suggest `overall_story` and `recommended_music_mood` (do NOT change color grading unless the user requested it).
+5. Suggest `overall_story`, `detected_pillar` (`motivational`, `emotional`, `heartbreak`, `nostalgia`, `travel`, `love`, `betrayal`, `relatable`, `sarcasm`, `peace`), `recommended_music_mood` (short 2–4 word mood vibe), and `recommended_song_queries` (2–3 specific real song/artist or vibe queries matching what happens in this video for `{settings.account_key}` preference). Do NOT change color grading unless the user requested it.
 """
         genai_client = genai.Client(api_key=settings.gemini_api_key)
         model_candidates = [
@@ -1964,6 +2148,8 @@ class AudioMixAgent:
         total_duration_sec: float,
         work_dir: Path,
         preselected_track: AudioTrack | None = None,
+        composition: VisualCompositionAnalysis | None = None,
+        video_report: VideoUnderstandingReport | None = None,
         mock: bool = False,
     ) -> PreparedAudioMix:
         spec = plan.audio_task
@@ -2000,14 +2186,41 @@ class AudioMixAgent:
         else:
             _, trend_brief = build_daily_trend_brief(settings, db, mock=True)
 
+        inferred_pillar: Pillar = "peace"
+        if video_report is not None and video_report.detected_pillar in ALL_PILLARS:
+            inferred_pillar = video_report.detected_pillar
+        elif composition is not None and composition.detected_pillar in ALL_PILLARS:
+            inferred_pillar = composition.detected_pillar
+
+        scene_desc = (
+            (video_report.overall_story if video_report is not None else "")
+            or (composition.scene_summary if composition is not None else "")
+        ).strip()
+        inferred_query = (
+            (video_report.recommended_song_queries[0] if (video_report is not None and video_report.recommended_song_queries) else "")
+            or (composition.recommended_song_queries[0] if (composition is not None and composition.recommended_song_queries) else "")
+        )
+        inferred_mood = (
+            (video_report.recommended_music_mood if video_report is not None else "")
+            or (composition.recommended_music_mood if composition is not None else "")
+        )
+        resolved_query = (spec.music_query or brief.requested_song_query or inferred_query).strip()
+        resolved_mood = (
+            (spec.music_mood if spec.music_mood and spec.music_mood.lower() != "natural" else "")
+            or inferred_mood
+            or (brief.requested_mood if brief.requested_mood.lower() != "natural" else "")
+            or "cinematic"
+        )
+        quote_ctx = f"{brief.normalized_instructions} | Scene: {scene_desc}".strip(" |") if scene_desc else brief.normalized_instructions
+
         track = select_audio_track(
             settings,
             db,
-            "peace",
-            quote_text=brief.normalized_instructions,
-            mood_hint=spec.music_mood or brief.requested_mood or "cinematic",
-            music_search_query=spec.music_query or brief.requested_song_query,
-            music_query_override=spec.music_query or brief.requested_song_query,
+            inferred_pillar,
+            quote_text=quote_ctx,
+            mood_hint=resolved_mood,
+            music_search_query=resolved_query,
+            music_query_override=resolved_query,
             language=spec.music_language,
             trend_brief=trend_brief,
             temp_dir=work_dir,
@@ -2487,7 +2700,32 @@ def run_editor_pipeline(
                 f"• Grade: {brief.requested_color_grade} | Music: {brief.add_music} | Quotes: {brief.wants_quote_options} | Lyrics: {brief.wants_lyrics_overlay}",
             )
 
-        # Subagent 2: Interactive Creative Consultant (asks quality questions + gives quote/song choices)
+        # Subagent 1B: Visual Composition Analysis (run BEFORE Consultant so quotes & music match your scene!)
+        composition = VisualCompositionAgent.inspect(
+            settings,
+            media_assets=probed_assets,
+            ffmpeg_exe=ffmpeg_exe,
+            work_dir=tmp_dir,
+            mock=mock,
+        )
+
+        # Subagent 1C: Full Video Watching & Autonomous Highlight/Transition Cutting
+        video_report = VideoUnderstandingAgent.inspect_videos(
+            settings,
+            media_assets=probed_assets,
+            brief=brief,
+            ffmpeg_exe=ffmpeg_exe,
+            work_dir=tmp_dir,
+            mock=mock,
+        )
+        if settings.has_telegram and not mock and video_report is not None:
+            send_telegram_message(
+                settings,
+                f"🎥 Watched Video: selected {len(video_report.highlights)} highlight cut(s)\n"
+                + (f"• Cut out: {'; '.join(video_report.cut_out_notes[:2])}" if video_report.cut_out_notes else ""),
+            )
+
+        # Subagent 2: Interactive Creative Consultant (asks quality questions + gives scene-matched quote/song choices)
         consult_res = ConsultationResult(status="ok", brief=brief)
         if is_interactive:
             consult_res = CreativeConsultantAgent.consult(
@@ -2497,6 +2735,8 @@ def run_editor_pipeline(
                 media_assets=probed_assets,
                 has_custom_music=bool(music_files),
                 work_dir=tmp_dir,
+                composition=composition,
+                video_report=video_report,
                 timeout_sec=min(intake_timeout_sec, settings.telegram_audio_timeout_sec),
                 mock=mock,
             )
@@ -2508,31 +2748,6 @@ def run_editor_pipeline(
                     "stage": consult_res.cancelled_stage or "consult",
                 }
             brief = consult_res.brief
-
-    # Subagent 2B: Visual Composition Analysis (negative space, sky/subject brightness, ink & grade)
-    composition = VisualCompositionAgent.inspect(
-        settings,
-        media_assets=probed_assets,
-        ffmpeg_exe=ffmpeg_exe,
-        work_dir=tmp_dir,
-        mock=mock,
-    )
-
-    # Subagent 2C: Full Video Watching & Autonomous Highlight/Transition Cutting
-    video_report = VideoUnderstandingAgent.inspect_videos(
-        settings,
-        media_assets=probed_assets,
-        brief=brief,
-        ffmpeg_exe=ffmpeg_exe,
-        work_dir=tmp_dir,
-        mock=mock,
-    )
-    if settings.has_telegram and not mock and video_report is not None:
-        send_telegram_message(
-            settings,
-            f"🎥 Watched Video: selected {len(video_report.highlights)} highlight cut(s)\n"
-            + (f"• Cut out: {'; '.join(video_report.cut_out_notes[:2])}" if video_report.cut_out_notes else ""),
-        )
 
     # Subagent 3: Lead Edit Director Task Planning
     plan = EditDirectorAgent.plan_tasks(
@@ -2572,6 +2787,8 @@ def run_editor_pipeline(
         total_duration_sec=total_dur,
         work_dir=tmp_dir,
         preselected_track=consult_res.chosen_audio_track,
+        composition=composition,
+        video_report=video_report,
         mock=mock,
     )
     beats: list[float] = []

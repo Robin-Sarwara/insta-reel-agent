@@ -332,6 +332,9 @@ class VisualCompositionAnalysis(BaseModel):
     text_behind_subject: bool = False
     eyebrow_hint: str = ""
     scene_summary: str = ""
+    detected_pillar: Pillar = "relatable"
+    recommended_music_mood: str = ""
+    recommended_song_queries: list[str] = Field(default_factory=list)
 
 
 class TextOverlaySpec(BaseModel):
@@ -381,6 +384,8 @@ class VideoUnderstandingReport(BaseModel):
     overall_story: str = ""
     recommended_music_mood: str = ""
     recommended_hook_overlay: str = ""
+    detected_pillar: Pillar = "relatable"
+    recommended_song_queries: list[str] = Field(default_factory=list)
     cut_out_notes: list[str] = Field(default_factory=list)
     highlights: list[VideoHighlightClip] = Field(default_factory=list)
 
