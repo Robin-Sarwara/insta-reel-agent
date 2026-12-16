@@ -398,4 +398,15 @@ class EditTaskPlan(BaseModel):
     hashtags: list[str] = Field(default_factory=list)
 
 
+class UploadedReelMetadata(BaseModel):
+    """Gemini Vision + Audio metadata generated from a user-uploaded finished Reel."""
+
+    detected_language: Language = "hi"
+    detected_pillar: Pillar = "relatable"
+    hook_summary: str = ""
+    caption: str = ""
+    hashtags: list[str] = Field(default_factory=list)
+    visual_summary: str = ""
+
+
 

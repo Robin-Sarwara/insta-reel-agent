@@ -181,6 +181,22 @@ function parseTelegramTrigger(rawText) {
     return { kind: "trigger", action: "on_demand_editor", account };
   }
 
+  const uploadTriggers = new Set([
+    "/upload",
+    "upload",
+    "upload reel",
+    "uplaod",
+    "uplaod reel",
+    "upload video",
+    "post video",
+    "publish reel",
+    "upload to insta",
+    "upload insta",
+  ]);
+  if (uploadTriggers.has(base)) {
+    return { kind: "trigger", action: "on_demand_upload", account };
+  }
+
   const publishTriggers = new Set([
     "/reel",
     "reel",
@@ -207,6 +223,8 @@ async function handleTriggerAction(env, chatId, action, requestedAccount) {
       ? "💬 Telegram Chat Only (No Music unless asked)"
       : action === "on_demand_editor"
       ? "✂️ AI Video / Reel Editor"
+      : action === "on_demand_upload"
+      ? "⬆️ Upload Reel to Instagram"
       : "📤 Direct Upload to Instagram";
 
   const { activeRun } = await getActiveWorkflowRun(env);
@@ -224,6 +242,8 @@ async function handleTriggerAction(env, chatId, action, requestedAccount) {
   const waitHint =
     action === "on_demand_editor"
       ? "Wait ~30–60s, then upload your videos/photos and send a voice note or text describing your edit!"
+      : action === "on_demand_upload"
+      ? "Wait ~30–60s, then send your ready Reel video and I'll write the best caption + hashtags and upload it to Instagram!"
       : "Wait ~30–60s for the Language picker buttons...";
   await sendTelegramReply(
     env,
@@ -339,7 +359,8 @@ export default {
         } else if (
           cbData.startsWith("trigger:on_demand_publish") ||
           cbData.startsWith("trigger:on_demand_dry_run") ||
-          cbData.startsWith("trigger:on_demand_editor")
+          cbData.startsWith("trigger:on_demand_editor") ||
+          cbData.startsWith("trigger:on_demand_upload")
         ) {
           const parts = cbData.split(":");
           const action = parts[1];
@@ -351,6 +372,8 @@ export default {
               ? "Starting (Telegram chat only)..."
               : action === "on_demand_editor"
               ? "Starting AI Reel Editor..."
+              : action === "on_demand_upload"
+              ? "Starting Direct Reel Uploader..."
               : "Starting (Instagram upload)..."
           );
           await clearInlineKeyboard(env, chatId, cbMessageId);
@@ -379,12 +402,13 @@ export default {
         await sendTelegramReply(
           env,
           chatId,
-          "🎬 Insta Reel Agent On-Demand Trigger\n\nSend any of these anytime (scheduled 4x/day runs upload straight to Instagram):\n• create reel or reel or /reel — Ask Direct IG Upload vs Telegram Chat Only\n• dry run or /dryrun — Create for Telegram Chat Only (silent unless you ask for music)\n• edit or edit reel or /edit — Open AI Video/Reel Editor (upload media + voice/text)\n• cancel or /cancel — Stop any running Reel session\n• /status — Check running workflow status\n\nOr tap a quick button below:",
+          "🎬 Insta Reel Agent On-Demand Trigger\n\nSend any of these anytime (scheduled 4x/day runs upload straight to Instagram):\n• create reel or reel or /reel — Ask Direct IG Upload vs Telegram Chat Only\n• dry run or /dryrun — Create for Telegram Chat Only (silent unless you ask for music)\n• edit or edit reel or /edit — Open AI Video/Reel Editor (upload media + voice/text)\n• upload or upload reel or /upload — Send a finished Reel to auto-write caption/tags & publish to IG\n• cancel or /cancel — Stop any running Reel session\n• /status — Check running workflow status\n\nOr tap a quick button below:",
           {
             inline_keyboard: [
               [{ text: "📤 Direct Upload to Instagram", callback_data: "trigger:on_demand_publish" }],
               [{ text: "💬 Send in Telegram Chat Only", callback_data: "trigger:on_demand_dry_run" }],
               [{ text: "✂️ AI Video / Reel Editor", callback_data: "trigger:on_demand_editor" }],
+              [{ text: "⬆️ Upload My Reel to Instagram", callback_data: "trigger:on_demand_upload" }],
               [{ text: "🛑 Cancel Running Reel", callback_data: "trigger:cancel" }],
               [{ text: "📊 Check Status", callback_data: "trigger:status" }],
             ],

@@ -2768,3 +2768,339 @@ def request_telegram_creative_choice(
         _clear_keyboard()
         send_telegram_message(settings, f"⏱️ No selection in {wait_label} — using '{clean_opts[safe_default]}'!")
         return "timeout", safe_default
+
+
+def request_telegram_upload_reel_intake(
+    settings: Settings,
+    *,
+    work_dir: Path,
+    timeout_sec: int = 600,
+) -> tuple[Literal["ready", "cancel", "timeout"], dict[str, object]]:
+    """Ask the user to upload a ready Reel video in Telegram for caption/tag generation & IG publish."""
+    bundle: dict[str, object] = {"video_path": None, "user_note": ""}
+    if not settings.has_telegram:
+        return "timeout", bundle
+
+    work_dir.mkdir(parents=True, exist_ok=True)
+    base_url = f"https://api.telegram.org/bot{settings.telegram_bot_token}"
+    pick_id = uuid.uuid4().hex[:8]
+    mins_label = max(1, round(timeout_sec / 60)) if timeout_sec >= 60 else f"{timeout_sec}s"
+    wait_label = f"{mins_label} min" if isinstance(mins_label, int) else mins_label
+
+    intro_text = (
+        f"⬆️ [{settings.account_key.upper()}] Direct Reel Upload Agent Ready!\n\n"
+        f"Send your finished Reel video (MP4/MOV up to 20MB within {wait_label}).\n"
+        "• Optional: add a caption or reply with a quick note about the topic/vibe\n"
+        "• I'll watch the Reel, write the best Instagram caption + hashtags for your review, and publish it straight to Instagram!"
+    )
+    keyboard = [[{"text": "❌ Cancel", "callback_data": f"upcancel:{pick_id}"}]]
+    text_notes: list[str] = []
+
+    with httpx.Client(timeout=90.0) as client:
+        offset = 0
+        try:
+            drain = client.get(f"{base_url}/getUpdates", params={"timeout": 0, "limit": 100})
+            if drain.status_code == 200:
+                results = drain.json().get("result") or []
+                if results:
+                    offset = int(results[-1]["update_id"]) + 1
+        except Exception:
+            pass
+
+        sent_msg_id: int | None = None
+        try:
+            send_resp = client.post(
+                f"{base_url}/sendMessage",
+                json={
+                    "chat_id": settings.telegram_chat_id,
+                    "text": intro_text,
+                    "reply_markup": {"inline_keyboard": keyboard},
+                    "disable_web_page_preview": True,
+                },
+            )
+            if send_resp.status_code != 200:
+                return "timeout", bundle
+            sent_msg_id = (send_resp.json().get("result") or {}).get("message_id")
+        except Exception as exc:
+            logger.warning("Telegram upload intake error: %s", exc)
+            return "timeout", bundle
+
+        def _clear_keyboard() -> None:
+            if sent_msg_id is None:
+                return
+            try:
+                client.post(
+                    f"{base_url}/editMessageReplyMarkup",
+                    json={
+                        "chat_id": settings.telegram_chat_id,
+                        "message_id": sent_msg_id,
+                        "reply_markup": {"inline_keyboard": []},
+                    },
+                )
+            except Exception:
+                pass
+
+        deadline = time.monotonic() + max(timeout_sec, 1)
+        target_chat = str(settings.telegram_chat_id).strip()
+        allowed = json.dumps(["message", "callback_query"])
+
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            poll_sec = min(20, max(1, int(remaining)))
+            try:
+                upd_resp = client.get(
+                    f"{base_url}/getUpdates",
+                    params={"offset": offset, "timeout": poll_sec, "allowed_updates": allowed},
+                )
+                if upd_resp.status_code != 200:
+                    time.sleep(min(2.0, max(0.1, deadline - time.monotonic())))
+                    continue
+                updates = upd_resp.json().get("result") or []
+            except Exception:
+                time.sleep(min(2.0, max(0.1, deadline - time.monotonic())))
+                continue
+
+            for upd in updates:
+                offset = max(offset, int(upd["update_id"]) + 1)
+                cb = upd.get("callback_query")
+                if cb:
+                    cb_chat = str(((cb.get("message") or {}).get("chat") or {}).get("id") or (cb.get("from") or {}).get("id") or "")
+                    if cb_chat != target_chat:
+                        continue
+                    data = str(cb.get("data") or "")
+                    cb_id = str(cb.get("id") or "")
+                    if data == f"upcancel:{pick_id}":
+                        try:
+                            client.post(f"{base_url}/answerCallbackQuery", json={"callback_query_id": cb_id, "text": "Cancelled!"})
+                        except Exception:
+                            pass
+                        _clear_keyboard()
+                        send_telegram_message(settings, "🛑 Reel upload cancelled.")
+                        return "cancel", bundle
+
+                msg = upd.get("message")
+                if not msg:
+                    continue
+                msg_chat = str((msg.get("chat") or {}).get("id") or "")
+                if msg_chat != target_chat:
+                    continue
+
+                raw_text = str(msg.get("text") or "").strip()
+                if raw_text.lower() in _CANCEL_TEXT_ALIASES:
+                    _clear_keyboard()
+                    send_telegram_message(settings, "🛑 Reel upload cancelled.")
+                    return "cancel", bundle
+
+                cap_txt = str(msg.get("caption") or "").strip()
+                if cap_txt:
+                    text_notes.append(cap_txt)
+                if raw_text and not raw_text.startswith("/"):
+                    text_notes.append(raw_text)
+
+                file_id: str | None = None
+                ext = ".mp4"
+                video_obj = msg.get("video") or msg.get("video_note")
+                if video_obj and video_obj.get("file_id"):
+                    file_id = str(video_obj["file_id"])
+                else:
+                    doc_obj = msg.get("document")
+                    if doc_obj and doc_obj.get("file_id"):
+                        doc_mime = str(doc_obj.get("mime_type") or "").lower()
+                        doc_name = str(doc_obj.get("file_name") or "").lower()
+                        if doc_mime.startswith("video/") or doc_name.endswith((".mp4", ".mov", ".m4v", ".webm")):
+                            file_id = str(doc_obj["file_id"])
+                            if doc_name.endswith(".mov"):
+                                ext = ".mov"
+
+                if file_id:
+                    saved, err = _download_telegram_media_file(
+                        client,
+                        base_url,
+                        settings.telegram_bot_token,
+                        file_id,
+                        work_dir / f"uploaded_reel{ext}",
+                    )
+                    if saved:
+                        _clear_keyboard()
+                        send_telegram_message(
+                            settings,
+                            "✅ Reel received! Watching your video & writing the best caption + hashtags...",
+                        )
+                        bundle["video_path"] = saved
+                        bundle["user_note"] = " | ".join(text_notes).strip()
+                        return "ready", bundle
+                    if err == "too_big":
+                        send_telegram_message(
+                            settings,
+                            "⚠️ That video exceeds Telegram's 20MB bot download limit. Please compress it under 20MB and resend.",
+                        )
+                    else:
+                        send_telegram_message(settings, "⚠️ Couldn't download that video from Telegram. Please resend it.")
+
+        _clear_keyboard()
+        send_telegram_message(settings, f"⏱️ No Reel video uploaded in {wait_label} — cancelling upload.")
+        return "timeout", bundle
+
+
+def request_telegram_upload_caption_approval(
+    settings: Settings,
+    *,
+    caption: str,
+    hashtags: Sequence[str],
+    visual_summary: str = "",
+    timeout_sec: int = 180,
+) -> tuple[Literal["publish", "reroll", "custom", "cancel", "timeout"], str]:
+    """Show AI-generated caption + hashtags in Telegram and ask whether to publish, regenerate, customize, or cancel."""
+    if not settings.has_telegram:
+        return "timeout", ""
+
+    base_url = f"https://api.telegram.org/bot{settings.telegram_bot_token}"
+    pick_id = uuid.uuid4().hex[:8]
+    tags_line = " ".join(f"#{str(t).strip().lstrip('#')}" for t in hashtags if str(t).strip())
+    secs_label = f"{max(1, round(timeout_sec / 60))} min" if timeout_sec >= 60 else f"{timeout_sec}s"
+
+    parts = [f"✍️ [{settings.account_key.upper()}] AI Caption & Tags Ready!\n"]
+    if visual_summary.strip():
+        parts.append(f"🎥 What AI saw: {visual_summary.strip()}\n")
+    parts.append(f"📝 Caption:\n{caption.strip()}\n")
+    if tags_line:
+        parts.append(f"🏷️ Hashtags:\n{tags_line}\n")
+    parts.append(
+        f"Tap 🚀 Publish to Instagram, tap 🔄 Regenerate, or reply with your own custom caption text (auto-publishes in {secs_label})."
+    )
+    msg_text = "\n".join(parts).strip()
+
+    keyboard = [
+        [{"text": "🚀 Publish to Instagram", "callback_data": f"uppub:{pick_id}"}],
+        [{"text": "🔄 Regenerate Caption & Tags", "callback_data": f"upreroll:{pick_id}"}],
+        [{"text": "❌ Cancel", "callback_data": f"upcapcancel:{pick_id}"}],
+    ]
+
+    with httpx.Client(timeout=45.0) as client:
+        offset = 0
+        try:
+            drain = client.get(f"{base_url}/getUpdates", params={"timeout": 0, "limit": 100})
+            if drain.status_code == 200:
+                results = drain.json().get("result") or []
+                if results:
+                    offset = int(results[-1]["update_id"]) + 1
+        except Exception:
+            pass
+
+        sent_msg_id: int | None = None
+        try:
+            send_resp = client.post(
+                f"{base_url}/sendMessage",
+                json={
+                    "chat_id": settings.telegram_chat_id,
+                    "text": msg_text[:4000],
+                    "reply_markup": {"inline_keyboard": keyboard},
+                    "disable_web_page_preview": True,
+                },
+            )
+            if send_resp.status_code != 200:
+                return "timeout", ""
+            sent_msg_id = (send_resp.json().get("result") or {}).get("message_id")
+        except Exception as exc:
+            logger.warning("Telegram upload approval sendMessage failed: %s", exc)
+            return "timeout", ""
+
+        def _clear_keyboard() -> None:
+            if sent_msg_id is None:
+                return
+            try:
+                client.post(
+                    f"{base_url}/editMessageReplyMarkup",
+                    json={
+                        "chat_id": settings.telegram_chat_id,
+                        "message_id": sent_msg_id,
+                        "reply_markup": {"inline_keyboard": []},
+                    },
+                )
+            except Exception:
+                pass
+
+        deadline = time.monotonic() + max(timeout_sec, 1)
+        target_chat = str(settings.telegram_chat_id).strip()
+        allowed = json.dumps(["message", "callback_query"])
+
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            poll_sec = min(20, max(1, int(remaining)))
+            try:
+                upd_resp = client.get(
+                    f"{base_url}/getUpdates",
+                    params={"offset": offset, "timeout": poll_sec, "allowed_updates": allowed},
+                )
+                if upd_resp.status_code != 200:
+                    time.sleep(min(2.0, max(0.1, deadline - time.monotonic())))
+                    continue
+                updates = upd_resp.json().get("result") or []
+            except Exception:
+                time.sleep(min(2.0, max(0.1, deadline - time.monotonic())))
+                continue
+
+            for upd in updates:
+                offset = max(offset, int(upd["update_id"]) + 1)
+                cb = upd.get("callback_query")
+                if cb:
+                    cb_chat = str(((cb.get("message") or {}).get("chat") or {}).get("id") or (cb.get("from") or {}).get("id") or "")
+                    if cb_chat != target_chat:
+                        continue
+                    data = str(cb.get("data") or "")
+                    cb_id = str(cb.get("id") or "")
+                    if data == f"uppub:{pick_id}":
+                        try:
+                            client.post(f"{base_url}/answerCallbackQuery", json={"callback_query_id": cb_id, "text": "Publishing to Instagram!"})
+                        except Exception:
+                            pass
+                        _clear_keyboard()
+                        send_telegram_message(settings, "🚀 Publishing your Reel to Instagram now...")
+                        return "publish", ""
+                    if data == f"upreroll:{pick_id}":
+                        try:
+                            client.post(f"{base_url}/answerCallbackQuery", json={"callback_query_id": cb_id, "text": "Writing a fresh caption..."})
+                        except Exception:
+                            pass
+                        _clear_keyboard()
+                        send_telegram_message(settings, "🔄 Generating a fresh caption & hashtag set...")
+                        return "reroll", ""
+                    if data == f"upcapcancel:{pick_id}":
+                        try:
+                            client.post(f"{base_url}/answerCallbackQuery", json={"callback_query_id": cb_id, "text": "Cancelled!"})
+                        except Exception:
+                            pass
+                        _clear_keyboard()
+                        return "cancel", ""
+
+                msg = upd.get("message")
+                if msg:
+                    msg_chat = str((msg.get("chat") or {}).get("id") or "")
+                    if msg_chat != target_chat:
+                        continue
+                    raw_text = str(msg.get("text") or "").strip()
+                    low = raw_text.lower()
+                    if low in _CANCEL_TEXT_ALIASES:
+                        _clear_keyboard()
+                        return "cancel", ""
+                    if low in {"publish", "ok", "yes", "go", "upload", "approve"}:
+                        _clear_keyboard()
+                        send_telegram_message(settings, "🚀 Publishing your Reel to Instagram now...")
+                        return "publish", ""
+                    if low in {"reroll", "retry", "regenerate", "more", "change"}:
+                        _clear_keyboard()
+                        send_telegram_message(settings, "🔄 Generating a fresh caption & hashtag set...")
+                        return "reroll", ""
+                    if len(raw_text) >= 2 and not raw_text.startswith("/"):
+                        _clear_keyboard()
+                        send_telegram_message(settings, "✏️ Using your custom caption & publishing to Instagram...")
+                        return "custom", raw_text
+
+        _clear_keyboard()
+        send_telegram_message(settings, f"⏱️ No reply in {secs_label} — auto-publishing your Reel to Instagram now!")
+        return "timeout", ""
+

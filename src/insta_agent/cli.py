@@ -27,6 +27,7 @@ from insta_agent.pipeline import publish_existing_reel, run_reel_pipeline
 from insta_agent.scheduler import start_daemon
 from insta_agent.storage import R2Storage
 from insta_agent.trends import build_daily_trend_brief
+from insta_agent.upload_reel import run_upload_reel_pipeline
 
 SLOT_PILLARS: dict[str, tuple[Pillar, ...]] = {
     "morning": ("motivational", "travel", "peace"),
@@ -269,6 +270,19 @@ def _build_parser() -> argparse.ArgumentParser:
     p_edit.add_argument("--mock", action="store_true", help="Run editor offline with heuristic/mock subagents")
     p_edit.add_argument("--no-telegram", action="store_true", help="Disable Telegram intake/notifications")
     p_edit.add_argument("--timeout", type=int, default=600, help="Telegram intake timeout in seconds")
+
+    p_up = sub.add_parser(
+        "upload-reel",
+        help="Accept a finished Reel video, watch it for best caption & tags, and publish to Instagram",
+    )
+    p_up.add_argument("--account", choices=["en", "hi"], default="hi")
+    p_up.add_argument("--video", default=None, help="Optional local MP4/MOV video path")
+    p_up.add_argument("--note", default="", help="Optional topic or caption hint")
+    p_up.add_argument("--no-trial", action="store_true", help="Publish straight to Reels feed instead of Trial")
+    p_up.add_argument("--dry-run", action="store_true", help="Skip R2 upload and IG publish")
+    p_up.add_argument("--mock", action="store_true", help="Use offline mock caption analyzer")
+    p_up.add_argument("--no-telegram", action="store_true", help="Disable Telegram intake/approval")
+    p_up.add_argument("--timeout", type=int, default=600, help="Telegram upload timeout in seconds")
 
     return parser
 
@@ -615,6 +629,26 @@ def main(argv: Sequence[str] | None = None) -> int:
             console.print(result)
             return 0
         console.print("[bold green]AI Editor finished![/bold green]")
+        console.print(result)
+        return 0
+
+    if args.command == "upload-reel":
+        result = run_upload_reel_pipeline(
+            settings,
+            db,
+            video_path=Path(args.video) if args.video else None,
+            user_note=str(args.note or ""),
+            interactive_telegram=(False if args.no_telegram else None),
+            intake_timeout_sec=int(args.timeout or 600),
+            is_trial=False if args.no_trial else None,
+            dry_run=bool(args.dry_run),
+            mock=bool(args.mock),
+        )
+        if result.get("status") in {"CANCELLED", "TIMEOUT"}:
+            console.print(f"[bold yellow]Upload Reel ended: {result.get('status')}[/bold yellow]")
+            console.print(result)
+            return 0
+        console.print("[bold green]Upload Reel finished![/bold green]")
         console.print(result)
         return 0
 

@@ -20,6 +20,7 @@ on:
           - on_demand_publish
           - on_demand_dry_run
           - on_demand_editor
+          - on_demand_upload
       account:
         description: 'Target account profile'
         required: true
@@ -143,6 +144,9 @@ jobs:
               ;;
             on_demand_editor)
               python -m insta_agent edit --account "$ACCOUNT"
+              ;;
+            on_demand_upload)
+              python -m insta_agent upload-reel --account "$ACCOUNT" --no-trial
               ;;
           esac
 
