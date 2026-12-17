@@ -233,9 +233,10 @@ class Settings(BaseSettings):
     gemini_api_key: str = ""
     gemini_text_model: str = "gemini-3.5-flash-lite"
     gemini_utility_model: str = "gemini-3.5-flash-lite"
+    gemini_video_editor_model: str = "gemini-2.5-pro"
     enable_google_search_quotes: bool = False
     imagen_model: str = "imagen-4.0-fast-generate-001"
-    gemini_image_fallback_model: str = "gemini-2.5-flash-image"
+    gemini_image_fallback_model: str = "gemini-3.1-flash-image"
 
     # Visual provider: cloudflare_flux | pixabay_video | coverr_video | gemini_image | imagen | pexels_video | mix
     visual_provider: Literal[
@@ -245,7 +246,7 @@ class Settings(BaseSettings):
     # Cloudflare Workers AI (FREE 10k Neurons/day; hard daily safety cap keeps usage free)
     cloudflare_account_id: str = ""
     cloudflare_api_token: str = ""
-    cloudflare_flux_model: str = "@cf/black-forest-labs/flux-1-schnell"
+    cloudflare_flux_model: str = "@cf/black-forest-labs/flux-2-klein-9b"
     cloudflare_flux_steps: int = 4
     cloudflare_max_images_per_day: int = 40
 

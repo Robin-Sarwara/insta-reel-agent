@@ -1815,6 +1815,260 @@ def test_build_quality_question_forces_original_no_filter_default(monkeypatch, t
     assert len(q.options) == 4
 
 
+def test_measure_timeline_overlay_contrast_forces_light_ink_on_dark_or_busy_video(tmp_path: Path) -> None:
+    import cv2
+    import numpy as np
+    from PIL import Image
+    from insta_agent.models import AudioMixSpec, VisualCompositionAnalysis
+    from insta_agent.pro_effects import measure_timeline_overlay_contrast
+
+    settings = Settings(data_dir=tmp_path / "data", output_dir=tmp_path / "out")
+    ffmpeg_exe = resolve_ffmpeg_exe(settings)
+
+    # Build a 3.0s MP4: first 1.5s bright sky, second 1.5s dark noisy pine/rock texture (mirrors user's screenshot)
+    raw_frames_mp4 = tmp_path / "mixed_sky_trees.mp4"
+    sky_img = tmp_path / "sky_part.png"
+    trees_img = tmp_path / "trees_part.png"
+    Image.new("RGB", (540, 960), (235, 240, 246)).save(sky_img, format="PNG")
+    rng = np.random.default_rng(7)
+    noisy_dark = np.clip(rng.normal(loc=42, scale=28, size=(960, 540, 3)), 0, 140).astype(np.uint8)
+    cv2.imwrite(str(trees_img), noisy_dark)
+
+    proc = subprocess.run(
+        [
+            ffmpeg_exe,
+            "-y",
+            "-loop",
+            "1",
+            "-t",
+            "1.5",
+            "-i",
+            str(sky_img),
+            "-loop",
+            "1",
+            "-t",
+            "1.5",
+            "-i",
+            str(trees_img),
+            "-filter_complex",
+            "[0:v][1:v]concat=n=2:v=1:a=0,fps=24,format=yuv420p[v]",
+            "-map",
+            "[v]",
+            str(raw_frames_mp4),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+
+    seg_vid = editor_agents.PreparedSegment(
+        kind="video",
+        source_path=raw_frames_mp4,
+        styled_2x_path=None,
+        trim_start_sec=0.0,
+        raw_duration_sec=3.0,
+        effective_duration_sec=3.0,
+        speed=1.0,
+        crop_mode="fill",
+        color_grade="natural",
+        motion="none",
+        transition_in="cut",
+        has_audio=False,
+        mute_clip_audio=True,
+        label="mixed_vid",
+    )
+    contrast = measure_timeline_overlay_contrast(
+        [seg_vid],
+        [0.0],
+        start_sec=0.2,
+        end_sec=2.8,
+        x_ratio=0.5,
+        y_ratio=0.25,
+        sample_count=5,
+    )
+    assert contrast["has_samples"] is True
+    assert contrast["recommended_ink"] == "light_ink"
+    assert contrast["busy_bg"] is True
+
+    # Even if upstream requested dark_ink, TextOverlayAgent MUST flip to white text on dark/busy video!
+    plan = EditTaskPlan(
+        timeline_tasks=[TimelineSegmentSpec(source_type="user_media", media_id="m1", display_duration_sec=3.0)],
+        overlay_tasks=[
+            TextOverlaySpec(
+                text="Chai tastes different when mountains are around",
+                start_sec=0.2,
+                end_sec=2.8,
+                position="top",
+                y_ratio=0.25,
+                ink_mode="dark_ink",
+            )
+        ],
+        audio_task=AudioMixSpec(mode="silent"),
+    )
+    comp = VisualCompositionAnalysis(safe_zone="upper_third", y_ratio=0.25, zone_luma=0.78, recommended_ink="dark_ink")
+    prepared_overlays = editor_agents.TextOverlayAgent.prepare(
+        settings,
+        plan=plan,
+        segments=[seg_vid],
+        work_dir=tmp_path / "ov_out",
+        composition=comp,
+        mock=True,
+    )
+    assert len(prepared_overlays) >= 1
+    rgba = np.array(Image.open(prepared_overlays[-1].png_path).convert("RGBA"))
+    # Text strokes are opaque (alpha >= 230) and bright white (RGB > 200), NOT black ink!
+    bright_text = rgba[(rgba[..., 3] >= 230) & (rgba[..., 0] >= 200) & (rgba[..., 1] >= 200) & (rgba[..., 2] >= 200)]
+    assert len(bright_text) > 150
+
+    # Meanwhile a uniformly clean bright sky image MUST still receive dark_ink
+    seg_sky = editor_agents.PreparedSegment(
+        kind="image",
+        source_path=sky_img,
+        styled_2x_path=None,
+        trim_start_sec=0.0,
+        raw_duration_sec=3.0,
+        effective_duration_sec=3.0,
+        speed=1.0,
+        crop_mode="fill",
+        color_grade="natural",
+        motion="none",
+        transition_in="cut",
+        has_audio=False,
+        mute_clip_audio=True,
+        label="sky_img",
+    )
+    sky_contrast = measure_timeline_overlay_contrast(
+        [seg_sky],
+        [0.0],
+        start_sec=0.2,
+        end_sec=2.8,
+        x_ratio=0.5,
+        y_ratio=0.25,
+        sample_count=3,
+    )
+    assert sky_contrast["has_samples"] is True
+    assert sky_contrast["recommended_ink"] == "dark_ink"
+
+
+def test_video_understanding_uses_gemini_25_pro_and_beat_aligned_speed_ramps(monkeypatch, tmp_path: Path) -> None:
+    from insta_agent.models import AudioMixSpec, VideoHighlightClip, VideoUnderstandingReport
+
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        output_dir=tmp_path / "out",
+        gemini_api_key="fake-key",
+    )
+    ffmpeg_exe = resolve_ffmpeg_exe(settings)
+    vid1 = _make_sample_video(ffmpeg_exe, tmp_path / "clip1.mp4", duration=5.0, color="navy", with_audio=False)
+    vid2 = _make_sample_video(ffmpeg_exe, tmp_path / "clip2.mp4", duration=5.0, color="darkgreen", with_audio=False)
+
+    asset1 = editor_agents.probe_media_asset(ffmpeg_exe, vid1, kind="video", media_id="m1")
+    asset2 = editor_agents.probe_media_asset(ffmpeg_exe, vid2, kind="video", media_id="m2")
+    brief = VoiceEditBrief(normalized_instructions="Edit mountain video dynamically with music", detected_language="en")
+
+    models_tried: list[str] = []
+    fake_report = VideoUnderstandingReport(
+        overall_story="Fast walk into dreamy mountain slow-mo reveal",
+        recommended_music_mood="cinematic",
+        detected_pillar="travel",
+        recommended_song_queries=["The Nights"],
+        cut_out_notes=["Cut 0.0-0.8s shaky start"],
+        highlights=[
+            VideoHighlightClip(media_id="m1", start_sec=0.8, end_sec=3.0, recommended_speed=1.75, transition_in="cut"),
+            VideoHighlightClip(media_id="m2", start_sec=0.5, end_sec=2.0, recommended_speed=0.6, transition_in="zoomin"),
+        ],
+    )
+
+    class _FakeModels:
+        def generate_content(self, **kwargs):
+            models_tried.append(str(kwargs.get("model")))
+            if len(models_tried) == 1:
+                raise RuntimeError("transient error on first attempt")
+            return SimpleNamespace(text=fake_report.model_dump_json())
+
+    class _FakeClient:
+        def __init__(self, api_key: str = ""):
+            self.models = _FakeModels()
+
+    monkeypatch.setattr(editor_agents.genai, "Client", _FakeClient)
+
+    report = editor_agents.VideoUnderstandingAgent.inspect_videos(
+        settings,
+        media_assets=[asset1, asset2],
+        brief=brief,
+        ffmpeg_exe=ffmpeg_exe,
+        work_dir=tmp_path / "vu_work",
+        mock=False,
+    )
+    assert models_tried[0] == "gemini-2.5-pro"
+    assert models_tried[1] == "gemini-2.5-flash"
+    assert report is not None and len(report.highlights) == 2
+
+    # Beat alignment snaps segment 0 transition boundary onto nearby beat without overflowing source duration
+    seg_fast = editor_agents.PreparedSegment(
+        kind="video",
+        source_path=vid1,
+        styled_2x_path=None,
+        trim_start_sec=0.8,
+        raw_duration_sec=2.2,
+        effective_duration_sec=1.26,
+        speed=1.75,
+        crop_mode="fill",
+        color_grade="natural",
+        motion="none",
+        transition_in="cut",
+        has_audio=False,
+        mute_clip_audio=True,
+        label="fast_seg",
+    )
+    seg_slow = editor_agents.PreparedSegment(
+        kind="video",
+        source_path=vid2,
+        styled_2x_path=None,
+        trim_start_sec=0.5,
+        raw_duration_sec=1.5,
+        effective_duration_sec=2.5,
+        speed=0.6,
+        crop_mode="fill",
+        color_grade="natural",
+        motion="none",
+        transition_in="zoomin",
+        has_audio=False,
+        mute_clip_audio=True,
+        label="slow_seg",
+    )
+    # Current boundary with xf_d=0.42 is 1.26 - 0.42 = 0.84s; nearest beat at 1.05s (+0.21s delta)
+    aligned = editor_agents._align_segments_to_beats(
+        [seg_fast, seg_slow],
+        beats=[0.4, 1.05, 2.2],
+        media_assets=[asset1, asset2],
+    )
+    starts, xfs, _ = editor_agents._compute_timeline_starts_and_total(aligned)
+    assert abs((aligned[0].effective_duration_sec - xfs[0]) - 1.05) <= 0.08
+    assert aligned[0].trim_start_sec + aligned[0].raw_duration_sec <= 5.0
+
+    # Render full slow-mo (0.6x with minterpolate blend) + fast speed-ramp (1.75x) + xfade MP4
+    out_mp4 = tmp_path / "pro_speedramp.mp4"
+    out_cover = tmp_path / "pro_speedramp_cover.png"
+    editor_agents.FinalIntegratorAgent.integrate(
+        settings,
+        segments=aligned,
+        overlays=[],
+        audio_mix=editor_agents.PreparedAudioMix(mode="silent", original_volume=0.0, music_volume=0.0),
+        output_video_path=out_mp4,
+        output_cover_path=out_cover,
+        work_dir=tmp_path / "render_work",
+    )
+    info = verify_mp4(out_mp4, settings)
+    assert info["exists"] is True
+    assert info["resolution"] == "1080x1920"
+    assert info["video_codec"] == "h264"
+    assert info["audio_codec"] == "aac"
+    assert info["fps"] == 30.0
+
+
+
 
 
 

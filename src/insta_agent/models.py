@@ -149,6 +149,58 @@ class VisualScenePlan(BaseModel):
     )
 
 
+class ImageScenePrompt(BaseModel):
+    """One image-generation prompt written by the Image Prompt Director for a single Reel scene."""
+
+    source_line: str = Field(
+        default="",
+        description="The exact quote/lyric line (or fragment) this image visually illustrates.",
+    )
+    detected_emotion: str = Field(
+        default="",
+        description="Core human emotion in the quote/lyrics (e.g. 'warm motherly love', 'devastating heartbreak', 'mountain wanderlust').",
+    )
+    literal_meaning: str = Field(
+        default="",
+        description="One short sentence: what that line literally means in plain English (who, what, where, feeling).",
+    )
+    mandatory_subject: str = Field(
+        default="",
+        description=(
+            "The exact visible hero subject that MUST appear prominently in the image "
+            "(e.g. 'Indian mother warmly hugging her young child', 'heartbroken lone person sitting in rain with head bowed', 'misty Himalayan mountains')."
+        ),
+    )
+    image_prompt: str = Field(
+        description=(
+            "Crisp English text-to-image prompt (35-55 words): put mandatory_subject FIRST, then setting, action/pose, "
+            "emotion-matched lighting, and palette. No text/watermarks boilerplate or repeated camera jargon."
+        )
+    )
+
+
+class ImagePromptPlan(BaseModel):
+    """Image Prompt Director output: a short shared style anchor plus one scene prompt per image."""
+
+    style_anchor: str = Field(
+        default="",
+        description="Ultra-short shared visual look (<= 10 words, e.g. 'warm golden hour 35mm film lighting, soft bokeh').",
+    )
+    scenes: list[ImageScenePrompt] = Field(default_factory=list)
+
+
+class ImageQualityAudit(BaseModel):
+    """Vision QA check rejecting AI anatomy/hand defects or plastic artifacts before rendering."""
+
+    has_anatomy_or_hand_defects: bool = False
+    looks_like_real_photo: bool = True
+    matches_subject_and_emotion: bool = True
+    has_unwanted_text: bool = False
+    quality_score: float = 8.5
+    passed: bool = True
+    issue_summary: str = ""
+
+
 class VisualClipSelection(BaseModel):
     """AI-curated ranking of the best stock video candidates for a quote Reel."""
 

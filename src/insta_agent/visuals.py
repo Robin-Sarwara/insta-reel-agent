@@ -18,7 +18,14 @@ from google.genai import types
 from PIL import Image, ImageDraw, ImageFilter
 
 from insta_agent.config import PILLAR_CONFIG, Settings
-from insta_agent.models import Pillar, StylePreset, VisualClipSelection, VisualScenePlan
+from insta_agent.models import (
+    ImagePromptPlan,
+    ImageQualityAudit,
+    Pillar,
+    StylePreset,
+    VisualClipSelection,
+    VisualScenePlan,
+)
 
 if TYPE_CHECKING:
     from insta_agent.db import Database
@@ -201,10 +208,10 @@ def generate_background_image(
     if mock or not settings.has_gemini:
         return generate_mock_background(output_path, pillar=pillar, style_preset=style_preset)
 
+    clean_base = prompt.strip().rstrip(".")
     hardened_prompt = (
-        f"{prompt.strip()}. Vertical 9:16 composition, atmospheric moody photography, "
-        "clean dark negative space in the upper-middle center, strictly NO text, NO words, "
-        "NO letters, NO watermarks."
+        f"{clean_base}. Vertical 9:16 photorealistic cinema, calm upper space for text, "
+        "strictly no text, no letters, no watermarks."
     )
     client = genai.Client(api_key=settings.gemini_api_key)
 
@@ -234,15 +241,21 @@ def generate_background_image(
         except Exception as exc:
             logger.warning("Imagen generation failed (%s); falling back to %s", exc, settings.gemini_image_fallback_model)
 
-    try:
-        saved = _generate_gemini_flash_image(
-            client, settings.gemini_image_fallback_model, hardened_prompt, output_path
-        )
-        if saved:
-            return saved
-    except Exception as exc:
-        logger.error("Gemini image generation failed (%s); using procedural atmospheric mock.", exc)
+    gemini_image_models: list[str] = []
+    for m in (settings.gemini_image_fallback_model, "gemini-3.1-flash-image", "gemini-2.5-flash-image"):
+        if m and m not in gemini_image_models:
+            gemini_image_models.append(m)
+    for model_name in gemini_image_models:
+        try:
+            saved = _generate_gemini_flash_image(
+                client, model_name, hardened_prompt, output_path
+            )
+            if saved:
+                return saved
+        except Exception as exc:
+            logger.warning("Gemini image generation failed on %s (%s)", model_name, exc)
 
+    logger.error("All Gemini image models failed; using procedural atmospheric mock.")
     return generate_mock_background(output_path, pillar=pillar, style_preset=style_preset)
 
 
@@ -443,7 +456,7 @@ def generate_cloudflare_flux_image(
     *,
     db: Database | None = None,
 ) -> Path | None:
-    """Generate a moody background via Cloudflare Workers AI FLUX.1 [schnell] within free-tier cap."""
+    """Generate a native 9:16 photorealistic background via Cloudflare Workers AI FLUX.2 (or FLUX.1 fallback)."""
     if not settings.has_cloudflare_ai:
         return None
     if db is not None:
@@ -456,39 +469,52 @@ def generate_cloudflare_flux_image(
             )
             return None
 
+    clean_base = prompt.strip().rstrip(".")
     hardened_prompt = (
-        f"{prompt.strip()}. Moody cinematic atmospheric photography, vertical composition, "
-        "dark uncluttered negative space in the upper-middle center, strictly NO text, "
-        "NO words, NO letters, NO watermarks."
+        f"{clean_base}. Vertical 9:16 natural candid 35mm photography, authentic real-world textures, "
+        "calm uncluttered upper space for text, strictly no text, no letters, no watermarks."
     )[:2000]
 
+    model_id = (settings.cloudflare_flux_model or "@cf/black-forest-labs/flux-2-klein-9b").strip()
     url = (
         f"https://api.cloudflare.com/client/v4/accounts/"
-        f"{settings.cloudflare_account_id}/ai/run/{settings.cloudflare_flux_model}"
+        f"{settings.cloudflare_account_id}/ai/run/{model_id}"
     )
-    headers = {
-        "Authorization": f"Bearer {settings.cloudflare_api_token}",
-        "Content-Type": "application/json",
-    }
-    payload = {
-        "prompt": hardened_prompt,
-        "steps": settings.cloudflare_flux_steps,
-    }
+    auth_headers = {"Authorization": f"Bearer {settings.cloudflare_api_token}"}
+    is_flux2 = "flux-2" in model_id.lower()
+
     try:
-        with httpx.Client(timeout=60.0) as client:
-            resp = client.post(url, headers=headers, json=payload)
+        with httpx.Client(timeout=90.0) as client:
+            if is_flux2:
+                # FLUX.2 models on Cloudflare Workers AI expect multipart/form-data and support native 9:16 portrait
+                resp = client.post(
+                    url,
+                    headers=auth_headers,
+                    data={"prompt": hardened_prompt, "width": "768", "height": "1344"},
+                )
+            else:
+                resp = client.post(
+                    url,
+                    headers={**auth_headers, "Content-Type": "application/json"},
+                    json={"prompt": hardened_prompt, "steps": settings.cloudflare_flux_steps},
+                )
             if resp.status_code != 200:
-                logger.warning("Cloudflare FLUX returned %d: %s", resp.status_code, resp.text[:250])
-                return None
-            data = resp.json()
-            if not data.get("success"):
-                logger.warning("Cloudflare FLUX failed: %s", data.get("errors"))
-                return None
-            b64_img = (data.get("result") or {}).get("image")
-            if not b64_img:
+                logger.warning("Cloudflare FLUX (%s) returned %d: %s", model_id, resp.status_code, resp.text[:250])
                 return None
 
-        raw_bytes = base64.b64decode(b64_img)
+            content_type = (resp.headers.get("content-type") or "").lower()
+            if "image/" in content_type:
+                raw_bytes = resp.content
+            else:
+                data = resp.json()
+                if not data.get("success"):
+                    logger.warning("Cloudflare FLUX (%s) failed: %s", model_id, data.get("errors"))
+                    return None
+                b64_img = (data.get("result") or {}).get("image")
+                if not b64_img:
+                    return None
+                raw_bytes = base64.b64decode(b64_img)
+
         img = Image.open(BytesIO(raw_bytes)).convert("RGB")
         img = _fit_portrait_9_16(img)
         output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -497,7 +523,64 @@ def generate_cloudflare_flux_image(
             db.increment_daily_usage("cloudflare_flux")
         return output_path
     except Exception as exc:
-        logger.warning("Cloudflare FLUX error (%s)", exc)
+        logger.warning("Cloudflare FLUX (%s) error (%s)", model_id, exc)
+        return None
+
+
+def _verify_generated_image_quality(
+    settings: Settings,
+    image_path: Path,
+    *,
+    expected_prompt: str,
+    quote_text: str = "",
+) -> ImageQualityAudit | None:
+    """Vision QA Gate: reject merged limbs, mangled hands, uncanny plastic AI look, or unwanted text."""
+    if not (settings.has_gemini and image_path.exists()):
+        return None
+    try:
+        img_bytes = image_path.read_bytes()
+        if len(img_bytes) < 10_000:
+            return None
+        client = genai.Client(api_key=settings.gemini_api_key)
+        qa_prompt = f"""
+Inspect this generated Instagram Reel background image strictly for visual quality and human anatomy defects.
+Target scene: {expected_prompt[:300]}
+Quote/lyrics context: {quote_text[:200]}
+
+Be RUTHLESS on human anatomy:
+1. `has_anatomy_or_hand_defects`: True if ANY person has merged bodies/heads, extra arms, twisted/melted hands, wrong finger counts, distorted eyes/faces, or physically impossible hugging poses.
+2. `looks_like_real_photo`: True ONLY if it looks like a natural real-life DSLR/35mm photograph (False if it looks glossy, plastic, waxy, or obviously AI-generated).
+3. `matches_subject_and_emotion`: True if the image genuinely fits the requested subject and emotion.
+4. `has_unwanted_text`: True if visible text, letters, gibberish signs, or watermarks appear.
+5. `quality_score` (1.0 to 10.0): Overall visual realism and Instagram aesthetics.
+6. `passed`: True ONLY IF `has_anatomy_or_hand_defects` is False, `looks_like_real_photo` is True, `matches_subject_and_emotion` is True, `has_unwanted_text` is False, and `quality_score >= 7.0`.
+7. `issue_summary`: One short sentence explaining any defect (or 'Clean natural photo').
+"""
+        resp = client.models.generate_content(
+            model=settings.gemini_utility_model,
+            contents=[
+                types.Part.from_bytes(data=img_bytes, mime_type="image/png"),
+                qa_prompt,
+            ],
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_schema=ImageQualityAudit,
+                temperature=0.0,
+            ),
+        )
+        audit = ImageQualityAudit.model_validate_json(resp.text)
+        logger.info(
+            "Image Vision QA (%s): passed=%s score=%.1f anatomy_defect=%s real_photo=%s | %s",
+            image_path.name,
+            audit.passed,
+            audit.quality_score,
+            audit.has_anatomy_or_hand_defects,
+            audit.looks_like_real_photo,
+            audit.issue_summary[:100],
+        )
+        return audit
+    except Exception as exc:
+        logger.debug("Image Vision QA skipped (%s): %s", image_path.name, exc)
         return None
 
 
@@ -858,6 +941,107 @@ Rules:
         return []
 
 
+def plan_image_prompts_with_ai(
+    settings: Settings,
+    *,
+    quote_text: str,
+    pillar: Pillar,
+    visual_prompt: str = "",
+    audio_mood: str = "",
+    count: int = 1,
+) -> list[str]:
+    """Image Prompt Director subagent: read the quote/lyrics and write one precise text-to-image prompt per scene.
+
+    Returns `count` final prompts (style anchor already merged in), or `[]` if the director is unavailable
+    so callers can fall back to the generic pillar prompt.
+    """
+    if not (settings.has_gemini and quote_text.strip()):
+        return []
+    target_n = max(1, min(6, int(count)))
+    pillar_tone = PILLAR_CONFIG[pillar]["visual_tone"] if pillar in PILLAR_CONFIG else ""
+    prompt = f"""
+You are the Emotion-Aware Image Prompt Director for an Instagram Reel. You do NOT draw — you deeply understand the exact meaning and emotion of the quote or song lyrics (Hindi, Hinglish, Punjabi, Urdu, or English) and write the exact user prompt for a text-to-image model (FLUX / Imagen / Gemini Image).
+
+QUOTE / SONG LYRICS shown in the Reel (ABSOLUTE SOURCE OF TRUTH):
+\"\"\"{quote_text.strip()[:900]}\"\"\"
+Category: {pillar} | Song / mood: {audio_mood or PILLAR_CONFIG.get(pillar, {}).get('audio_mood', '')}
+Low-priority fallback hint (IGNORE if the lyrics/quote already tell you what to show): {visual_prompt[:140]} | {pillar_tone[:120]}
+
+STEP 1 — READ & FEEL THE LYRICS/QUOTE FIRST:
+- Translate any Hindi / Hinglish / Punjabi / Urdu words accurately into their true emotional and literal meaning:
+  * "maa / maaye / maaye meriya / ammi / mother" -> warm, deep love for a MOTHER (mother and child together).
+  * "papa / baapu / pita / father" -> love/respect for a FATHER (father and child together).
+  * "dost / yaar / bachpan" -> close FRIENDS or childhood togetherness.
+  * "pyaar / ishq / mohabbat / tu hi / sahiba / saath" -> romantic COUPLE love.
+  * "dard / dil toota / chod ke / bewafa / akela / tanha / rona / yaad / heartbreak / betrayal / sad" -> deep SADNESS, HEARTBREAK, or LONELINESS (a visibly heartbroken lone person).
+  * "safar / pahad / mountains / highway / train / samundar / ocean / sukoon / peace / travel" -> the EXACT journey or scenery mentioned (e.g. dramatic mountains if about mountains, open highway/train if about travel, calm ocean/forest if about peace).
+- Fill `detected_emotion`, `literal_meaning`, and `mandatory_subject` for each of the {target_n} scene(s).
+
+STEP 2 — MANDATORY HERO SUBJECT RULES (NEVER BREAK THESE):
+- MOTHER / PARENTS / FAMILY LYRICS: `mandatory_subject` and `image_prompt` MUST prominently show BOTH the parent and child together in a natural, anatomically clear medium-wide pose (e.g. "An Indian mother in a cream cotton saree walking beside her young child holding hands on a sunlit village path", or "An Indian mother sitting beside her child on a sunlit veranda, both smiling warmly"). Prefer clean side-by-side / walking-hand-in-hand / medium-wide candid shots instead of tightly tangled close-up hugs (which cause merged arms). NEVER replace them with an empty room, empty chair, or tea cup!
+- SAD / HEARTBREAK / BETRAYAL / LONELY LYRICS: `mandatory_subject` and `image_prompt` MUST prominently show a visibly heartbroken, sad, broken lone person expressing that emotion (e.g. "A heartbroken young person sitting alone on rain-soaked steps at night, head bowed, cold blue streetlamp reflections" or "A sad lonely man standing by a rainy window at dusk, shoulders slumped, eyes cast down"). NEVER replace the broken person with an empty chair, coffee mug, or generic landscape!
+- ROMANTIC LOVE / FRIENDSHIP LYRICS: MUST prominently show a loving couple or close friends together in a clean natural candid pose (walking hand-in-hand at golden hour, sitting side-by-side watching sunset, laughing together).
+- TRAVEL / MOUNTAINS / NATURE / MOTIVATION: MUST show the exact place or action mentioned (e.g. towering misty Himalayan mountains / winding mountain pass if about mountains; lone determined traveler standing on a cliff at sunrise for motivation/comeback).
+- STRICT ANTI-CLICHÉ & ANTI-PLASTIC BAN: NEVER generate generic filler objects (empty chair, empty coffee cup, empty living room, random waterfall) when the quote/lyrics is about people, family, love, or heartbreak. Always describe natural candid documentary 35mm photography with authentic real-world textures (NEVER glossy/CGI/plastic AI look).
+
+STEP 3 — WRITE A CRISP FLUX-OPTIMIZED `image_prompt` (35–55 WORDS MAX):
+- Put `mandatory_subject` in the VERY FIRST 12 WORDS so the image model renders the exact hero subject unmistakably (FLUX prioritizes the opening tokens).
+- When depicting two people (like mother and child), explicitly keep BOTH people clearly separated side-by-side in natural medium or full-body framing (e.g. "An Indian mother in a soft cream saree walking hand-in-hand with her young daughter on a sunlit country path") — NEVER write tightly entangled close-up hugs or vague overlapping silhouettes.
+- Include setting, emotion-matched lighting & colour palette (warm golden glow for mother/love; cold blue rain & deep shadows for heartbreak; crisp alpine sunrise for mountains/travel; warm dawn rim-light for motivation).
+- Place the subject naturally in the lower two-thirds so the upper sky/background stays calm for text.
+- Do NOT write "vertical 9:16", "no text", "no watermarks", or repeat camera words inside `image_prompt` (those are added automatically).
+- Keep `style_anchor` ultra-short (<= 10 words, e.g. "warm golden hour 35mm film light, shallow bokeh").
+- If {target_n} > 1, progress the story across scenes with distinct angles/moments while keeping the exact same hero subject & emotion.
+"""
+    model_candidates: list[str] = []
+    for m in (settings.gemini_text_model, settings.gemini_utility_model):
+        if m and m not in model_candidates:
+            model_candidates.append(m)
+    client = genai.Client(api_key=settings.gemini_api_key)
+    for model_name in model_candidates:
+        try:
+            resp = client.models.generate_content(
+                model=model_name,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    response_schema=ImagePromptPlan,
+                    temperature=0.3,
+                ),
+            )
+            plan = ImagePromptPlan.model_validate_json(resp.text)
+        except Exception as exc:
+            logger.warning("Image Prompt Director failed on %s: %s", model_name, exc)
+            continue
+
+        anchor = " ".join(plan.style_anchor.split()).strip().rstrip(".")
+        prompts: list[str] = []
+        for scene in plan.scenes:
+            body = " ".join(str(scene.image_prompt).split()).strip().rstrip(".")
+            if len(body.split()) < 8:
+                continue
+            merged = f"{body}. {anchor}" if anchor else body
+            prompts.append(merged)
+            logger.info(
+                "Image Prompt Director scene %d (%s | emotion=%r | subject=%r): line=%r -> %s",
+                len(prompts),
+                pillar,
+                scene.detected_emotion[:40],
+                scene.mandatory_subject[:50],
+                scene.source_line[:50],
+                body[:140],
+            )
+            if len(prompts) >= target_n:
+                break
+        if not prompts:
+            continue
+        # Pad (rare) by cycling so every requested image still gets a text-matched prompt.
+        while len(prompts) < target_n:
+            prompts.append(prompts[len(prompts) % len(prompts)])
+        return prompts
+    return []
+
+
 def _curate_video_candidates_with_ai(
     settings: Settings,
     candidates: list[VideoCandidate],
@@ -1176,8 +1360,18 @@ def _generate_multi_background_images(
 ) -> tuple[list[Path], str]:
     """Generate 1 to 6 distinct 9:16 portrait images matching the quote & mood."""
     target_n = max(1, min(6, int(count)))
+    directed_prompts: list[str] = []
+    if not mock and settings.has_gemini and quote_text.strip():
+        directed_prompts = plan_image_prompts_with_ai(
+            settings,
+            quote_text=quote_text,
+            pillar=pillar,
+            visual_prompt=prompt,
+            audio_mood=audio_mood,
+            count=target_n,
+        )
     scene_hints: list[str] = []
-    if target_n > 1 and not mock and settings.has_gemini and quote_text.strip():
+    if not directed_prompts and target_n > 1 and not mock and settings.has_gemini and quote_text.strip():
         scene_hints = _plan_visual_queries_with_ai(
             settings,
             quote_text=quote_text,
@@ -1193,7 +1387,9 @@ def _generate_multi_background_images(
     sources: list[str] = []
     for idx in range(target_n):
         out_path = out_dir / ("background.png" if target_n == 1 else f"bg_img_{idx}.png")
-        if target_n == 1:
+        if idx < len(directed_prompts):
+            scene_prompt = directed_prompts[idx]
+        elif target_n == 1:
             scene_prompt = prompt
         elif idx < len(scene_hints):
             scene_prompt = f"{prompt.strip()}, scene focus: {scene_hints[idx]}"
@@ -1209,9 +1405,27 @@ def _generate_multi_background_images(
         if use_cf:
             cf_img = generate_cloudflare_flux_image(settings, scene_prompt, out_path, db=db)
             if cf_img:
-                paths.append(cf_img)
-                sources.append("cloudflare_flux")
-                continue
+                audit = _verify_generated_image_quality(
+                    settings,
+                    cf_img,
+                    expected_prompt=scene_prompt,
+                    quote_text=quote_text,
+                )
+                if audit is None or (
+                    audit.passed
+                    and not audit.has_anatomy_or_hand_defects
+                    and audit.looks_like_real_photo
+                    and audit.quality_score >= 7.0
+                ):
+                    paths.append(cf_img)
+                    sources.append("cloudflare_flux")
+                    continue
+                logger.warning(
+                    "Cloudflare FLUX image failed Vision QA (%s, score=%.1f); regenerating with Gemini Image (%s).",
+                    audit.issue_summary,
+                    audit.quality_score,
+                    settings.gemini_image_fallback_model,
+                )
 
         generate_background_image(
             settings,

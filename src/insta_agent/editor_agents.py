@@ -8,7 +8,7 @@ import re
 import shutil
 import subprocess
 from contextlib import ExitStack
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal, Sequence
@@ -68,6 +68,7 @@ from insta_agent.pro_effects import (
     escape_ffmpeg_filter_path,
     extract_subject_depth_layers,
     generate_cinema_lut_cube,
+    measure_timeline_overlay_contrast,
     render_zero_box_editorial_layers,
 )
 from insta_agent.notifier import (
@@ -1221,7 +1222,7 @@ class VisualCompositionAgent:
             "or busy side foliage/tree branches, and avoiding the bottom 20% where Instagram Reels UI sits.\n"
             "Recommend `y_ratio` (vertical center 0.10..0.76), `x_ratio` (horizontal center 0.36..0.64 to steer clear of side clutter), "
             "`zone_luma` (0.0 dark .. 1.0 bright of that safe zone), "
-            "`recommended_ink` ('dark_ink' when zone_luma >= 0.56 like bright overcast/misty skies, 'light_ink' otherwise), "
+            "`recommended_ink` ('dark_ink' ONLY when the safe zone is a uniformly bright, clean overcast sky or white wall with zone_luma >= 0.72 and zero dark trees/rocks/foliage/shadows; otherwise ALWAYS 'light_ink' for clear readability), "
             "`recommended_grade` ('natural', 'cinematic', 'warm', 'moody', 'bw', 'vibrant', or 'vintage'), "
             "`eyebrow_hint` (optional 1-2 word atmospheric micro-label e.g. 'STILLNESS' or ''), "
             "plus `scene_summary` (concise 1 sentence describing what's visible), "
@@ -1382,8 +1383,8 @@ class VideoUnderstandingAgent:
             else ""
         )
         prompt = f"""
-You are Subagent 1C (Lead AI Video Editor & Story Cutter).
-Watch every attached MP4 video carefully (both visual action and audio).
+You are Subagent 1C (Senior Commercial AI Film Editor & Story Cutter for Instagram Reels).
+Watch EVERY second of every attached MP4 video carefully (both visual action/stability and audio).
 
 User Brief:
 {brief.model_dump_json(indent=2)}
@@ -1393,17 +1394,28 @@ Attached Videos (in order):
 
 {speech_note}
 
-Instructions:
-1. Identify dead/dark/blurry/shaky/static or repetitive filler sections to CUT OUT and list them in `cut_out_notes`.
-2. Return 1 to 6 punchy `highlights` (each typically `1.5s` to `5.0s` within `0 <= start_sec < end_sec <= duration_sec`) that turn the raw upload into an engaging vertical Instagram Reel. For very short clean clips (<= 5s), 1 trimmed highlight is fine.
-3. Set `transition_in` to `"cut"` on the first highlight (`highlights[0]`), and choose varied smooth cinema transitions for subsequent clips from: `dissolve`, `smoothleft`, `smoothright`, `smoothup`, `hblur`, `zoomin`, `fadeblack`, `fade`, `wipeleft`.
-4. Recommend `recommended_speed` (`1.0` normal, `0.75` gentle slow-mo for dramatic motion, `1.25`-`1.5` speed-ramp for long walks).
+Editing & Curation Rules:
+1. **Ruthless Shot Curation (KEEP vs REMOVE):** CUT OUT ugly, distracting, or low-quality footage — including roadside clutter, trash/plastic bags/sacks, construction rubble, bare ground/feet shots, accidental camera shake at start/end, blurry pans, over-exposed blows, or dead static frames. List every removed ugly/shaky span clearly in `cut_out_notes`. Keep ONLY clean, scenic, sharply composed, emotionally compelling shots!
+2. **Dynamic Highlight Sequencing (`1` to `6` cuts):** Split the usable footage into `1` to `6` purposeful `highlights` (`0 <= start_sec < end_sec <= duration_sec`, typically `1.2s–5.0s` each) that build a satisfying visual story (setup -> reveal/hero payoff). Remember slowing down a `2.5s` hero moment to `0.55x` creates a smooth `4.5s` centerpiece!
+3. **Pro Speed-Ramping (`recommended_speed` from `0.5` to `2.0`):**
+   - Use **`0.5`–`0.7`** dreamy slow-motion on hero beauty/emotion peaks (steaming chai/food, mountain landscape reveal, flowing water, smile, golden sunlight, dramatic turn).
+   - Use **`1.45`–`2.0`** energetic fast speed-ramp on long walking/approaching steps, setup pans, or travel movement to build momentum right before a slow-mo drop.
+   - Use **`1.0`** natural speed for clear spoken dialogue or crisp normal pacing.
+4. **Intentional Cinema Transitions:** Set `transition_in` to `"cut"` on `highlights[0]`. For subsequent cuts (`highlights[1:]`), choose varied intentional transitions matching the energy/camera motion: `cut` on beat drops, `smoothleft`/`smoothright`/`smoothup` following camera pans, `zoomin` into scenic reveals, `hblur` bridging fast speed-ramps, `dissolve` for calm emotional blends, `fadeblack` for dramatic pause.
 5. Suggest `overall_story`, `detected_pillar` (`motivational`, `emotional`, `heartbreak`, `nostalgia`, `travel`, `love`, `betrayal`, `relatable`, `sarcasm`, `peace`), `recommended_music_mood` (short 2–4 word mood vibe), and `recommended_song_queries` (2–3 specific real song/artist or vibe queries matching what happens in this video for `{settings.account_key}` preference). Do NOT change color grading unless the user requested it.
 """
         genai_client = genai.Client(api_key=settings.gemini_api_key)
         model_candidates = [
             m
-            for m in dict.fromkeys(("gemini-2.5-flash", settings.gemini_text_model, settings.gemini_utility_model))
+            for m in dict.fromkeys(
+                (
+                    settings.gemini_video_editor_model,
+                    "gemini-2.5-pro",
+                    "gemini-2.5-flash",
+                    settings.gemini_text_model,
+                    settings.gemini_utility_model,
+                )
+            )
             if m
         ]
         for model_name in model_candidates:
@@ -1695,7 +1707,7 @@ User Uploaded Media Assets:
 User Uploaded Custom Music Track: {has_custom_music}
 
 Rules:
-1. When `VideoUnderstandingReport` has `highlights`, USE those exact highlight `media_id`, `trim_start_sec`, `trim_end_sec`, `speed`, and `transition_in` values to cut boring/extra scenes and build a dynamically edited multi-cut Reel with smooth cinema transitions. Otherwise assign every uploaded `media_id` cleanly in `timeline_tasks` (for a single still photo with no target duration, set `display_duration_sec` to 9.5 or 12.0 if `wants_lyrics_overlay`).
+1. When `VideoUnderstandingReport` has `highlights`, USE those exact highlight `media_id`, `trim_start_sec`, `trim_end_sec`, `recommended_speed` (`speed` — preserve slow-mo `0.5–0.75` and fast speed-ramps `1.4–2.0` verbatim!), and `transition_in` values to cut boring/cluttered scenes and build a dynamically edited multi-cut Reel with smooth cinema transitions. Otherwise assign every uploaded `media_id` cleanly in `timeline_tasks` (for a single still photo with no target duration, set `display_duration_sec` to 9.5 or 12.0 if `wants_lyrics_overlay`).
 2. Respect `trim_start_sec`, `trim_end_sec`, `speed` (0.5–2.0), `crop_mode` (`fill` or `fit_blur`), `color_grade`, and `transition_in` (`cut`, `fade`, `dissolve`, `smoothleft`, `smoothright`, `smoothup`, `hblur`, `zoomin`, `fadeblack`). NEVER change `color_grade` away from `natural` unless the user explicitly requested a filter/grade.
 3. Include `stock_broll` (`broll_query`) or `ai_image` (`ai_image_prompt`) segments ONLY if the user asked to add extra clips/images.
 4. Put requested text quotes/titles in `overlay_tasks` placed inside the Visual Composition's `safe_zone` (`y_ratio`, `ink_mode`), spanning `[0.75, total_dur - 0.35]` for single quotes or clean non-overlapping slices within total timeline duration.
@@ -1704,7 +1716,14 @@ Rules:
         genai_client = genai.Client(api_key=settings.gemini_api_key)
         model_candidates = [
             m
-            for m in dict.fromkeys((settings.gemini_text_model, "gemini-2.5-flash", settings.gemini_utility_model))
+            for m in dict.fromkeys(
+                (
+                    (settings.gemini_video_editor_model, "gemini-2.5-pro", "gemini-2.5-flash")
+                    if video_report is not None
+                    else ()
+                )
+                + (settings.gemini_text_model, "gemini-2.5-flash", settings.gemini_utility_model)
+            )
             if m
         ]
         for model_name in model_candidates:
@@ -2128,21 +2147,42 @@ class TextOverlayAgent:
         if beats and not wants_lyrics_overlay:
             specs = cls._snap_overlays_to_beats(specs, beats, total_dur)
 
+        seg_starts, _, total_dur = _compute_timeline_starts_and_total(segments)
         zone_luma = composition.zone_luma if composition is not None else None
         primary_subject_bbox = next(
             (s.subject_bbox for s in segments if s.fg_subject_path is not None and s.subject_bbox is not None),
             None,
         )
+        default_y_map = {"top": 0.145, "center": 0.455, "bottom": 0.71}
         overlays: list[PreparedOverlay] = []
         for idx, spec in enumerate(specs):
+            eff_y = float(spec.y_ratio) if spec.y_ratio is not None else default_y_map.get(spec.position, 0.455)
+            eff_x = float(getattr(spec, "x_ratio", 0.5) or 0.5)
+            contrast = measure_timeline_overlay_contrast(
+                segments,
+                seg_starts,
+                start_sec=spec.start_sec,
+                end_sec=spec.end_sec,
+                x_ratio=eff_x,
+                y_ratio=eff_y,
+            )
+            spec_for_render = spec.model_copy(deep=True)
+            if contrast.get("has_samples"):
+                if contrast.get("recommended_ink") == "light_ink":
+                    # Never allow unreadable dark ink on dark, mixed, or textured video frames
+                    spec_for_render.ink_mode = "light_ink"
+                elif spec_for_render.ink_mode == "auto":
+                    spec_for_render.ink_mode = "dark_ink"
             layers = render_zero_box_editorial_layers(
-                spec,
+                spec_for_render,
                 settings,
                 work_dir,
                 idx,
                 zone_luma=zone_luma,
                 subject_bbox=primary_subject_bbox,
                 enable_eyebrow_behind=bool(composition and composition.text_behind_subject),
+                scrim_alpha=contrast.get("scrim_alpha"),
+                contrast_boost=bool(contrast.get("busy_bg")),
             )
             for layer in layers:
                 overlays.append(
@@ -2430,6 +2470,7 @@ class FinalIntegratorAgent:
                     "-t", f"{seg.raw_duration_sec:.3f}",
                     "-i", str(seg.source_path),
                 ])
+                smooth_slowmo = f",minterpolate=fps={REEL_FPS}:mi_mode=blend" if seg.speed < 0.85 else f",fps={REEL_FPS}"
                 pts_filter = f"setpts=(PTS-STARTPTS)/{seg.speed:.3f}"
                 if seg.crop_mode == "fit_blur":
                     frame_chain = (
@@ -2437,14 +2478,14 @@ class FinalIntegratorAgent:
                         f"[fb_{idx}]scale={REEL_WIDTH}:{REEL_HEIGHT}:force_original_aspect_ratio=increase,"
                         f"crop={REEL_WIDTH}:{REEL_HEIGHT},boxblur=24:4[bg_{idx}];"
                         f"[ff_{idx}]scale={REEL_WIDTH}:{REEL_HEIGHT}:force_original_aspect_ratio=decrease[fg_{idx}];"
-                        f"[bg_{idx}][fg_{idx}]overlay=(W-w)/2:(H-h)/2,setsar=1,settb=AVTB,fps={REEL_FPS}"
+                        f"[bg_{idx}][fg_{idx}]overlay=(W-w)/2:(H-h)/2,setsar=1,settb=AVTB{smooth_slowmo}"
                         f"{grade_filter_part},trim=duration={seg.effective_duration_sec:.3f},"
                         f"setpts=PTS-STARTPTS,format=yuv420p[segv_{idx}];"
                     )
                 else:
                     frame_chain = (
                         f"[{in_idx}:v]{pts_filter},scale={REEL_WIDTH}:{REEL_HEIGHT}:force_original_aspect_ratio=increase,"
-                        f"crop={REEL_WIDTH}:{REEL_HEIGHT},setsar=1,settb=AVTB,fps={REEL_FPS}"
+                        f"crop={REEL_WIDTH}:{REEL_HEIGHT},setsar=1,settb=AVTB{smooth_slowmo}"
                         f"{grade_filter_part},trim=duration={seg.effective_duration_sec:.3f},"
                         f"setpts=PTS-STARTPTS,format=yuv420p[segv_{idx}];"
                     )
@@ -2650,6 +2691,42 @@ class FinalIntegratorAgent:
         return total_dur
 
 
+def _align_segments_to_beats(
+    segments: list[PreparedSegment],
+    beats: Sequence[float],
+    media_assets: Sequence[EditMediaAsset],
+) -> list[PreparedSegment]:
+    """Nudge cut boundaries onto nearby musical beats (+-0.35s) without exceeding source durations."""
+    if len(segments) < 2 or not beats:
+        return segments
+
+    dur_by_path = {str(Path(m.local_path)): float(m.duration_sec or 0.0) for m in media_assets}
+    seg_starts, xf_durs, _ = _compute_timeline_starts_and_total(segments)
+    for i in range(len(segments) - 1):
+        seg = segments[i]
+        xf_d = xf_durs[i] if i < len(xf_durs) else 0.0
+        boundary_t = round(seg_starts[i] + seg.effective_duration_sec - xf_d, 3)
+        nearest = min(beats, key=lambda b: abs(b - boundary_t))
+        delta = nearest - boundary_t
+        if abs(delta) > 0.35 or abs(delta) < 0.04:
+            continue
+        new_eff = round(seg.effective_duration_sec + delta, 3)
+        if new_eff < 1.1:
+            continue
+        if seg.kind == "video":
+            src_dur = dur_by_path.get(str(seg.source_path), 0.0)
+            needed_raw = seg.trim_start_sec + new_eff * float(seg.speed or 1.0)
+            if src_dur > 0.0 and needed_raw > src_dur - 0.05:
+                continue
+        segments[i] = replace(
+            seg,
+            effective_duration_sec=new_eff,
+            raw_duration_sec=round(new_eff * float(seg.speed or 1.0), 3),
+        )
+        seg_starts, xf_durs, _ = _compute_timeline_starts_and_total(segments)
+    return segments
+
+
 def run_editor_pipeline(
     settings: Settings,
     db: Database,
@@ -2748,9 +2825,19 @@ def run_editor_pipeline(
             mock=mock,
         )
         if settings.has_telegram and not mock and video_report is not None:
+            pace_summary = " → ".join(
+                (
+                    f"{h.recommended_speed:.2g}x slow-mo"
+                    if h.recommended_speed < 0.85
+                    else (f"{h.recommended_speed:.2g}x fast" if h.recommended_speed > 1.15 else "1x")
+                )
+                for h in video_report.highlights[:4]
+            )
             send_telegram_message(
                 settings,
-                f"🎥 Watched Video: selected {len(video_report.highlights)} highlight cut(s)\n"
+                f"🎥 Watched Video: selected {len(video_report.highlights)} highlight cut(s)"
+                + (f" ({pace_summary})" if pace_summary else "")
+                + "\n"
                 + (f"• Cut out: {'; '.join(video_report.cut_out_notes[:2])}" if video_report.cut_out_notes else ""),
             )
 
@@ -2823,6 +2910,18 @@ def run_editor_pipeline(
     beats: list[float] = []
     if audio_mix.music_path is not None and audio_mix.music_path.exists():
         beats = detect_audio_beats(audio_mix.music_path, ffmpeg_exe, duration_sec=total_dur)
+        if beats:
+            segments = _align_segments_to_beats(segments, beats, probed_assets)
+            _, _, total_dur = _compute_timeline_starts_and_total(segments)
+            total_dur = max(1.5, total_dur)
+
+    if audio_mix.mode == "original_plus_music" and not plan.auto_subtitles:
+        segments = [
+            replace(seg, mute_clip_audio=True)
+            if (seg.kind == "video" and (seg.speed < 0.88 or seg.speed > 1.15))
+            else seg
+            for seg in segments
+        ]
 
     overlays = TextOverlayAgent.prepare(
         settings,

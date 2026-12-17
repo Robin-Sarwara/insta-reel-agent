@@ -263,7 +263,7 @@ def test_run_upload_reel_pipeline_reroll_publish_and_cli_dispatch(monkeypatch, t
     assert calls and calls[0]["dry_run"] is True and calls[0]["mock"] is True
 
     # Validate Cloudflare Worker triggers
-    worker_js = Path(r"c:\Robin\Insta Reel agent\cloudflare\worker.js").read_text(encoding="utf-8")
+    worker_js = (Path(__file__).resolve().parent.parent / "cloudflare" / "worker.js").read_text(encoding="utf-8")
     assert "on_demand_upload" in worker_js
     assert '"upload reel"' in worker_js
     assert '"uplaod reel"' in worker_js

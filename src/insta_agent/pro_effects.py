@@ -377,6 +377,7 @@ def build_video_analysis_proxy(
     """Transcode an uploaded video to a compact inline MP4 (video + audio) for Gemini Video Understanding."""
     out_proxy.parent.mkdir(parents=True, exist_ok=True)
     attempts = [
+        ("540", "4", "26"),
         ("480", "2", "30"),
         ("360", "1", "35"),
     ]
@@ -681,6 +682,8 @@ def analyze_image_negative_space(img_path: Path) -> VisualCompositionAnalysis:
     # Evaluate left/center/right horizontal sub-windows inside winning vertical band
     best_x_ratio = 0.50
     best_h_score = 1e9
+    best_p15 = float(np.percentile(gray[best_band_ya:best_band_yb, x0:x1], 15))
+    best_std = float(np.std(gray[best_band_ya:best_band_yb, x0:x1]))
     half_w = int(360 * 0.29)
     for cand_x in (0.40, 0.50, 0.60):
         cx = int(360 * cand_x)
@@ -689,13 +692,16 @@ def analyze_image_negative_space(img_path: Path) -> VisualCompositionAnalysis:
         h_gray = gray[best_band_ya:best_band_yb, hx0:hx1]
         h_lap = lap[best_band_ya:best_band_yb, hx0:hx1]
         h_bias = -0.01 if abs(cand_x - 0.50) < 0.01 else 0.0
-        h_score = float(np.mean(h_lap)) * 2.2 + float(np.std(h_gray)) * 1.1 + h_bias
+        h_std = float(np.std(h_gray))
+        h_score = float(np.mean(h_lap)) * 2.2 + h_std * 1.1 + h_bias
         if h_score < best_h_score:
             best_h_score = h_score
             best_x_ratio = cand_x
             best_luma = float(np.mean(h_gray))
+            best_p15 = float(np.percentile(h_gray, 15))
+            best_std = h_std
 
-    ink: InkMode = "dark_ink" if best_luma >= 0.56 else "light_ink"
+    ink: InkMode = "dark_ink" if (best_luma >= 0.70 and best_p15 >= 0.56 and best_std <= 0.16) else "light_ink"
     return VisualCompositionAnalysis(
         safe_zone=best_zone,
         y_ratio=round(best_y_ratio, 3),
@@ -777,9 +783,138 @@ def detect_audio_beats(
 def _resolve_ink_mode(spec: TextOverlaySpec, zone_luma: float | None) -> str:
     if spec.ink_mode in ("dark_ink", "light_ink"):
         return spec.ink_mode
-    if zone_luma is not None and zone_luma >= 0.56:
+    if zone_luma is not None and zone_luma >= 0.72:
         return "dark_ink"
     return "light_ink"
+
+
+def measure_timeline_overlay_contrast(
+    segments: Sequence[Any],
+    seg_starts: Sequence[float],
+    *,
+    start_sec: float,
+    end_sec: float,
+    x_ratio: float = 0.5,
+    y_ratio: float = 0.455,
+    sample_count: int = 5,
+) -> dict[str, Any]:
+    """Sample real frames over [start_sec, end_sec] under the text box to guarantee readable ink polarity."""
+    fallback: dict[str, Any] = {
+        "has_samples": False,
+        "recommended_ink": "light_ink",
+        "busy_bg": True,
+        "scrim_alpha": 105,
+    }
+    if not segments or not seg_starts:
+        return fallback
+
+    n_samples = max(1, min(9, int(sample_count)))
+    t0 = max(0.0, float(start_sec))
+    t1 = max(t0 + 0.05, float(end_sec))
+    if n_samples == 1:
+        times = [(t0 + t1) * 0.5]
+    else:
+        times = [t0 + (t1 - t0) * (i / (n_samples - 1)) for i in range(n_samples)]
+
+    cx = max(0.15, min(0.85, float(x_ratio or 0.5)))
+    cy = max(0.08, min(0.85, float(y_ratio or 0.455)))
+    px_cx = int(round(360 * cx))
+    px_cy = int(round(640 * cy))
+    half_w = int(360 * 0.36)
+    half_h = int(640 * 0.11)
+    x0, x1 = max(0, px_cx - half_w), min(360, px_cx + half_w)
+    y0, y1 = max(0, px_cy - half_h), min(640, px_cy + half_h)
+
+    img_cache: dict[str, np.ndarray | None] = {}
+    cap_cache: dict[str, Any] = {}
+    frame_means: list[float] = []
+    frame_stds: list[float] = []
+    pixel_chunks: list[np.ndarray] = []
+
+    try:
+        for t in times:
+            seg_idx = 0
+            best_dist = 1e9
+            for idx, seg in enumerate(segments):
+                s_st = float(seg_starts[idx])
+                s_en = s_st + float(getattr(seg, "effective_duration_sec", 3.0) or 3.0)
+                if s_st <= t <= s_en + 0.02:
+                    seg_idx = idx
+                    best_dist = 0.0
+                    break
+                dist = min(abs(t - s_st), abs(t - s_en))
+                if dist < best_dist:
+                    best_dist = dist
+                    seg_idx = idx
+
+            seg = segments[seg_idx]
+            bgr: np.ndarray | None = None
+            if getattr(seg, "kind", "image") == "image":
+                src = getattr(seg, "styled_2x_path", None) or getattr(seg, "source_path", None)
+                if src is not None:
+                    key = str(src)
+                    if key not in img_cache:
+                        img_cache[key] = _imread_unicode(Path(src))
+                    bgr = img_cache[key]
+            else:
+                src = getattr(seg, "source_path", None)
+                if src is not None:
+                    key = str(src)
+                    if key not in cap_cache:
+                        cap = cv2.VideoCapture(key)
+                        cap_cache[key] = cap if cap.isOpened() else None
+                    cap = cap_cache[key]
+                    if cap is not None:
+                        trim_st = float(getattr(seg, "trim_start_sec", 0.0) or 0.0)
+                        spd = float(getattr(seg, "speed", 1.0) or 1.0)
+                        src_t = max(0.0, trim_st + max(0.0, t - float(seg_starts[seg_idx])) * spd)
+                        cap.set(cv2.CAP_PROP_POS_MSEC, src_t * 1000.0)
+                        ok, frame = cap.read()
+                        if ok and frame is not None:
+                            bgr = frame
+
+            if bgr is None:
+                continue
+
+            small = _fit_crop_9x16(bgr, 360, 640)
+            gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY).astype(np.float32) / 255.0
+            patch = gray[y0:y1, x0:x1]
+            if patch.size == 0:
+                continue
+            frame_means.append(float(np.mean(patch)))
+            frame_stds.append(float(np.std(patch)))
+            pixel_chunks.append(patch.ravel())
+    finally:
+        for cap in cap_cache.values():
+            if cap is not None:
+                cap.release()
+
+    if not pixel_chunks:
+        return fallback
+
+    all_pixels = np.concatenate(pixel_chunks)
+    min_mean_luma = float(min(frame_means))
+    mean_luma = float(np.mean(frame_means))
+    p15_luma = float(np.percentile(all_pixels, 15))
+    p85_luma = float(np.percentile(all_pixels, 85))
+    texture_std = float(max(frame_stds))
+
+    is_clean_bright = min_mean_luma >= 0.72 and p15_luma >= 0.58 and texture_std <= 0.16
+    recommended_ink = "dark_ink" if is_clean_bright else "light_ink"
+    busy_bg = (texture_std >= 0.14) or ((p85_luma - p15_luma) >= 0.38)
+    scrim_alpha = int(round(min(150, max(78, 78 + (p85_luma * 45.0) + (texture_std * 110.0)))))
+
+    return {
+        "has_samples": True,
+        "recommended_ink": recommended_ink,
+        "min_mean_luma": round(min_mean_luma, 3),
+        "mean_luma": round(mean_luma, 3),
+        "p15_luma": round(p15_luma, 3),
+        "p85_luma": round(p85_luma, 3),
+        "texture_std": round(texture_std, 3),
+        "busy_bg": busy_bg,
+        "scrim_alpha": scrim_alpha,
+    }
 
 
 def _draw_feathered_scrim(
@@ -868,6 +1003,8 @@ def render_zero_box_editorial_layers(
     zone_luma: float | None = None,
     subject_bbox: tuple[float, float, float, float] | None = None,
     enable_eyebrow_behind: bool = False,
+    scrim_alpha: int | None = None,
+    contrast_boost: bool = False,
     width: int = REEL_WIDTH,
     height: int = REEL_HEIGHT,
 ) -> list[dict[str, Any]]:
@@ -941,13 +1078,13 @@ def render_zero_box_editorial_layers(
     start_y = min(start_y, height - total_h - int(height * 0.14))
 
     if ink_mode == "dark_ink":
-        fg_color = (20, 25, 32, 245)
-        eyebrow_color = (48, 56, 66, 215)
-        glow_color = (255, 255, 255, 72)
+        fg_color = (18, 22, 30, 250)
+        eyebrow_color = (42, 50, 60, 225)
+        glow_color = (255, 255, 255, 115)
     else:
-        fg_color = (250, 248, 244, 248)
-        eyebrow_color = (232, 224, 206, 225)
-        glow_color = (0, 0, 0, 140)
+        fg_color = (255, 255, 255, 255)
+        eyebrow_color = (246, 240, 228, 245)
+        glow_color = (0, 0, 0, 180)
 
     margin_x = int(width * 0.08)
     anchor_x = int(width * x_ratio)
@@ -987,11 +1124,24 @@ def render_zero_box_editorial_layers(
         eb_bbox = eg_draw.textbbox((0, 0), eyebrow_spaced, font=eyebrow_font)
         ew = eb_bbox[2] - eb_bbox[0]
         ex = _clamped_lx(ew)
-        eg_draw.text((ex, start_y + 1), eyebrow_spaced, font=eyebrow_font, fill=glow_color)
-        eye_glow = eye_glow.filter(ImageFilter.GaussianBlur(radius=4))
-        eye_canvas = Image.alpha_composite(eye_canvas, eye_glow)
+        if ink_mode == "light_ink":
+            eg_draw.text((ex, start_y + 2), eyebrow_spaced, font=eyebrow_font, fill=(0, 0, 0, 180))
+            eye_glow = eye_glow.filter(ImageFilter.GaussianBlur(radius=8))
+            eye_canvas = Image.alpha_composite(eye_canvas, eye_glow)
+            eye_tight = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+            et_draw = ImageDraw.Draw(eye_tight)
+            et_draw.text((ex, start_y + 1), eyebrow_spaced, font=eyebrow_font, fill=(0, 0, 0, 220))
+            eye_tight = eye_tight.filter(ImageFilter.GaussianBlur(radius=2))
+            eye_canvas = Image.alpha_composite(eye_canvas, eye_tight)
+        else:
+            eg_draw.text((ex, start_y + 1), eyebrow_spaced, font=eyebrow_font, fill=glow_color)
+            eye_glow = eye_glow.filter(ImageFilter.GaussianBlur(radius=4))
+            eye_canvas = Image.alpha_composite(eye_canvas, eye_glow)
         e_draw = ImageDraw.Draw(eye_canvas)
-        e_draw.text((ex, start_y), eyebrow_spaced, font=eyebrow_font, fill=eyebrow_color)
+        if ink_mode == "light_ink" and contrast_boost:
+            e_draw.text((ex, start_y), eyebrow_spaced, font=eyebrow_font, fill=eyebrow_color, stroke_width=1, stroke_fill=(0, 0, 0, 140))
+        else:
+            e_draw.text((ex, start_y), eyebrow_spaced, font=eyebrow_font, fill=eyebrow_color)
 
         eye_path = out_dir / f"overlay_{idx:02d}_eyebrow.png"
         eye_canvas.save(eye_path, format="PNG")
@@ -1012,10 +1162,11 @@ def render_zero_box_editorial_layers(
     # Main zero-box quote headline
     canvas = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     body_y0 = start_y + eyebrow_h + eyebrow_gap
-    center_y = body_y0 + block_h // 2
+    block_center_y = start_y + total_h // 2
 
     if ink_mode == "light_ink":
-        canvas = _draw_feathered_scrim(canvas, center_y, max(220, block_h + 150), peak_alpha=64)
+        resolved_scrim = int(scrim_alpha) if scrim_alpha is not None else 86
+        canvas = _draw_feathered_scrim(canvas, block_center_y, max(240, total_h + 170), peak_alpha=resolved_scrim)
 
     shadow_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     s_draw = ImageDraw.Draw(shadow_layer)
@@ -1025,14 +1176,28 @@ def render_zero_box_editorial_layers(
         s_draw.text((lx, cur_y + (0 if ink_mode == "dark_ink" else 3)), line, font=body_font, fill=glow_color)
         cur_y += lh + line_gap
 
-    shadow_layer = shadow_layer.filter(ImageFilter.GaussianBlur(radius=6 if ink_mode == "dark_ink" else 10))
+    shadow_layer = shadow_layer.filter(ImageFilter.GaussianBlur(radius=6 if ink_mode == "dark_ink" else 14))
     canvas = Image.alpha_composite(canvas, shadow_layer)
+
+    if ink_mode == "light_ink":
+        tight_shadow = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+        ts_draw = ImageDraw.Draw(tight_shadow)
+        cur_y = body_y0
+        for line, lw, lh in zip(lines, line_widths, line_heights):
+            lx = _clamped_lx(lw)
+            ts_draw.text((lx, cur_y + 2), line, font=body_font, fill=(0, 0, 0, 225))
+            cur_y += lh + line_gap
+        tight_shadow = tight_shadow.filter(ImageFilter.GaussianBlur(radius=3))
+        canvas = Image.alpha_composite(canvas, tight_shadow)
 
     t_draw = ImageDraw.Draw(canvas)
     cur_y = body_y0
     for line, lw, lh in zip(lines, line_widths, line_heights):
         lx = _clamped_lx(lw)
-        t_draw.text((lx, cur_y), line, font=body_font, fill=fg_color)
+        if ink_mode == "light_ink" and contrast_boost:
+            t_draw.text((lx, cur_y), line, font=body_font, fill=fg_color, stroke_width=1, stroke_fill=(0, 0, 0, 140))
+        else:
+            t_draw.text((lx, cur_y), line, font=body_font, fill=fg_color)
         cur_y += lh + line_gap
 
     body_path = out_dir / f"overlay_{idx:02d}.png"
