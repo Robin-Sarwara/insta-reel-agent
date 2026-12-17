@@ -187,7 +187,7 @@ def test_two_part_timed_reveal_render(tmp_path: Path) -> None:
     assert info["resolution"] == "1080x1920"
     assert info["video_codec"] == "h264"
     assert info["audio_codec"] == "aac"
-    assert 9.5 <= float(info["duration_sec"]) <= 10.5
+    assert 7.0 <= float(info["duration_sec"]) <= 8.0
 
 
 def test_viral_templates_montage_black_drop_and_letterbox(tmp_path: Path) -> None:
@@ -253,7 +253,7 @@ def test_viral_templates_montage_black_drop_and_letterbox(tmp_path: Path) -> Non
         assert info["resolution"] == "1080x1920"
         assert info["video_codec"] == "h264"
         assert info["audio_codec"] == "aac"
-        assert 10.0 <= float(info["duration_sec"]) <= 11.0
+        assert 7.5 <= float(info["duration_sec"]) <= 8.5
 
 
 def test_adaptive_text_color_bright_and_busy_bg(tmp_path: Path) -> None:
@@ -331,7 +331,7 @@ def test_rapid_list_template_render(tmp_path: Path) -> None:
     assert info["resolution"] == "1080x1920"
     assert info["video_codec"] == "h264"
     assert info["audio_codec"] == "aac"
-    assert 10.0 <= float(info["duration_sec"]) <= 11.0
+    assert 7.5 <= float(info["duration_sec"]) <= 8.5
 
 
 def test_lyric_sync_template_render(tmp_path: Path) -> None:

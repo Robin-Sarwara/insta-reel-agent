@@ -1,6 +1,6 @@
 name: Autonomous Instagram Reels (24x7)
 
-# Schedules are triggered at exact IST minutes (09:07, 15:13, 21:17 daily + Sun 23:11 Insights)
+# Schedules are triggered at exact IST minutes (12:37 & 20:37 IST daily + Sun 23:11 Insights)
 # via free Cloudflare Worker `insta-reel-cron` (cloudflare/worker.js) calling workflow_dispatch.
 on:
   workflow_dispatch:
@@ -110,7 +110,7 @@ jobs:
           python -m insta_agent sync-state --account "${{ steps.resolve.outputs.account }}" --direction pull
 
       - name: Check Meta token health
-        if: steps.resolve.outputs.action == 'slot_morning' || steps.resolve.outputs.action == 'insights'
+        if: steps.resolve.outputs.action == 'slot_afternoon' || steps.resolve.outputs.action == 'slot_morning' || steps.resolve.outputs.action == 'insights'
         run: |
           python -m insta_agent refresh-token --account "${{ steps.resolve.outputs.account }}" --notify || true
 

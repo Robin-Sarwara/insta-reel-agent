@@ -1,17 +1,15 @@
 /**
  * Free Cloudflare Worker Cron Trigger + On-Demand Telegram Webhook for Autonomous Instagram Reels.
  * Dispatches GitHub Actions `auto_reels.yml` at exact IST minutes:
- *   - 37 3 * * *  -> 09:07 IST (slot_morning)
- *   - 43 9 * * *  -> 15:13 IST (slot_afternoon)
- *   - 47 15 * * * -> 21:17 IST (slot_night)
+ *   - 7 7 * * *     -> 12:37 IST (slot_afternoon)
+ *   - 7 15 * * *    -> 20:37 IST (slot_night)
  *   - 41 17 * * SUN -> Sun 23:11 IST (insights)
  * Also listens on POST /telegram-webhook for owner commands (`create reel`, `reel`, `/reel`, `/dryrun`).
  */
 
 const CRON_ACTION_MAP = {
-  "37 3 * * *": "slot_morning",
-  "43 9 * * *": "slot_afternoon",
-  "47 15 * * *": "slot_night",
+  "7 7 * * *": "slot_afternoon",
+  "7 15 * * *": "slot_night",
   "41 17 * * SUN": "insights",
 };
 
@@ -445,7 +443,7 @@ export default {
   },
 
   async scheduled(event, env) {
-    const action = CRON_ACTION_MAP[event.cron] || "slot_morning";
+    const action = CRON_ACTION_MAP[event.cron] || "slot_afternoon";
     const account = env.DEFAULT_ACCOUNT || "hi";
     const repo = await dispatchWorkflow(env, action, account);
     console.log(`Dispatched ${repo} workflow action=${action} account=${account} for cron=${event.cron}`);

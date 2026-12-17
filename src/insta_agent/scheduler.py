@@ -1,4 +1,4 @@
-"""Autonomous APScheduler daemon: 3x/day India peak-hour mood-matched schedule across IG accounts."""
+"""Autonomous APScheduler daemon: 2x/day peak-hour mood-matched schedule across IG accounts."""
 
 from __future__ import annotations
 
@@ -20,11 +20,10 @@ from insta_agent.trends import build_daily_trend_brief
 
 logger = logging.getLogger(__name__)
 
-# 3x/day peak-hour mood-matched slots (IST) covering all 6 weighted categories in ALL_PILLARS
+# 2x/day peak-hour mood-matched slots (IST) covering all categories in ALL_PILLARS
 DAILY_SLOT_SCHEDULE: tuple[tuple[int, int, str, tuple[Pillar, ...]], ...] = (
-    (9, 0, "slot_morning", ("motivational", "travel", "peace")),
-    (15, 0, "slot_afternoon", ("love", "nostalgia", "relatable", "sarcasm", "lyrics")),
-    (21, 0, "slot_night", ("emotional", "heartbreak", "betrayal")),
+    (12, 30, "slot_afternoon", ("motivational", "travel", "peace", "relatable", "sarcasm")),
+    (20, 30, "slot_night", ("love", "nostalgia", "emotional", "heartbreak", "betrayal", "lyrics")),
 )
 FOUR_PILLAR_SCHEDULE = DAILY_SLOT_SCHEDULE
 

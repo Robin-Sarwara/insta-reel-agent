@@ -1960,7 +1960,7 @@ def request_telegram_bg_count_selection(
 def request_telegram_duration_selection(
     settings: Settings,
     *,
-    default_sec: float = 10.5,
+    default_sec: float = 7.5,
     timeout_sec: int = 120,
 ) -> tuple[Literal["pick", "cancel", "timeout"], float | None]:
     """Ask the user to pick a preset Reel duration or type a custom length (4–60s)."""
@@ -1977,13 +1977,13 @@ def request_telegram_duration_selection(
     keyboard = [
         [
             {"text": f"⚡ Auto (~{auto_rounded}s)", "callback_data": f"rdur:{pick_id}:auto"},
-            {"text": "⏱️ 7s", "callback_data": f"rdur:{pick_id}:7"},
-            {"text": "⏱️ 10s", "callback_data": f"rdur:{pick_id}:10"},
+            {"text": "⏱️ 6s", "callback_data": f"rdur:{pick_id}:6"},
+            {"text": "⏱️ 8s", "callback_data": f"rdur:{pick_id}:8"},
         ],
         [
-            {"text": "⏱️ 15s", "callback_data": f"rdur:{pick_id}:15"},
+            {"text": "⏱️ 10s", "callback_data": f"rdur:{pick_id}:10"},
+            {"text": "⏱️ 14s", "callback_data": f"rdur:{pick_id}:14"},
             {"text": "⏱️ 20s", "callback_data": f"rdur:{pick_id}:20"},
-            {"text": "⏱️ 30s", "callback_data": f"rdur:{pick_id}:30"},
         ],
         [{"text": "❌ Cancel", "callback_data": f"rdurcancel:{pick_id}"}],
     ]

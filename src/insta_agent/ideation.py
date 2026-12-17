@@ -1156,6 +1156,9 @@ def _call_gemini_ideation(
     deep_sad_n = max(0, num_candidates - happy_peace_n - witty_uplift_n)
 
     taste_examples = (
+        "VIRAL DM-SHARE & 6–8s RETENTION RULE (CRITICAL FOR ALGORITHM REACH):\n"
+        "- Every quote MUST pass the **'DM Send Test'**: would someone tap Share and send this straight to a specific best friend, partner, sibling, or group chat ('yeh literally tu hai', 'literally us', 'needed this today') rather than just silently liking generic fortune-cookie wisdom?\n"
+        "- Keep quotes punchy & compact (**6–14 words ideal**) so viewers read cleanly within a **6–8 second** Reel and loop back to rewatch/save.\n\n"
         "VIRAL QUOTE PATTERNS (create 100% BRAND-NEW original quotes — NEVER reuse exact phrasing from these blueprints):\n"
         "1. FORMAT A — 1-LINE MODERN AESTHETIC TRUTH (`payoff = \"\"`, 25–90 chars, minimal_single / scenic_montage / cinema_letterbox):\n"
         "   - Serene mind-peace / joyful distance / quiet confidence / warm gratitude / bright real-life observations.\n"
@@ -1280,7 +1283,7 @@ Strict rules per candidate:
 4. video_search_query: 2-3 simple English stock-video keywords matching THIS quote's unique mood — VARY scenes across candidates (e.g. "rain window night", "train window dusk", "bonfire night embers", "ocean sunset waves", "highway headlights night", "foggy forest road", "rooftop clouds sunset", "rainy street bokeh") — DO NOT repeat "mountain" on every quote.
 5. music_search_query: {'2-3 concise words for a HINDI / INDIAN INDIE / PUNJABI song ONLY matching THIS quote deeply (e.g. "Alag Aasmaan", "Ilahi Mohit", "Kun Faya Kun", "Choo Lo slowed", "Zara Sa KK") — ZERO English/Western songs!' if language == 'hi' else '2-3 concise words for an ENGLISH indie / acoustic / slowed+reverb song ONLY matching THIS quote deeply (e.g. "Sparks Coldplay", "Sunsetz slowed", "Night Changes slowed", "Another Love") — ZERO Hindi or Punjabi songs!'}
 6. audio_mood: 2-3 word emotional audio mood phrase.
-7. caption: Natural, conversational 1-2 line reflection + low-friction CTA inviting viewers to save, DM a friend/partner, or drop a quick comment/emoji.
+7. caption: 1-line specific DM-send trigger tailored to this exact quote (invite someone to send to a friend/partner/travel buddy or save — never bland generic filler).
 8. hashtags: 4 to 5 surgical, niche-aligned tags (without #; no generic spam like fyp/viral/explorepage).
 9. style_preset: rotate across ALL 8 presets based on vibe: whisper_minimal, poetic_serif, golden_editorial, typewriter_indie, diary_handwritten, dark_minimal, cinematic_film, midnight_glow (NEVER use the same style for consecutive candidates!).
 10. template: rotate across minimal_single, scenic_montage, black_drop (use ONLY with a hook+payoff question->punchline!), cinema_letterbox, and rapid_list (use ONLY when payoff has 3–4 ' | ' separated drops!).
@@ -1346,8 +1349,8 @@ def _call_gemini_critic(
 You are a ruthless viral Instagram Reels editor. {lang_note}
 {taste_note}Score each candidate from 1.0 to 10.0 on:
 - scroll_stop: Does hook_0s immediately hook attention or hit emotionally in <1.5 seconds?
-- anti_cliche: Raw human truth & authenticity (penalize fake AI clichés & mild filler; reward punchy real feelings).
-- shareability: Likelihood someone Likes, Saves, or DMs this to a friend/partner saying 'so us' or 'feel this'.
+- anti_cliche: Raw human truth & authenticity (penalize fake AI clichés & mild filler; reward punchy 6–14 word real feelings built for 6–8s loop replay).
+- shareability: DM Sends per Reach potential — would a viewer actually tap Share and send this to a specific friend/partner/person? (Cap passive fortune-cookie quotes that get Likes with 0 DM shares at <= 6.5!)
 {audio_fit_rule}
 
 Compute overall_score as the average of the four scores.

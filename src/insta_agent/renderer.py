@@ -20,9 +20,9 @@ logger = logging.getLogger(__name__)
 
 REEL_WIDTH = 1080
 REEL_HEIGHT = 1920
-REEL_DURATION_SEC = 6.8
-REEL_REVEAL_DURATION_SEC = 10.0
-REEL_MONTAGE_DURATION_SEC = 10.5
+REEL_DURATION_SEC = 6.5
+REEL_REVEAL_DURATION_SEC = 7.5
+REEL_MONTAGE_DURATION_SEC = 8.0
 REEL_LYRIC_SYNC_DURATION_SEC = 14.0
 REEL_FPS = 30
 SAFE_TEXT_MAX_WIDTH = 780  # Leaves horizontal room for IG right-side icons & margins
@@ -34,7 +34,7 @@ def get_reel_duration_sec(
     payoff: str = "",
     template: ReelTemplate = "minimal_single",
 ) -> float:
-    """Return 14.0s for lyric_sync, 10.5s for montage/drop/letterbox/rapid_list, 10.0s for 2-part reveals, and 6.8s for single-block."""
+    """Return 14.0s for lyric_sync, 8.0s for montage/drop/letterbox/rapid_list, 7.5s for 2-part reveals, and 6.5s for single-block."""
     if template == "lyric_sync":
         return REEL_LYRIC_SYNC_DURATION_SEC
     if template in {"scenic_montage", "black_drop", "cinema_letterbox", "rapid_list"}:
@@ -1426,7 +1426,7 @@ def render_reel_video(
 
     fade_out_start = round(max(resolved_duration - 0.9, 0.5), 2)
     fade_in_start = min(fade_in_start, max(0.05, round(resolved_duration * 0.1, 2)))
-    reveal_payoff_st = min(2.80, round(resolved_duration * 0.42, 2))
+    reveal_payoff_st = min(2.60, round(resolved_duration * 0.38, 2))
     ffmpeg_exe = resolve_ffmpeg_exe(settings)
 
     # Determine whether black_drop or rapid_list can cleanly split across parts
@@ -1511,7 +1511,7 @@ def render_reel_video(
     filter_parts: list[str] = []
 
     if active_template == "black_drop":
-        black_dur = min(2.60, round(resolved_duration * 0.38, 2))
+        black_dur = min(2.25, round(resolved_duration * 0.32, 2))
         scene_dur = round(max(resolved_duration - black_dur, 1.5), 3)
         hook_overlay = tmp / "drop_hook_overlay.png"
         payoff_overlay = tmp / "drop_payoff_overlay.png"
@@ -1563,7 +1563,7 @@ def render_reel_video(
             f"[part1][part2]concat=n=2:v=1:a=0,trim=duration={resolved_duration:.3f},setpts=PTS-STARTPTS,format=yuv420p[vout];"
         )
     elif active_template == "rapid_list":
-        black_dur = min(2.50, round(resolved_duration * 0.36, 2))
+        black_dur = min(2.15, round(resolved_duration * 0.30, 2))
         scene_dur = round(max(resolved_duration - black_dur, 1.8), 3)
         hook_overlay, item_overlays = _render_rapid_list_overlays(
             settings,
