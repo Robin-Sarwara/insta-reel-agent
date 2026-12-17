@@ -424,7 +424,9 @@ class VideoHighlightClip(BaseModel):
     start_sec: float = 0.0
     end_sec: float = 3.0
     energy_score: float = 8.0
+    shot_role: Literal["hook", "speed_ramp", "hero_slowmo", "story_beat", "outro"] = "story_beat"
     recommended_speed: float = 1.0
+    motion: Literal["none", "zoom_in", "zoom_out"] = "none"
     transition_in: TransitionType = "dissolve"
     reason: str = ""
     suggested_overlay: str = ""

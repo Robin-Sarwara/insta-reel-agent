@@ -1951,7 +1951,7 @@ def test_measure_timeline_overlay_contrast_forces_light_ink_on_dark_or_busy_vide
     assert sky_contrast["recommended_ink"] == "dark_ink"
 
 
-def test_video_understanding_uses_gemini_25_pro_and_beat_aligned_speed_ramps(monkeypatch, tmp_path: Path) -> None:
+def test_video_understanding_uses_gemini_38_flash_and_beat_aligned_speed_ramps(monkeypatch, tmp_path: Path) -> None:
     from insta_agent.models import AudioMixSpec, VideoHighlightClip, VideoUnderstandingReport
 
     settings = Settings(
@@ -1975,8 +1975,24 @@ def test_video_understanding_uses_gemini_25_pro_and_beat_aligned_speed_ramps(mon
         recommended_song_queries=["The Nights"],
         cut_out_notes=["Cut 0.0-0.8s shaky start"],
         highlights=[
-            VideoHighlightClip(media_id="m1", start_sec=0.8, end_sec=3.0, recommended_speed=1.75, transition_in="cut"),
-            VideoHighlightClip(media_id="m2", start_sec=0.5, end_sec=2.0, recommended_speed=0.6, transition_in="zoomin"),
+            VideoHighlightClip(
+                media_id="m1",
+                start_sec=0.8,
+                end_sec=3.0,
+                shot_role="speed_ramp",
+                recommended_speed=1.75,
+                motion="none",
+                transition_in="cut",
+            ),
+            VideoHighlightClip(
+                media_id="m2",
+                start_sec=0.5,
+                end_sec=2.0,
+                shot_role="hero_slowmo",
+                recommended_speed=0.6,
+                motion="zoom_in",
+                transition_in="zoomin",
+            ),
         ],
     )
 
@@ -2001,9 +2017,29 @@ def test_video_understanding_uses_gemini_25_pro_and_beat_aligned_speed_ramps(mon
         work_dir=tmp_path / "vu_work",
         mock=False,
     )
-    assert models_tried[0] == "gemini-2.5-pro"
-    assert models_tried[1] == "gemini-2.5-flash"
+    assert models_tried[0] == "gemini-3.8-flash"
+    assert models_tried[1] == "gemini-3.7-flash"
     assert report is not None and len(report.highlights) == 2
+
+    # If EditDirector LLM flattens cuts back to a single 1.0x clip, enforcement restores speed-ramp + hero slow-mo!
+    flat_plan = EditTaskPlan(
+        timeline_tasks=[
+            TimelineSegmentSpec(source_type="user_media", media_id="m1", display_duration_sec=5.0, speed=1.0)
+        ],
+        audio_task=AudioMixSpec(mode="silent"),
+    )
+    restored = editor_agents.EditDirectorAgent._enforce_video_highlights_plan(
+        flat_plan,
+        report,
+        [asset1, asset2],
+        brief,
+        has_custom_music=False,
+    )
+    assert len(restored.timeline_tasks) == 2
+    assert restored.timeline_tasks[0].speed == 1.75
+    assert restored.timeline_tasks[1].speed == 0.6
+    assert restored.timeline_tasks[1].motion == "zoom_in"
+    assert restored.timeline_tasks[1].transition_in == "zoomin"
 
     # Beat alignment snaps segment 0 transition boundary onto nearby beat without overflowing source duration
     seg_fast = editor_agents.PreparedSegment(
@@ -2032,7 +2068,7 @@ def test_video_understanding_uses_gemini_25_pro_and_beat_aligned_speed_ramps(mon
         speed=0.6,
         crop_mode="fill",
         color_grade="natural",
-        motion="none",
+        motion="zoom_in",
         transition_in="zoomin",
         has_audio=False,
         mute_clip_audio=True,
@@ -2048,7 +2084,7 @@ def test_video_understanding_uses_gemini_25_pro_and_beat_aligned_speed_ramps(mon
     assert abs((aligned[0].effective_duration_sec - xfs[0]) - 1.05) <= 0.08
     assert aligned[0].trim_start_sec + aligned[0].raw_duration_sec <= 5.0
 
-    # Render full slow-mo (0.6x with minterpolate blend) + fast speed-ramp (1.75x) + xfade MP4
+    # Render full slow-mo (0.6x with minterpolate blend + zoom_in) + fast speed-ramp (1.75x) + xfade MP4
     out_mp4 = tmp_path / "pro_speedramp.mp4"
     out_cover = tmp_path / "pro_speedramp_cover.png"
     editor_agents.FinalIntegratorAgent.integrate(

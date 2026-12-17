@@ -1290,7 +1290,9 @@ class VideoUnderstandingAgent:
                     start_sec=st,
                     end_sec=en,
                     energy_score=round(min(10.0, max(1.0, float(clip.energy_score or 7.5))), 1),
+                    shot_role=clip.shot_role,
                     recommended_speed=spd,
+                    motion=clip.motion,
                     transition_in=tr,
                     reason=(clip.reason or "").strip()[:140],
                     suggested_overlay=(clip.suggested_overlay or "").strip()[:80],
@@ -1357,12 +1359,18 @@ class VideoUnderstandingAgent:
             return fallback_report
 
         work_dir.mkdir(parents=True, exist_ok=True)
+        proxy_font = settings.assets_dir / "fonts" / "DMSans-Medium.ttf"
         proxy_parts: list[object] = []
         video_desc_lines: list[str] = []
         total_bytes = 0
         for idx, v in enumerate(video_assets[:4]):
             proxy_path = work_dir / f"_video_proxy_{idx}_{v.media_id}.mp4"
-            built = build_video_analysis_proxy(ffmpeg_exe, Path(v.local_path), proxy_path)
+            built = build_video_analysis_proxy(
+                ffmpeg_exe,
+                Path(v.local_path),
+                proxy_path,
+                font_path=proxy_font if proxy_font.exists() else None,
+            )
             if built is None or not built.exists():
                 continue
             raw_b = built.read_bytes()
@@ -1383,8 +1391,12 @@ class VideoUnderstandingAgent:
             else ""
         )
         prompt = f"""
-You are Subagent 1C (Senior Commercial AI Film Editor & Story Cutter for Instagram Reels).
-Watch EVERY second of every attached MP4 video carefully (both visual action/stability and audio).
+You are Subagent 1C (Senior Premiere Pro / CapCut Pro Instagram Reel Film Editor).
+Watch EVERY frame and second of every attached MP4 video carefully.
+
+IMPORTANT TIMECODE RULE:
+Every attached analysis video has a **white timestamp badge (e.g., `1.75s`) burned into the top-left corner** at 4fps (0.25s precision).
+Read those exact top-left timestamp numbers to choose razor-sharp `start_sec` and `end_sec` edit points!
 
 User Brief:
 {brief.model_dump_json(indent=2)}
@@ -1394,15 +1406,15 @@ Attached Videos (in order):
 
 {speech_note}
 
-Editing & Curation Rules:
-1. **Ruthless Shot Curation (KEEP vs REMOVE):** CUT OUT ugly, distracting, or low-quality footage — including roadside clutter, trash/plastic bags/sacks, construction rubble, bare ground/feet shots, accidental camera shake at start/end, blurry pans, over-exposed blows, or dead static frames. List every removed ugly/shaky span clearly in `cut_out_notes`. Keep ONLY clean, scenic, sharply composed, emotionally compelling shots!
-2. **Dynamic Highlight Sequencing (`1` to `6` cuts):** Split the usable footage into `1` to `6` purposeful `highlights` (`0 <= start_sec < end_sec <= duration_sec`, typically `1.2s–5.0s` each) that build a satisfying visual story (setup -> reveal/hero payoff). Remember slowing down a `2.5s` hero moment to `0.55x` creates a smooth `4.5s` centerpiece!
-3. **Pro Speed-Ramping (`recommended_speed` from `0.5` to `2.0`):**
-   - Use **`0.5`–`0.7`** dreamy slow-motion on hero beauty/emotion peaks (steaming chai/food, mountain landscape reveal, flowing water, smile, golden sunlight, dramatic turn).
-   - Use **`1.45`–`2.0`** energetic fast speed-ramp on long walking/approaching steps, setup pans, or travel movement to build momentum right before a slow-mo drop.
-   - Use **`1.0`** natural speed for clear spoken dialogue or crisp normal pacing.
-4. **Intentional Cinema Transitions:** Set `transition_in` to `"cut"` on `highlights[0]`. For subsequent cuts (`highlights[1:]`), choose varied intentional transitions matching the energy/camera motion: `cut` on beat drops, `smoothleft`/`smoothright`/`smoothup` following camera pans, `zoomin` into scenic reveals, `hblur` bridging fast speed-ramps, `dissolve` for calm emotional blends, `fadeblack` for dramatic pause.
-5. Suggest `overall_story`, `detected_pillar` (`motivational`, `emotional`, `heartbreak`, `nostalgia`, `travel`, `love`, `betrayal`, `relatable`, `sarcasm`, `peace`), `recommended_music_mood` (short 2–4 word mood vibe), and `recommended_song_queries` (2–3 specific real song/artist or vibe queries matching what happens in this video for `{settings.account_key}` preference). Do NOT change color grading unless the user requested it.
+Pro Editing & Story-Pacing Architecture:
+1. **Ruthless Shot Curation (CUT OUT BAD FOOTAGE):** Strip out shaky camera starts/stops, blurry whip pans, bare ground/feet shots, roadside clutter/trash/plastic bags/rubble, and dead static holds. Log exact removed timestamp ranges in `cut_out_notes`.
+2. **Multi-Beat Reel Rhythm (`2` to `6` cuts whenever usable footage is `>= 4.0s`):** Never return one lazy uncut clip if the raw clip has rich footage! Build a dynamic cinema arc using `shot_role`:
+   - **`hook` (1.0s–1.8s, `1.0x–1.25x`, `transition_in="cut"`):** Immediate visually arresting opening shot.
+   - **`speed_ramp` (`1.5x–2.0x`, `transition_in="hblur"` / `"smoothleft"` / `"smoothright"`):** Fast-forward walking, approach motion, or sweeping pans to build high energy right into the hero drop.
+   - **`hero_slowmo` (`0.5x–0.65x`, `motion="zoom_in"`, `transition_in="zoomin"` / `"cut"`):** Dreamy slow-motion + push-in zoom on the emotional/scenic peak (steaming chai, mountain vista reveal, river/clouds, golden light, reaction).
+   - **`story_beat` / `outro` (`0.75x–1.0x`, `transition_in="dissolve"` / `"fadeblack"`):** Clean aesthetic closing frame ending cleanly before any shake.
+3. **Motion (`motion`):** Set `"zoom_in"` on slow-mo hero scenic reveals, `"zoom_out"` on pull-back reveals, or `"none"` when the camera already pans strongly.
+4. Suggest `overall_story`, `detected_pillar` (`motivational`, `emotional`, `heartbreak`, `nostalgia`, `travel`, `love`, `betrayal`, `relatable`, `sarcasm`, `peace`), `recommended_music_mood` (short 2–4 word mood vibe), and `recommended_song_queries` (2–3 specific real song/artist or vibe queries matching what happens in this video for `{settings.account_key}` preference). Do NOT change color grading unless the user requested it.
 """
         genai_client = genai.Client(api_key=settings.gemini_api_key)
         model_candidates = [
@@ -1410,6 +1422,8 @@ Editing & Curation Rules:
             for m in dict.fromkeys(
                 (
                     settings.gemini_video_editor_model,
+                    "gemini-3.8-flash",
+                    "gemini-3.7-flash",
                     "gemini-2.5-pro",
                     "gemini-2.5-flash",
                     settings.gemini_text_model,
@@ -1419,20 +1433,29 @@ Editing & Curation Rules:
             if m
         ]
         for model_name in model_candidates:
-            try:
-                res = genai_client.models.generate_content(
-                    model=model_name,
-                    contents=[*proxy_parts, prompt],
-                    config=types.GenerateContentConfig(
-                        response_mime_type="application/json",
-                        response_schema=VideoUnderstandingReport,
-                        temperature=0.2,
-                    ),
-                )
-                parsed = VideoUnderstandingReport.model_validate_json(res.text)
-                return cls._sanitize_report(parsed, video_assets=video_assets, fallback=fallback_report)
-            except Exception as exc:
-                logger.warning("VideoUnderstandingAgent failed on %s: %s", model_name, exc)
+            use_thinking = True
+            for _attempt in range(2):
+                try:
+                    cfg_kwargs: dict[str, object] = {
+                        "response_mime_type": "application/json",
+                        "response_schema": VideoUnderstandingReport,
+                        "temperature": 0.2,
+                    }
+                    if use_thinking:
+                        cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=2048)
+                    res = genai_client.models.generate_content(
+                        model=model_name,
+                        contents=[*proxy_parts, prompt],
+                        config=types.GenerateContentConfig(**cfg_kwargs),  # type: ignore[arg-type]
+                    )
+                    parsed = VideoUnderstandingReport.model_validate_json(res.text)
+                    return cls._sanitize_report(parsed, video_assets=video_assets, fallback=fallback_report)
+                except Exception as exc:
+                    if use_thinking and "thinking" in str(exc).lower():
+                        use_thinking = False
+                        continue
+                    logger.warning("VideoUnderstandingAgent failed on %s: %s", model_name, exc)
+                    break
 
         return fallback_report
 
@@ -1528,7 +1551,7 @@ class EditDirectorAgent:
                         speed=h_speed,
                         crop_mode=crop_mode,
                         color_grade=grade,
-                        motion="none",
+                        motion=h.motion,
                         transition_in="cut" if not segs else h.transition_in,
                         mute_clip_audio=(not brief.keep_original_audio),
                     )
@@ -1654,6 +1677,81 @@ class EditDirectorAgent:
         )
 
     @classmethod
+    def _enforce_video_highlights_plan(
+        cls,
+        plan: EditTaskPlan,
+        video_report: VideoUnderstandingReport | None,
+        media_assets: Sequence[EditMediaAsset],
+        brief: VoiceEditBrief,
+        *,
+        has_custom_music: bool,
+    ) -> EditTaskPlan:
+        """Preserve Pro multi-cut highlights, speed-ramps, and transitions if an LLM flattened them."""
+        if video_report is None or not video_report.highlights:
+            return plan
+        by_id = {m.media_id: m for m in media_assets}
+        valid_highlights = [
+            h for h in video_report.highlights
+            if by_id.get(h.media_id) is not None and by_id[h.media_id].kind == "video"
+        ]
+        if not valid_highlights:
+            return plan
+
+        video_segs_in_plan = [
+            s for s in plan.timeline_tasks
+            if s.source_type == "user_media"
+            and by_id.get(s.media_id) is not None
+            and by_id[s.media_id].kind == "video"
+        ]
+        needs_multi_cut = len(valid_highlights) >= 2 and len(video_segs_in_plan) < len(valid_highlights)
+        report_has_ramp = any(abs(float(h.recommended_speed or 1.0) - 1.0) >= 0.12 for h in valid_highlights)
+        plan_has_ramp = any(abs(float(s.speed or 1.0) - 1.0) >= 0.12 for s in video_segs_in_plan)
+        if not (needs_multi_cut or (report_has_ramp and not plan_has_ramp)):
+            return plan
+
+        lower_inst = brief.normalized_instructions.lower()
+        default_crop: CropMode = (
+            video_segs_in_plan[0].crop_mode
+            if video_segs_in_plan
+            else ("fit_blur" if ("fit" in lower_inst or "blur" in lower_inst or "no crop" in lower_inst) else "fill")
+        )
+        default_mute = (
+            video_segs_in_plan[0].mute_clip_audio
+            if video_segs_in_plan
+            else (not brief.keep_original_audio)
+        )
+
+        rebuilt_videos: list[TimelineSegmentSpec] = []
+        covered_ids: set[str] = set()
+        for h in valid_highlights:
+            covered_ids.add(h.media_id)
+            spd = round(min(2.0, max(0.5, float(h.recommended_speed or 1.0))), 2)
+            seg_dur = round(max(1.0, (h.end_sec - h.start_sec) / max(0.5, spd)), 2)
+            rebuilt_videos.append(
+                TimelineSegmentSpec(
+                    source_type="user_media",
+                    media_id=h.media_id,
+                    trim_start_sec=h.start_sec,
+                    trim_end_sec=h.end_sec,
+                    display_duration_sec=seg_dur,
+                    speed=spd,
+                    crop_mode=default_crop,
+                    color_grade=brief.requested_color_grade,
+                    motion=h.motion,
+                    transition_in="cut" if not rebuilt_videos else h.transition_in,
+                    mute_clip_audio=default_mute,
+                )
+            )
+
+        preserved_other = [
+            s for s in plan.timeline_tasks
+            if not (s.source_type == "user_media" and s.media_id in covered_ids)
+        ]
+        updated_plan = plan.model_copy(deep=True)
+        updated_plan.timeline_tasks = [*rebuilt_videos, *preserved_other]
+        return sanitize_edit_plan(updated_plan, media_assets, brief, has_custom_music=has_custom_music)
+
+    @classmethod
     def plan_tasks(
         cls,
         settings: Settings,
@@ -1718,7 +1816,13 @@ Rules:
             m
             for m in dict.fromkeys(
                 (
-                    (settings.gemini_video_editor_model, "gemini-2.5-pro", "gemini-2.5-flash")
+                    (
+                        settings.gemini_video_editor_model,
+                        "gemini-3.8-flash",
+                        "gemini-3.7-flash",
+                        "gemini-2.5-pro",
+                        "gemini-2.5-flash",
+                    )
                     if video_report is not None
                     else ()
                 )
@@ -1739,8 +1843,15 @@ Rules:
                 )
                 parsed = EditTaskPlan.model_validate_json(res.text)
                 sanitized = sanitize_edit_plan(parsed, media_assets, brief, has_custom_music=has_custom_music)
-                return cls._apply_composition_to_overlays(
+                enforced = cls._enforce_video_highlights_plan(
                     sanitized,
+                    video_report,
+                    media_assets,
+                    brief,
+                    has_custom_music=has_custom_music,
+                )
+                return cls._apply_composition_to_overlays(
+                    enforced,
                     composition,
                     instructions=brief.normalized_instructions,
                 )
@@ -2471,6 +2582,19 @@ class FinalIntegratorAgent:
                     "-i", str(seg.source_path),
                 ])
                 smooth_slowmo = f",minterpolate=fps={REEL_FPS}:mi_mode=blend" if seg.speed < 0.85 else f",fps={REEL_FPS}"
+                eff_dur_z = max(0.8, float(seg.effective_duration_sec))
+                vid_zoom = ""
+                if seg.crop_mode == "fill":
+                    if seg.motion == "zoom_in":
+                        vid_zoom = (
+                            f",scale=w='trunc({REEL_WIDTH}*(1+0.06*t/{eff_dur_z:.3f})/2)*2'"
+                            f":h='trunc({REEL_HEIGHT}*(1+0.06*t/{eff_dur_z:.3f})/2)*2':eval=frame,crop={REEL_WIDTH}:{REEL_HEIGHT}"
+                        )
+                    elif seg.motion == "zoom_out":
+                        vid_zoom = (
+                            f",scale=w='trunc({REEL_WIDTH}*(1.06-0.06*t/{eff_dur_z:.3f})/2)*2'"
+                            f":h='trunc({REEL_HEIGHT}*(1.06-0.06*t/{eff_dur_z:.3f})/2)*2':eval=frame,crop={REEL_WIDTH}:{REEL_HEIGHT}"
+                        )
                 pts_filter = f"setpts=(PTS-STARTPTS)/{seg.speed:.3f}"
                 if seg.crop_mode == "fit_blur":
                     frame_chain = (
@@ -2487,7 +2611,7 @@ class FinalIntegratorAgent:
                         f"[{in_idx}:v]{pts_filter},scale={REEL_WIDTH}:{REEL_HEIGHT}:force_original_aspect_ratio=increase,"
                         f"crop={REEL_WIDTH}:{REEL_HEIGHT},setsar=1,settb=AVTB{smooth_slowmo}"
                         f"{grade_filter_part},trim=duration={seg.effective_duration_sec:.3f},"
-                        f"setpts=PTS-STARTPTS,format=yuv420p[segv_{idx}];"
+                        f"setpts=PTS-STARTPTS{vid_zoom},format=yuv420p[segv_{idx}];"
                     )
                 filter_parts.append(frame_chain)
 

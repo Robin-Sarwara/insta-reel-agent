@@ -373,53 +373,68 @@ def build_video_analysis_proxy(
     *,
     max_duration_sec: float = 180.0,
     max_bytes: int = 16_000_000,
+    font_path: Path | None = None,
 ) -> Path | None:
-    """Transcode an uploaded video to a compact inline MP4 (video + audio) for Gemini Video Understanding."""
+    """Transcode an uploaded video to a compact timecoded MP4 (video + audio) for Gemini Video Understanding."""
     out_proxy.parent.mkdir(parents=True, exist_ok=True)
+    resolved_font = font_path or (Path(__file__).resolve().parent.parent.parent / "assets" / "fonts" / "DMSans-Medium.ttf")
+    has_font = resolved_font is not None and Path(resolved_font).exists()
     attempts = [
         ("540", "4", "26"),
         ("480", "2", "30"),
         ("360", "1", "35"),
     ]
     for max_w, fps_val, crf_val in attempts:
-        cmd = [
-            ffmpeg_exe,
-            "-y",
-            "-t",
-            f"{max(2.0, max_duration_sec):.1f}",
-            "-i",
-            str(src_video),
-            "-map",
-            "0:v:0",
-            "-map",
-            "0:a:0?",
-            "-vf",
-            f"scale='min({max_w},iw)':-2,fps={fps_val}",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "ultrafast",
-            "-crf",
-            crf_val,
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "48k",
-            "-ac",
-            "1",
-            "-ar",
-            "22050",
-            "-movflags",
-            "+faststart",
-            str(out_proxy),
-        ]
-        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-        if proc.returncode == 0 and out_proxy.exists():
-            sz = out_proxy.stat().st_size
-            if 500 <= sz <= max_bytes:
-                return out_proxy
+        base_vf = f"scale='min({max_w},iw)':-2,fps={fps_val}"
+        vf_candidates: list[str] = []
+        if has_font:
+            escaped = escape_ffmpeg_filter_path(Path(resolved_font))
+            vf_candidates.append(
+                f"{base_vf},drawtext=fontfile='{escaped}':text='%{{pts\\:flt}}s':"
+                f"x=12:y=12:fontsize=26:fontcolor=white:box=1:boxcolor=black@0.75:boxborderw=6"
+            )
+        vf_candidates.append(base_vf)
+
+        for vf in vf_candidates:
+            cmd = [
+                ffmpeg_exe,
+                "-y",
+                "-t",
+                f"{max(2.0, max_duration_sec):.1f}",
+                "-i",
+                str(src_video),
+                "-map",
+                "0:v:0",
+                "-map",
+                "0:a:0?",
+                "-vf",
+                vf,
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-crf",
+                crf_val,
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "48k",
+                "-ac",
+                "1",
+                "-ar",
+                "22050",
+                "-movflags",
+                "+faststart",
+                str(out_proxy),
+            ]
+            proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+            if proc.returncode == 0 and out_proxy.exists():
+                sz = out_proxy.stat().st_size
+                if 500 <= sz <= max_bytes:
+                    return out_proxy
+                break
     return None
 
 

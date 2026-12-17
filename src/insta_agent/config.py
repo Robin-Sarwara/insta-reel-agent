@@ -233,7 +233,7 @@ class Settings(BaseSettings):
     gemini_api_key: str = ""
     gemini_text_model: str = "gemini-3.5-flash-lite"
     gemini_utility_model: str = "gemini-3.5-flash-lite"
-    gemini_video_editor_model: str = "gemini-2.5-pro"
+    gemini_video_editor_model: str = "gemini-3.8-flash"
     enable_google_search_quotes: bool = False
     imagen_model: str = "imagen-4.0-fast-generate-001"
     gemini_image_fallback_model: str = "gemini-3.1-flash-image"
