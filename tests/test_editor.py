@@ -2104,6 +2104,139 @@ def test_video_understanding_uses_gemini_38_flash_and_beat_aligned_speed_ramps(m
     assert info["fps"] == 30.0
 
 
+def test_voice_brief_catches_quite_typo_and_triggers_quote_and_duration_pickers(monkeypatch, tmp_path: Path) -> None:
+    from insta_agent.models import AudioLyricAnalysis, AudioTrack, CriticScore, QuoteCandidate
+
+    note = "mute video, pro slow mo, add travel or peace quite and music"
+    heur = editor_agents._heuristic_voice_brief([note], has_voice=False)
+    assert heur.wants_quote_options is True
+    assert heur.requested_quote_pillar in {"travel", "peace"}
+
+    llm_missed = VoiceEditBrief(
+        raw_transcript=note,
+        detected_language="en",
+        normalized_instructions="Mute original audio, slow-mo edit, add travel or peace quote and music.",
+        wants_quote_options=False,
+        requested_quote_pillar="travel",
+        add_music=True,
+        wants_song_choices=True,
+    )
+    fixed = editor_agents._normalize_voice_brief_intent(llm_missed, [note])
+    assert fixed.wants_quote_options is True
+
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        output_dir=tmp_path / "out",
+        telegram_bot_token="123:fake",
+        telegram_chat_id="999",
+    )
+    db = Database(settings.for_account("hi").db_path)
+    media = [
+        EditMediaAsset(
+            media_id="m1",
+            kind="video",
+            local_path=str(tmp_path / "mountain.mp4"),
+            duration_sec=12.0,
+            width=1080,
+            height=1920,
+            filename="mountain.mp4",
+        )
+    ]
+
+    cand = QuoteCandidate(
+        pillar="travel",
+        hook="Mountains answer the questions city noise creates.",
+        payoff="",
+        visual_prompt="misty mountains",
+        video_search_query="mountains",
+        music_search_query="peaceful travel",
+        audio_mood="peaceful",
+        caption="Send to your travel buddy.",
+        hashtags=["travel", "mountains", "peace"],
+    )
+    score = CriticScore(
+        candidate_index=0,
+        scroll_stop=9.0,
+        anti_cliche=9.0,
+        shareability=9.0,
+        audio_visual_fit=9.0,
+        overall_score=9.0,
+        reasoning="Strong fit",
+        approved=True,
+    )
+    track = AudioTrack(
+        audio_id="tr_1",
+        source="itunes",
+        title="Mountain Breeze",
+        artist="Indie",
+        duration_ms=25000,
+    )
+    a_score = AudioLyricAnalysis(
+        has_singing_vocals=False,
+        is_spoken_monologue=False,
+        mood_fit_score=9.0,
+        audio_quality_score=9.0,
+        approved=True,
+    )
+
+    duration_calls: list[dict] = []
+    monkeypatch.setattr(editor_agents, "generate_ranked_candidates", lambda *a, **kw: ("", [(cand, score)]))
+    monkeypatch.setattr(editor_agents, "request_telegram_quote_selection", lambda *a, **kw: ("pick", 0))
+    monkeypatch.setattr(editor_agents, "select_audio_candidates", lambda *a, **kw: [(track, a_score)])
+    monkeypatch.setattr(editor_agents, "slice_audio_preview_clip", lambda *a, **kw: None)
+    monkeypatch.setattr(editor_agents, "request_telegram_song_selection", lambda *a, **kw: ("pick", 0, ""))
+    monkeypatch.setattr(
+        editor_agents,
+        "request_telegram_duration_selection",
+        lambda *a, **kw: duration_calls.append(dict(kw)) or ("pick", 10.0),
+    )
+    monkeypatch.setattr(editor_agents, "request_telegram_creative_choice", lambda *a, **kw: ("pick", 0))
+    monkeypatch.setattr(editor_agents, "send_telegram_message", lambda *a, **kw: True)
+
+    res = editor_agents.CreativeConsultantAgent.consult(
+        settings,
+        db,
+        brief=fixed,
+        media_assets=media,
+        has_custom_music=False,
+        work_dir=tmp_path,
+        ask_duration=True,
+        timeout_sec=5,
+        mock=False,
+    )
+    assert res.status == "ok"
+    assert len(duration_calls) == 1
+    assert res.brief.target_duration_sec == 10.0
+    assert res.chosen_quote_text == "Mountains answer the questions city noise creates."
+    assert res.chosen_audio_track is not None and res.chosen_audio_track.title == "Mountain Breeze"
+
+    # Short 4.8s 2-cut highlight plan expands cleanly toward 10.0s without exceeding 12.0s or overlapping cuts
+    short_segs = [
+        TimelineSegmentSpec(
+            source_type="user_media",
+            media_id="m1",
+            trim_start_sec=0.0,
+            trim_end_sec=1.5,
+            display_duration_sec=1.5,
+            speed=1.0,
+        ),
+        TimelineSegmentSpec(
+            source_type="user_media",
+            media_id="m1",
+            trim_start_sec=2.5,
+            trim_end_sec=4.75,
+            display_duration_sec=3.75,
+            speed=0.6,
+        ),
+    ]
+    fitted = editor_agents._fit_segments_to_target_duration(short_segs, media, 10.0)
+    total_fitted = sum(s.display_duration_sec for s in fitted)
+    assert 8.5 <= total_fitted <= 10.8
+    assert float(fitted[0].trim_end_sec or 0.0) <= float(fitted[1].trim_start_sec or 0.0) + 0.01
+    assert float(fitted[1].trim_end_sec or 0.0) <= 12.0
+
+
+
 
 
 

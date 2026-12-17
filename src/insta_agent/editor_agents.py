@@ -73,6 +73,7 @@ from insta_agent.pro_effects import (
 )
 from insta_agent.notifier import (
     request_telegram_creative_choice,
+    request_telegram_duration_selection,
     request_telegram_editor_intake,
     request_telegram_quote_selection,
     request_telegram_song_selection,
@@ -278,7 +279,26 @@ def _heuristic_voice_brief(text_notes: Sequence[str], has_voice: bool) -> VoiceE
             overlays.append(cand_ov)
 
     wants_quote_options = (not overlays) and (
-        any(k in lowered for k in ("quote", "quotes", "shayari", "suvichar", "caption on image", "write line", "write something", "suggest quote"))
+        any(
+            k in lowered
+            for k in (
+                "quote",
+                "quotes",
+                "quite",
+                "qoute",
+                "qoutes",
+                "quots",
+                "quot",
+                "shayari",
+                "suvichar",
+                "caption on image",
+                "caption on video",
+                "write line",
+                "write something",
+                "suggest quote",
+                "add line",
+            )
+        )
         or not merged
     )
     wants_song_choices = add_music or wants_lyrics
@@ -347,6 +367,18 @@ def _heuristic_voice_brief(text_notes: Sequence[str], has_voice: bool) -> VoiceE
     )
 
 
+def _normalize_voice_brief_intent(brief: VoiceEditBrief, raw_notes: Sequence[str]) -> VoiceEditBrief:
+    """Catch mobile typos (e.g. 'quite' -> quote) or quote pillar hints missed by LLM JSON fields."""
+    if brief.requested_overlays or brief.wants_lyrics_overlay:
+        return brief
+    combined = f"{brief.raw_transcript} {' '.join(raw_notes)}".lower()
+    has_quote_word = bool(re.search(r"\b(quote|quotes|quite|qoute|qoutes|quots|quot|shayari|suvichar)\b", combined))
+    if brief.requested_quote_pillar.strip() or has_quote_word:
+        if not brief.wants_quote_options:
+            return brief.model_copy(update={"wants_quote_options": True})
+    return brief
+
+
 class VoiceInstructionAgent:
     """Subagent 1: understands Hindi/Hinglish/English voice notes & text edit instructions."""
 
@@ -379,7 +411,10 @@ class VoiceInstructionAgent:
         """Transcribe Hindi/Hinglish/English voice notes and synthesize structured edit intent."""
         cleaned_notes = [t.strip() for t in text_notes if t and t.strip()]
         if mock or not settings.has_gemini or (not voice_files and not cleaned_notes):
-            return _heuristic_voice_brief(cleaned_notes, has_voice=bool(voice_files))
+            return _normalize_voice_brief_intent(
+                _heuristic_voice_brief(cleaned_notes, has_voice=bool(voice_files)),
+                cleaned_notes,
+            )
 
         ffmpeg_exe = resolve_ffmpeg_exe(settings)
         parts: list[object] = []
@@ -408,7 +443,7 @@ Produce a precise `VoiceEditBrief` JSON:
 - `add_music`: true if user asked to add background music/song, false otherwise.
 - `keep_original_audio`: false ONLY if user wants original video audio muted/replaced.
 - `auto_subtitles`: true if user asked for captions/subtitles synced to spoken audio in the video.
-- `wants_quote_options`: true if user asked to write/add a quote, shayari, or relatable line without dictating exact verbatim quote wording (or left instructions open-ended on a photo).
+- `wants_quote_options`: true if user asked to write/add a quote, shayari, or relatable line without dictating exact verbatim quote wording (treat common mobile typos like `"quite"` or `"qoute"` as `"quote"`, or true if instructions are open-ended on a photo).
 - `wants_lyrics_overlay`: true if user asked to overlay song lyrics / lyrical text synced to music onto their uploaded video or photo.
 - `wants_song_choices`: true if user asked to add music/song so we can offer playable song choices (false ONLY if no music requested).
 - `requested_quote_pillar`: optional mood/pillar hint (`peace`, `love`, `heartbreak`, `motivational`, `relatable`, `sarcasm`, `travel`, `nostalgia`, `emotional`, `betrayal`, or `""`).
@@ -435,11 +470,17 @@ Produce a precise `VoiceEditBrief` JSON:
                         temperature=0.1,
                     ),
                 )
-                return VoiceEditBrief.model_validate_json(res.text)
+                return _normalize_voice_brief_intent(
+                    VoiceEditBrief.model_validate_json(res.text),
+                    cleaned_notes,
+                )
             except Exception as exc:
                 logger.warning("VoiceInstructionAgent failed on %s: %s", model_name, exc)
 
-        return _heuristic_voice_brief(cleaned_notes, has_voice=bool(voice_files))
+        return _normalize_voice_brief_intent(
+            _heuristic_voice_brief(cleaned_notes, has_voice=bool(voice_files)),
+            cleaned_notes,
+        )
 
 
 @dataclass
@@ -651,6 +692,7 @@ Requirements:
         work_dir: Path,
         composition: VisualCompositionAnalysis | None = None,
         video_report: VideoUnderstandingReport | None = None,
+        ask_duration: bool = False,
         timeout_sec: int = 120,
         mock: bool = False,
     ) -> ConsultationResult:
@@ -988,6 +1030,31 @@ Requirements:
                 extra_notes.append(f"Selected song: {chosen_track.title}")
             elif active_query:
                 updated.requested_song_query = active_query
+
+        # 2B. Target Reel Duration Picker (when enabled for interactive editor runs)
+        if ask_duration and not user_inactive and updated.target_duration_sec is None:
+            total_vid_dur = sum(max(0.0, float(m.duration_sec or 0.0)) for m in media_assets if m.kind == "video")
+            if total_vid_dur > 0:
+                auto_dur = round(
+                    max(7.0, min(14.0, total_vid_dur * 0.85 if total_vid_dur >= 7.0 else max(7.0, total_vid_dur))),
+                    1,
+                )
+            else:
+                auto_dur = 12.0 if updated.wants_lyrics_overlay else 8.0
+            d_act, d_val = request_telegram_duration_selection(
+                settings,
+                default_sec=auto_dur,
+                timeout_sec=timeout_sec,
+            )
+            if d_act == "cancel":
+                return ConsultationResult(status="cancel", cancelled_stage="duration", brief=updated)
+            _track(d_act)
+            if d_act == "pick" and d_val is not None:
+                updated.target_duration_sec = float(d_val)
+                extra_notes.append(f"Target duration: {d_val:.0f}s")
+                updated.normalized_instructions = f"{updated.normalized_instructions} | Target duration: {d_val:.0f}s"
+            else:
+                updated.target_duration_sec = auto_dur
 
         # 3. Quality-Upgrade Creative Question (only if user did NOT explicitly ask for/against a filter)
         if not user_inactive and not updated.explicit_color_grade:
@@ -1390,6 +1457,11 @@ class VideoUnderstandingAgent:
             if (brief.keep_original_audio and brief.auto_subtitles)
             else ""
         )
+        dur_goal = (
+            f"target **{brief.target_duration_sec:.1f}s** total output"
+            if brief.target_duration_sec
+            else "target **7.0s–14.0s** total output whenever raw video footage is >= 7s (do NOT over-cut a 10–20s video down to < 5s!)"
+        )
         prompt = f"""
 You are Subagent 1C (Senior Premiere Pro / CapCut Pro Instagram Reel Film Editor).
 Watch EVERY frame and second of every attached MP4 video carefully.
@@ -1408,7 +1480,7 @@ Attached Videos (in order):
 
 Pro Editing & Story-Pacing Architecture:
 1. **Ruthless Shot Curation (CUT OUT BAD FOOTAGE):** Strip out shaky camera starts/stops, blurry whip pans, bare ground/feet shots, roadside clutter/trash/plastic bags/rubble, and dead static holds. Log exact removed timestamp ranges in `cut_out_notes`.
-2. **Multi-Beat Reel Rhythm (`2` to `6` cuts whenever usable footage is `>= 4.0s`):** Never return one lazy uncut clip if the raw clip has rich footage! Build a dynamic cinema arc using `shot_role`:
+2. **Multi-Beat Reel Rhythm (`2` to `6` cuts whenever usable footage is `>= 4.0s`) & Target Length:** Aim to {dur_goal}. Never return one lazy uncut clip or a tiny 3–4s stub if usable scenic footage exists! Build a dynamic cinema arc using `shot_role`:
    - **`hook` (1.0s–1.8s, `1.0x–1.25x`, `transition_in="cut"`):** Immediate visually arresting opening shot.
    - **`speed_ramp` (`1.5x–2.0x`, `transition_in="hblur"` / `"smoothleft"` / `"smoothright"`):** Fast-forward walking, approach motion, or sweeping pans to build high energy right into the hero drop.
    - **`hero_slowmo` (`0.5x–0.65x`, `motion="zoom_in"`, `transition_in="zoomin"` / `"cut"`):** Dreamy slow-motion + push-in zoom on the emotional/scenic peak (steaming chai, mountain vista reveal, river/clouds, golden light, reaction).
@@ -1458,6 +1530,95 @@ Pro Editing & Story-Pacing Architecture:
                     break
 
         return fallback_report
+
+
+def _fit_segments_to_target_duration(
+    segs: list[TimelineSegmentSpec],
+    media_assets: Sequence[EditMediaAsset],
+    target_duration_sec: float | None,
+) -> list[TimelineSegmentSpec]:
+    """Expand or trim segment windows so rendered Reel duration matches target_duration_sec closely."""
+    if target_duration_sec is None or not segs:
+        return segs
+    target = round(min(60.0, max(2.0, float(target_duration_sec))), 2)
+    out = [s.model_copy(deep=True) for s in segs]
+    by_id = {m.media_id: m for m in media_assets}
+
+    vid_indices_by_id: dict[str, list[int]] = {}
+    for idx, s in enumerate(out):
+        asset = by_id.get(s.media_id)
+        if s.source_type == "user_media" and asset is not None and asset.kind == "video":
+            vid_indices_by_id.setdefault(s.media_id, []).append(idx)
+
+    cur_total = sum(float(s.display_duration_sec) for s in out)
+    if cur_total < target * 0.85:
+        need = target - cur_total
+        # Pass 1: expand video trim windows into unused clean source footage
+        for idx, s in enumerate(out):
+            if need <= 0.15:
+                break
+            asset = by_id.get(s.media_id)
+            if s.source_type == "user_media" and asset is not None and asset.kind == "video" and asset.duration_sec > 0:
+                same_id_idxs = vid_indices_by_id.get(s.media_id, [])
+                pos_in_id = same_id_idxs.index(idx)
+                next_start = (
+                    float(out[same_id_idxs[pos_in_id + 1]].trim_start_sec or asset.duration_sec)
+                    if pos_in_id + 1 < len(same_id_idxs)
+                    else float(asset.duration_sec)
+                )
+                prev_end = (
+                    float(out[same_id_idxs[pos_in_id - 1]].trim_end_sec or 0.0)
+                    if pos_in_id - 1 >= 0
+                    else 0.0
+                )
+                t_st = float(s.trim_start_sec or 0.0)
+                t_en = float(s.trim_end_sec if s.trim_end_sec is not None else t_st + s.display_duration_sec * s.speed)
+                spd = max(0.5, float(s.speed or 1.0))
+
+                right_room = max(0.0, min(float(asset.duration_sec), next_start) - t_en)
+                add_right = min(right_room, need * spd)
+                t_en += add_right
+                need -= add_right / spd
+
+                if need > 0.15 and t_st > prev_end:
+                    left_room = max(0.0, t_st - prev_end)
+                    add_left = min(left_room, need * spd)
+                    t_st -= add_left
+                    need -= add_left / spd
+
+                s.trim_start_sec = round(t_st, 2)
+                s.trim_end_sec = round(t_en, 2)
+                s.display_duration_sec = round(max(1.0, (t_en - t_st) / spd), 2)
+            elif s.source_type in {"stock_broll", "ai_image"} or (asset is not None and asset.kind == "image"):
+                add_img = min(need, 8.0)
+                s.display_duration_sec = round(s.display_duration_sec + add_img, 2)
+                need -= add_img
+
+        # Pass 2: if source clip is shorter than target, gently stretch slow-mo (floor 0.55x)
+        cur_total = sum(float(s.display_duration_sec) for s in out)
+        if cur_total < target * 0.85:
+            scale = cur_total / max(1.0, target)
+            for s in out:
+                asset = by_id.get(s.media_id)
+                if s.source_type == "user_media" and asset is not None and asset.kind == "video":
+                    raw_span = max(0.8, float(s.trim_end_sec or s.display_duration_sec) - float(s.trim_start_sec or 0.0))
+                    new_spd = round(max(0.55, float(s.speed or 1.0) * scale), 2)
+                    s.speed = new_spd
+                    s.display_duration_sec = round(raw_span / new_spd, 2)
+                else:
+                    s.display_duration_sec = round(min(15.0, s.display_duration_sec / max(0.4, scale)), 2)
+
+    elif cur_total > target * 1.18 and len(out) >= 1:
+        scale = target / cur_total
+        for s in out:
+            new_d = round(max(1.2, float(s.display_duration_sec) * scale), 2)
+            s.display_duration_sec = new_d
+            asset = by_id.get(s.media_id)
+            if s.source_type == "user_media" and asset is not None and asset.kind == "video":
+                max_d = float(asset.duration_sec or (s.trim_start_sec + new_d * s.speed))
+                s.trim_end_sec = round(min(max_d, float(s.trim_start_sec or 0.0) + new_d * float(s.speed or 1.0)), 2)
+
+    return out
 
 
 class EditDirectorAgent:
@@ -1601,6 +1762,9 @@ class EditDirectorAgent:
                     transition_in="fade",
                 )
             )
+
+        if brief.target_duration_sec is not None:
+            segs = _fit_segments_to_target_duration(segs, media_assets, brief.target_duration_sec)
 
         total_dur = max(2.0, sum(s.display_duration_sec for s in segs))
         ov_pos: OverlayPosition = _zone_to_overlay_pos(composition.safe_zone) if composition else "center"
@@ -1748,7 +1912,11 @@ class EditDirectorAgent:
             if not (s.source_type == "user_media" and s.media_id in covered_ids)
         ]
         updated_plan = plan.model_copy(deep=True)
-        updated_plan.timeline_tasks = [*rebuilt_videos, *preserved_other]
+        updated_plan.timeline_tasks = _fit_segments_to_target_duration(
+            [*rebuilt_videos, *preserved_other],
+            media_assets,
+            brief.target_duration_sec,
+        )
         return sanitize_edit_plan(updated_plan, media_assets, brief, has_custom_music=has_custom_music)
 
     @classmethod
@@ -1842,6 +2010,12 @@ Rules:
                     ),
                 )
                 parsed = EditTaskPlan.model_validate_json(res.text)
+                if brief.target_duration_sec is not None:
+                    parsed.timeline_tasks = _fit_segments_to_target_duration(
+                        parsed.timeline_tasks,
+                        media_assets,
+                        brief.target_duration_sec,
+                    )
                 sanitized = sanitize_edit_plan(parsed, media_assets, brief, has_custom_music=has_custom_music)
                 enforced = cls._enforce_video_highlights_plan(
                     sanitized,
@@ -2977,6 +3151,7 @@ def run_editor_pipeline(
                 work_dir=tmp_dir,
                 composition=composition,
                 video_report=video_report,
+                ask_duration=True,
                 timeout_sec=min(intake_timeout_sec, settings.telegram_audio_timeout_sec),
                 mock=mock,
             )
