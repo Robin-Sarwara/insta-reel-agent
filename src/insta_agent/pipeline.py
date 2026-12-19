@@ -1040,6 +1040,13 @@ def run_reel_pipeline(
 
     try:
         # 4. Acquire multiple real moving HD B-roll clips (or fallback AI image) matched to quote/lyrics & music
+        effective_provider = visual_provider or settings.visual_provider
+        if chosen_template == "cinema_letterbox" and (
+            active_bg_mode in {"image", "mix"}
+            or effective_provider in {"cloudflare_flux", "gemini_image", "imagen"}
+        ):
+            chosen_template = "scenic_montage" if clip_count >= 2 else "minimal_single"
+            candidate.template = chosen_template
         visual_orient = "landscape" if chosen_template == "cinema_letterbox" else "portrait"
         visual_pillar: Pillar = active_lyrics_mood if (is_lyrics_mode and active_lyrics_mood) else chosen_pillar
         visual_quote_text = " ".join(cue_texts) if (is_lyrics_mode and cue_texts) else full_quote_for_audio
@@ -1059,6 +1066,9 @@ def run_reel_pipeline(
             audio_mood=(candidate.audio_mood if skip_music else f"{audio_track.title} ({candidate.audio_mood})"),
             bg_mode=active_bg_mode,
         )
+        if chosen_template == "cinema_letterbox" and visual_asset.kind in {"image", "mix"}:
+            chosen_template = "scenic_montage" if len(visual_asset.clip_paths) >= 2 else "minimal_single"
+            candidate.template = chosen_template
         if visual_asset.clip_ids:
             db.record_reel_visual_clips(reel_id, visual_asset.clip_ids)
 

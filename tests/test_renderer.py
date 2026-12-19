@@ -505,4 +505,150 @@ def test_multi_image_and_mixed_video_image_custom_duration_render(tmp_path: Path
     assert 5.5 <= float(m_info["duration_sec"]) <= 6.5
 
 
+def test_fit_portrait_9_16_crops_slightly_off_ratios_without_squashing(tmp_path: Path) -> None:
+    from insta_agent.renderer import _build_bg_stage, _fit_image_cover
+    from insta_agent.visuals import _fit_portrait_9_16
+
+    for size in ((768, 1344), (768, 1376), (1024, 1024), (1920, 1080)):
+        src = Image.new("RGB", size, (10, 20, 30))
+        out = _fit_portrait_9_16(src)
+        assert out.size == (1080, 1920)
+        cov = _fit_image_cover(src, 1080, 1920)
+        assert cov.size == (1080, 1920)
+
+    # Circle aspect-preservation check: a 768x1344 circle must stay circular (not vertically squashed)
+    circle_src = Image.new("RGB", (768, 1344), (0, 0, 0))
+    from PIL import ImageDraw
+    ImageDraw.Draw(circle_src).ellipse((234, 522, 534, 822), fill=(255, 255, 255))
+    out_circle = _fit_portrait_9_16(circle_src)
+    bbox = out_circle.getbbox()
+    assert bbox is not None
+    cw, ch = bbox[2] - bbox[0], bbox[3] - bbox[1]
+    assert abs(cw - ch) <= 3
+
+    bg_2x = tmp_path / "bg_2x.png"
+    Image.new("RGB", (2160, 3840), (30, 40, 50)).save(bg_2x)
+    _args, flt, _idx, _lbl = _build_bg_stage(
+        "ffmpeg",
+        video_clips=[],
+        bg_2x_path=bg_2x,
+        target_w=1080,
+        target_h=680,
+        stage_dur=4.0,
+        start_input_idx=0,
+        label="cin",
+    )
+    assert "crop=w='min(iw,trunc(ih*1080/680/2)*2)':h='min(ih,trunc(iw*680/1080/2)*2)',zoompan=" in flt
+    assert "setsar=1" in flt
+
+    sq_img = tmp_path / "sq.png"
+    Image.new("RGB", (1024, 1024), (40, 120, 200)).save(sq_img)
+    settings = Settings(data_dir=tmp_path / "data", output_dir=tmp_path / "out", assets_dir=Path("assets"))
+    settings.ensure_directories()
+    mp4_out = tmp_path / "full_screen_sq.mp4"
+    cov_out = tmp_path / "full_screen_sq.png"
+    render_reel_video(
+        settings,
+        background_path=sq_img,
+        hook="Full screen check",
+        output_video_path=mp4_out,
+        output_cover_path=cov_out,
+        use_silent_audio=True,
+        duration_sec=2.0,
+        template="minimal_single",
+        work_dir=tmp_path / "_tmp_sq",
+    )
+    info = verify_mp4(mp4_out, settings)
+    assert info["resolution"] == "1080x1920"
+
+
+def test_pipeline_switches_cinema_letterbox_to_fullscreen_for_ai_images(monkeypatch, tmp_path: Path) -> None:
+    from insta_agent import pipeline
+    from insta_agent.db import Database
+    from insta_agent.models import AudioTrack, CriticScore, QuoteCandidate, TrendBrief
+    from insta_agent.visuals import VisualAsset
+
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        output_dir=tmp_path / "out",
+        assets_dir=Path("assets"),
+        require_telegram_approval=False,
+    )
+    settings.ensure_directories()
+    db = Database(settings.db_path)
+
+    bg_img = tmp_path / "ai_full.png"
+    Image.new("RGB", (1080, 1920), (50, 90, 140)).save(bg_img)
+
+    brief = TrendBrief(date="2026-12-18")
+    real_brief_id = db.save_trend_brief(brief)
+    monkeypatch.setattr(
+        pipeline,
+        "build_daily_trend_brief",
+        lambda *a, **kw: (real_brief_id, brief),
+    )
+    monkeypatch.setattr(
+        pipeline,
+        "generate_winning_quote",
+        lambda *a, **kw: (
+            QuoteCandidate(
+                pillar="peace",
+                hook="Silence heals everything.",
+                payoff="",
+                visual_prompt="sunlit mountain valley",
+                audio_mood="calm acoustic",
+                caption="Save this.",
+                hashtags=["peace"],
+                template="cinema_letterbox",
+            ),
+            CriticScore(
+                candidate_index=0,
+                scroll_stop=9.0,
+                anti_cliche=9.0,
+                shareability=9.0,
+                audio_visual_fit=9.0,
+                overall_score=9.0,
+                reasoning="Clean.",
+                approved=True,
+            ),
+        ),
+    )
+    monkeypatch.setattr(
+        pipeline,
+        "select_audio_track",
+        lambda *a, **kw: AudioTrack(audio_id="mock", source="synthetic", title="Calm", duration_ms=10000),
+    )
+
+    seen: dict = {}
+
+    def _fake_acquire(*a, **kw):
+        seen["orientation"] = kw.get("orientation")
+        return VisualAsset(kind="image", path=bg_img, source="cloudflare_flux", clip_paths=(bg_img,))
+
+    def _fake_render(*a, **kw):
+        seen["template"] = kw.get("template")
+        out_v = kw["output_video_path"]
+        out_c = kw["output_cover_path"]
+        out_v.write_bytes(b"mp4")
+        out_c.write_bytes(b"png")
+
+    monkeypatch.setattr(pipeline, "acquire_visual_asset", _fake_acquire)
+    monkeypatch.setattr(pipeline, "render_reel_video", _fake_render)
+    monkeypatch.setattr(pipeline, "verify_mp4", lambda *a, **kw: {"exists": True, "resolution": "1080x1920"})
+
+    res = pipeline.run_reel_pipeline(
+        settings,
+        db,
+        pillar="peace",
+        dry_run=True,
+        mock=True,
+        bg_mode="image",
+        bg_count=1,
+        interactive_telegram=False,
+    )
+    assert seen["orientation"] == "portrait"
+    assert seen["template"] == "minimal_single"
+    assert res["template"] == "minimal_single"
+
+
 

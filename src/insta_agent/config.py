@@ -256,6 +256,13 @@ class Settings(BaseSettings):
     coverr_api_key: str = ""
     video_repeat_window_reels: int = 20
 
+    # Video editor engine: invideo (with auto ffmpeg fallback if unavailable) | auto | ffmpeg
+    editor_engine: Literal["auto", "ffmpeg", "invideo"] = "invideo"
+    invideo_cli_path: str = ""
+    invideo_agent_name: str = "insta-reel-agent"
+    invideo_allow_paid_credits: bool = False
+    invideo_export_quality: Literal["480", "720", "1080"] = "1080"
+
     # Meta / Instagram Graph API
     meta_auth_mode: Literal["facebook_login", "instagram_login"] = "facebook_login"
     meta_graph_version: str = "v22.0"

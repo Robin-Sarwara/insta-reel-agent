@@ -13,15 +13,18 @@ from rich.table import Table
 
 from insta_agent.config import STYLE_PRESETS, get_settings, resolve_ffmpeg_exe
 from insta_agent.db import Database
-from insta_agent.editor_agents import run_editor_pipeline
+from insta_agent.editor_agents import VoiceInstructionAgent, run_editor_pipeline
+from insta_agent.invideo_engine import is_invideo_ready, run_invideo_editor_pipeline, run_invideo_post_edit
 from insta_agent.insights import run_insights_sync
 from insta_agent.instagram import InstagramClient
 from insta_agent.models import Pillar
 from insta_agent.notifier import (
     delete_telegram_webhook,
     get_telegram_webhook_info,
+    request_telegram_editor_intake,
     send_telegram_message,
     set_telegram_webhook,
+    telegram_polling_session,
 )
 from insta_agent.pipeline import publish_existing_reel, run_reel_pipeline
 from insta_agent.scheduler import start_daemon
@@ -266,7 +269,17 @@ def _build_parser() -> argparse.ArgumentParser:
     p_edit.add_argument("--media", action="append", default=None, help="Path to input video or image (repeatable)")
     p_edit.add_argument("--voice", action="append", default=None, help="Path to voice instruction audio (repeatable)")
     p_edit.add_argument("--music-file", action="append", default=None, help="Path to custom music track (repeatable)")
+    p_edit.add_argument("--song", default="", help="Song name to search automatically via iTunes/Deezer when no --music-file is provided")
+    p_edit.add_argument("--music-duration", type=float, default=None, help="Pick the best N-second clip from the music track (e.g. 15)")
+    p_edit.add_argument("--sfx-file", action="append", default=None, help="Path to optional SFX audio file for invideo mode (repeatable)")
+    p_edit.add_argument("--captions", action="store_true", help="Add word-by-word captions/lyrics using Gemini/MMS-300M")
+    p_edit.add_argument("--captions-mode", choices=["auto", "speech", "lyrics"], default="auto", help="Caption extraction mode")
+    p_edit.add_argument("--edit-url", default="", help="Existing invideo edit URL for post-edit music swap / captions")
+    p_edit.add_argument("--no-resync", action="store_true", help="Keep original cut timings when swapping music on --edit-url")
     p_edit.add_argument("--prompt", default="", help="Text edit instructions")
+    p_edit.add_argument("--engine", choices=["auto", "ffmpeg", "invideo"], default=None, help="Editor backend engine (defaults to EDITOR_ENGINE / invideo with automatic ffmpeg fallback)")
+    p_edit.add_argument("--target-duration", type=float, default=20.0, help="Target Reel length in seconds for invideo mode")
+    p_edit.add_argument("--title", default="", help="Project title for invideo mode")
     p_edit.add_argument("--mock", action="store_true", help="Run editor offline with heuristic/mock subagents")
     p_edit.add_argument("--no-telegram", action="store_true", help="Disable Telegram intake/notifications")
     p_edit.add_argument("--timeout", type=int, default=600, help="Telegram intake timeout in seconds")
@@ -613,6 +626,95 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     if args.command == "edit":
+        requested_engine = (args.engine or settings.editor_engine or "invideo").lower()
+        has_edit_url = bool(str(args.edit_url or "").strip())
+        explicit_invideo = (args.engine or "").lower() == "invideo" or has_edit_url
+        if args.mock and not explicit_invideo:
+            engine = "ffmpeg"
+        elif requested_engine in {"invideo", "auto"}:
+            if explicit_invideo:
+                engine = "invideo"
+            else:
+                ready, reason = is_invideo_ready(settings)
+                if ready:
+                    engine = "invideo"
+                else:
+                    console.print(f"[yellow]invideo CLI unavailable ({reason}) — falling back to local FFmpeg editor.[/yellow]")
+                    engine = "ffmpeg"
+        else:
+            engine = "ffmpeg"
+        if engine == "invideo":
+            if str(args.edit_url or "").strip():
+                result = run_invideo_post_edit(
+                    settings,
+                    edit_url=str(args.edit_url).strip(),
+                    custom_music_paths=[Path(p) for p in args.music_file] if args.music_file else None,
+                    song_query=str(args.song or "").strip(),
+                    music_clip_duration_sec=args.music_duration,
+                    add_captions=bool(args.captions),
+                    captions_mode=args.captions_mode,
+                    captions_language=settings.account_key,
+                    resync_cuts=(not bool(args.no_resync)),
+                    text_instructions=([args.prompt] if str(args.prompt or "").strip() else None),
+                    target_duration_sec=float(args.target_duration or 20.0),
+                    notify_telegram=(False if args.no_telegram else None),
+                )
+            else:
+                media_paths = [Path(p) for p in args.media] if args.media else []
+                music_paths = [Path(p) for p in args.music_file] if args.music_file else []
+                voice_paths = [Path(p) for p in args.voice] if args.voice else []
+                notes = [args.prompt] if str(args.prompt or "").strip() else []
+                song_query = str(args.song or "").strip()
+                add_captions = bool(args.captions)
+
+                # If no local --media was passed and Telegram is enabled, collect videos + user's OWN music + voice/text via Telegram!
+                if not media_paths and settings.has_telegram and not args.no_telegram:
+                    intake_dir = settings.output_dir / "_invideo_telegram_intake"
+                    with telegram_polling_session(settings):
+                        act, bundle = request_telegram_editor_intake(
+                            settings, work_dir=intake_dir, timeout_sec=int(args.timeout or 600),
+                        )
+                    if act == "cancel":
+                        console.print("[bold yellow]Editor session cancelled by user.[/bold yellow]")
+                        return 0
+                    media_paths = [Path(p) for _k, p in (bundle.get("media_files") or [])]  # type: ignore[misc]
+                    voice_paths = [*voice_paths, *(Path(p) for p in (bundle.get("voice_files") or []))]  # type: ignore[misc]
+                    music_paths = [*music_paths, *(Path(p) for p in (bundle.get("custom_music_files") or []))]  # type: ignore[misc]
+                    notes = [*notes, *(str(n) for n in (bundle.get("text_notes") or []))]  # type: ignore[misc]
+                    if voice_paths or notes:
+                        brief = VoiceInstructionAgent.analyze(
+                            settings, voice_files=voice_paths, text_notes=notes,
+                            work_dir=intake_dir / "_brief", mock=bool(args.mock),
+                        )
+                        if brief.normalized_instructions:
+                            notes.append(brief.normalized_instructions)
+                        if not song_query and not music_paths and brief.requested_song_query:
+                            song_query = brief.requested_song_query
+                        if brief.auto_subtitles or brief.wants_lyrics_overlay:
+                            add_captions = True
+
+                result = run_invideo_editor_pipeline(
+                    settings,
+                    media_paths=media_paths,
+                    custom_music_paths=music_paths or None,
+                    song_query=song_query,
+                    sfx_paths=[Path(p) for p in args.sfx_file] if args.sfx_file else None,
+                    text_instructions=notes or None,
+                    target_duration_sec=float(args.target_duration or 20.0),
+                    music_clip_duration_sec=args.music_duration,
+                    add_captions=add_captions,
+                    captions_mode=args.captions_mode,
+                    captions_language=settings.account_key,
+                    project_title=str(args.title or "").strip(),
+                    notify_telegram=(False if args.no_telegram else None),
+                )
+            if result.get("status") != "EDITED":
+                console.print(f"[bold red]invideo AI Editor stopped: {result.get('status')}[/bold red]")
+                console.print(result)
+                return 1
+            console.print("[bold green]invideo AI Editor finished![/bold green]")
+            console.print(result)
+            return 0
         result = run_editor_pipeline(
             settings,
             db,

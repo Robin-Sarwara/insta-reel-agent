@@ -146,17 +146,17 @@ def generate_mock_background(
 
 
 def _fit_portrait_9_16(img: Image.Image) -> Image.Image:
-    """Center-crop to 9:16 aspect ratio if needed, then resize cleanly to 1080x1920."""
+    """Center-crop to exact 9:16 aspect ratio if needed, then resize cleanly to 1080x1920."""
     target_ratio = REEL_WIDTH / REEL_HEIGHT
     w, h = img.size
     current_ratio = w / max(h, 1)
-    if abs(current_ratio - target_ratio) > 0.02:
+    if abs(current_ratio - target_ratio) > 0.001:
         if current_ratio > target_ratio:
-            new_w = int(h * target_ratio)
+            new_w = max(1, int(round(h * target_ratio)))
             left = max((w - new_w) // 2, 0)
             img = img.crop((left, 0, left + new_w, h))
         else:
-            new_h = int(w / target_ratio)
+            new_h = max(1, int(round(w / target_ratio)))
             top = max((h - new_h) // 2, 0)
             img = img.crop((0, top, w, top + new_h))
     return img.resize((REEL_WIDTH, REEL_HEIGHT), Image.Resampling.LANCZOS)
@@ -210,8 +210,8 @@ def generate_background_image(
 
     clean_base = prompt.strip().rstrip(".")
     hardened_prompt = (
-        f"{clean_base}. Vertical 9:16 photorealistic cinema, calm upper space for text, "
-        "strictly no text, no letters, no watermarks."
+        f"{clean_base}. Full-screen edge-to-edge vertical 9:16 mobile portrait photorealistic cinema, "
+        "calm upper space for text, strictly no black bars, no borders, no text, no letters, no watermarks."
     )
     client = genai.Client(api_key=settings.gemini_api_key)
 
@@ -471,8 +471,9 @@ def generate_cloudflare_flux_image(
 
     clean_base = prompt.strip().rstrip(".")
     hardened_prompt = (
-        f"{clean_base}. Vertical 9:16 natural candid 35mm photography, authentic real-world textures, "
-        "calm uncluttered upper space for text, strictly no text, no letters, no watermarks."
+        f"{clean_base}. Full-screen edge-to-edge vertical 9:16 mobile portrait natural candid 35mm photography, "
+        "authentic real-world textures, calm uncluttered upper space for text, strictly no black bars, no borders, "
+        "no text, no letters, no watermarks."
     )[:2000]
 
     model_id = (settings.cloudflare_flux_model or "@cf/black-forest-labs/flux-2-klein-9b").strip()

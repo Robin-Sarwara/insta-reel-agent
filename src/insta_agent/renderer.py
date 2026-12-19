@@ -209,6 +209,32 @@ def _wrap_text(
     return lines
 
 
+def _fit_image_cover(
+    img: Image.Image,
+    target_w: int = REEL_WIDTH,
+    target_h: int = REEL_HEIGHT,
+    resample: Image.Resampling = Image.Resampling.LANCZOS,
+) -> Image.Image:
+    """Center-crop to target aspect ratio before resizing so images never stretch or squash vertically."""
+    w, h = img.size
+    if w <= 0 or h <= 0:
+        return img.resize((target_w, target_h), resample)
+    target_ratio = target_w / max(target_h, 1)
+    current_ratio = w / h
+    if abs(current_ratio - target_ratio) > 0.001:
+        if current_ratio > target_ratio:
+            new_w = max(1, int(round(h * target_ratio)))
+            left = max((w - new_w) // 2, 0)
+            img = img.crop((left, 0, left + new_w, h))
+        else:
+            new_h = max(1, int(round(w / target_ratio)))
+            top = max((h - new_h) // 2, 0)
+            img = img.crop((0, top, w, top + new_h))
+    if img.size != (target_w, target_h):
+        img = img.resize((target_w, target_h), resample)
+    return img
+
+
 def _sample_bg_stats(
     bg_images: Sequence[Path],
     *,
@@ -232,9 +258,7 @@ def _sample_bg_stats(
             if not p.exists():
                 continue
             with Image.open(p) as raw:
-                im = raw.convert("RGB")
-                if im.size != (REEL_WIDTH, REEL_HEIGHT):
-                    im = im.resize((REEL_WIDTH, REEL_HEIGHT), Image.Resampling.BILINEAR)
+                im = _fit_image_cover(raw.convert("RGB"), REEL_WIDTH, REEL_HEIGHT, Image.Resampling.BILINEAR)
                 crop = im.crop((x0, y0, x1, y1))
                 st = ImageStat.Stat(crop)
                 mr, mg, mb = st.mean[:3]
@@ -385,9 +409,12 @@ def _prepare_styled_background(
 ) -> Path:
     """Apply preset tint + subtle film grain and optionally upscale 2x for jitter-free zoompan."""
     preset = STYLE_PRESETS.get(style_preset, STYLE_PRESETS["dark_minimal"])
-    img = Image.open(background_path).convert("RGBA")
-    if img.size != (REEL_WIDTH, REEL_HEIGHT):
-        img = img.resize((REEL_WIDTH, REEL_HEIGHT), Image.Resampling.LANCZOS)
+    img = _fit_image_cover(
+        Image.open(background_path).convert("RGBA"),
+        REEL_WIDTH,
+        REEL_HEIGHT,
+        Image.Resampling.LANCZOS,
+    )
 
     tint_rgba = preset["overlay_tint"]
     tint_layer = Image.new("RGBA", img.size, tint_rgba)  # type: ignore[arg-type]
@@ -1202,9 +1229,12 @@ def render_cover_image(
     """Render a crisp 1080x1920 grid cover matching the reel's typography and framing."""
     del language
     preset = STYLE_PRESETS.get(style_preset, STYLE_PRESETS["dark_minimal"])
-    src = Image.open(background_path).convert("RGBA")
-    if src.size != (REEL_WIDTH, REEL_HEIGHT):
-        src = src.resize((REEL_WIDTH, REEL_HEIGHT), Image.Resampling.LANCZOS)
+    src = _fit_image_cover(
+        Image.open(background_path).convert("RGBA"),
+        REEL_WIDTH,
+        REEL_HEIGHT,
+        Image.Resampling.LANCZOS,
+    )
 
     if template == "cinema_letterbox":
         bg = Image.new("RGBA", (REEL_WIDTH, REEL_HEIGHT), (0, 0, 0, 255))
@@ -1339,8 +1369,12 @@ def _build_bg_stage(
                 frames_cnt = max(1, int(round(seg_t * REEL_FPS)))
                 z_step = round(0.15 / frames_cnt, 6)
                 input_args.extend(["-i", str(img_src)])
+                pre_crop = (
+                    f"crop=w='min(iw,trunc(ih*{target_w}/{target_h}/2)*2)':"
+                    f"h='min(ih,trunc(iw*{target_h}/{target_w}/2)*2)',"
+                )
                 filter_parts.append(
-                    f"[{in_idx}:v]zoompan=z='min(zoom+{z_step},1.15)':"
+                    f"[{in_idx}:v]{pre_crop}zoompan=z='min(zoom+{z_step},1.15)':"
                     f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
                     f"d={frames_cnt}:s={target_w}x{target_h}:fps={REEL_FPS},"
                     f"setsar=1,vignette=PI/5.5,trim=duration={seg_t:.3f},setpts=PTS-STARTPTS,format=rgba[{label}_c{idx}];"
@@ -1370,11 +1404,15 @@ def _build_bg_stage(
     frames_cnt = max(1, int(round(stage_dur * REEL_FPS)))
     z_step = round(0.15 / frames_cnt, 6)
     input_args = ["-i", str(bg_2x_path)]
+    pre_crop = (
+        f"crop=w='min(iw,trunc(ih*{target_w}/{target_h}/2)*2)':"
+        f"h='min(ih,trunc(iw*{target_h}/{target_w}/2)*2)',"
+    )
     filter_str = (
-        f"[{start_input_idx}:v]zoompan=z='min(zoom+{z_step},1.15)':"
+        f"[{start_input_idx}:v]{pre_crop}zoompan=z='min(zoom+{z_step},1.15)':"
         f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
         f"d={frames_cnt}:s={target_w}x{target_h}:fps={REEL_FPS},"
-        f"vignette=PI/5.5,format=rgba[{out_label}];"
+        f"setsar=1,vignette=PI/5.5,format=rgba[{out_label}];"
     )
     return input_args, filter_str, start_input_idx + 1, out_label
 
