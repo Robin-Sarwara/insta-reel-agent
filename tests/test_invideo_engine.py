@@ -184,3 +184,57 @@ def test_cli_edit_uses_invideo_when_ready_and_falls_back_to_ffmpeg_when_unavaila
     assert len(invideo_calls) == 1
     assert len(ffmpeg_calls) == 1
 
+
+def test_normalize_media_to_9_16_handles_portrait_and_landscape(tmp_path: Path) -> None:
+    from PIL import Image
+    from insta_agent.invideo_engine import _normalize_media_to_9_16
+    from insta_agent.models import EditMediaAsset
+
+    port_vid = tmp_path / "port.mp4"
+    port_vid.write_bytes(b"PORT")
+    land_img = tmp_path / "land.jpg"
+    Image.new("RGB", (1920, 1080), color=(20, 30, 40)).save(land_img, format="JPEG")
+    land_vid = tmp_path / "land.mp4"
+    land_vid.write_bytes(b"LAND")
+
+    probed = [
+        EditMediaAsset(media_id="m1", kind="video", local_path=str(port_vid), filename="port.mp4", duration_sec=5.0, width=1080, height=1920),
+        EditMediaAsset(media_id="m2", kind="image", local_path=str(land_img), filename="land.jpg", duration_sec=0.0, width=1920, height=1080),
+        EditMediaAsset(media_id="m3", kind="video", local_path=str(land_vid), filename="land.mp4", duration_sec=8.0, width=1920, height=1080),
+    ]
+    media_items = [("video", port_vid), ("image", land_img), ("video", land_vid)]
+
+    ff_cmds: list[list[str]] = []
+
+    class _FakeProc:
+        returncode = 0
+        stderr = ""
+
+    def _fake_run(cmd, **kw):
+        ff_cmds.append(list(cmd))
+        Path(cmd[-1]).write_bytes(b"VERT_MP4")
+        return _FakeProc()
+
+    def _fake_probe(ffmpeg_exe, path, *, kind, media_id):
+        if kind == "image":
+            with Image.open(path) as im:
+                return EditMediaAsset(media_id=media_id, kind="image", local_path=str(path), filename=path.name, duration_sec=0.0, width=im.width, height=im.height)
+        return EditMediaAsset(media_id=media_id, kind="video", local_path=str(path), filename=path.name, duration_sec=8.0, width=1080, height=1920)
+
+    with (
+        patch("insta_agent.invideo_engine.subprocess.run", side_effect=_fake_run),
+        patch("insta_agent.invideo_engine.probe_media_asset", side_effect=_fake_probe),
+    ):
+        out_media, out_probed = _normalize_media_to_9_16("ffmpeg", media_items, probed, tmp_path / "work")
+
+    # Portrait video stays untouched
+    assert out_media[0][1] == port_vid
+    # Landscape image cropped to exact 1080x1920
+    assert out_media[1][1] != land_img
+    assert out_probed[1].width == 1080 and out_probed[1].height == 1920
+    # Landscape video re-encoded with crop=1080:1920
+    assert len(ff_cmds) == 1
+    assert "crop=1080:1920" in " ".join(ff_cmds[0])
+    assert out_media[2][1].name == "land_9x16.mp4"
+    assert out_probed[2].width == 1080 and out_probed[2].height == 1920
+

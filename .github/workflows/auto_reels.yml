@@ -44,6 +44,11 @@ jobs:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       GEMINI_TEXT_MODEL: gemini-3.5-flash-lite
       GEMINI_UTILITY_MODEL: gemini-3.5-flash-lite
+      EDITOR_ENGINE: invideo
+      INVIDEO_NO_BROWSER: "1"
+      INVIDEO_ALLOW_PAID_CREDITS: "false"
+      INVIDEO_HOME: ${{ runner.temp }}/invideo
+      INVIDEO_CREDENTIALS_JSON: ${{ secrets.INVIDEO_CREDENTIALS_JSON }}
       VISUAL_PROVIDER: mix
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -113,6 +118,20 @@ jobs:
         if: steps.resolve.outputs.action == 'slot_afternoon' || steps.resolve.outputs.action == 'slot_morning' || steps.resolve.outputs.action == 'insights'
         run: |
           python -m insta_agent refresh-token --account "${{ steps.resolve.outputs.account }}" --notify || true
+
+      - name: Install invideo CLI and restore auth session (on-demand editor only)
+        if: steps.resolve.outputs.action == 'on_demand_editor'
+        run: |
+          npm install -g invideo
+          if [ -n "$INVIDEO_CREDENTIALS_JSON" ]; then
+            mkdir -p "$INVIDEO_HOME" "$HOME/.config/invideo"
+            printf '%s' "$INVIDEO_CREDENTIALS_JSON" > "$INVIDEO_HOME/credentials.json"
+            printf '%s' "$INVIDEO_CREDENTIALS_JSON" > "$HOME/.config/invideo/credentials.json"
+            chmod 600 "$INVIDEO_HOME/credentials.json" "$HOME/.config/invideo/credentials.json"
+            invideo auth status || echo "::warning::invideo auth status failed — editor will fall back to FFmpeg."
+          else
+            echo "::warning::INVIDEO_CREDENTIALS_JSON secret is not set — editor will fall back to FFmpeg."
+          fi
 
       - name: Execute scheduled Reel or Insights job
         run: |

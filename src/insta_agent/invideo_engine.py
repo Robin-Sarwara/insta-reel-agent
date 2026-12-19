@@ -1563,6 +1563,77 @@ def _run_script_qa_export(
     }
 
 
+def _normalize_media_to_9_16(
+    ffmpeg_exe: str,
+    media_items: Sequence[tuple[Literal["video", "image"], Path]],
+    probed_assets: Sequence[EditMediaAsset],
+    work_dir: Path,
+) -> tuple[list[tuple[Literal["video", "image"], Path]], list[EditMediaAsset]]:
+    """Pre-crop wider-than-9:16 videos/images to native 1080x1920 so invideo zoom animations never letterbox."""
+    from PIL import Image, ImageOps
+
+    out_media: list[tuple[Literal["video", "image"], Path]] = []
+    out_probed: list[EditMediaAsset] = []
+    norm_dir = work_dir / "_vertical_9x16"
+
+    for (kind, path), asset in zip(media_items, probed_assets):
+        w, h = int(asset.width or 0), int(asset.height or 0)
+        aspect = (w / h) if (w > 0 and h > 0) else 0.0
+        # Leave native 9:16 (and slightly wider portrait shots up to ~2:3) untouched.
+        if aspect <= 0.65:
+            out_media.append((kind, path))
+            out_probed.append(asset)
+            continue
+
+        norm_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            if kind == "image":
+                dst = norm_dir / f"{path.stem}_9x16.jpg"
+                with Image.open(path) as im:
+                    im = ImageOps.exif_transpose(im).convert("RGB")
+                    fitted = ImageOps.fit(
+                        im, (REEL_WIDTH, REEL_HEIGHT), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5)
+                    )
+                    fitted.save(dst, format="JPEG", quality=92)
+                updated = probe_media_asset(ffmpeg_exe, dst, kind="image", media_id=asset.media_id)
+                out_media.append((kind, dst))
+                out_probed.append(updated)
+                logger.info("Pre-cropped image %s (%dx%d) -> 1080x1920", path.name, w, h)
+                continue
+
+            dst = norm_dir / f"{path.stem}_9x16.mp4"
+            vf = (
+                f"scale={REEL_WIDTH}:{REEL_HEIGHT}:force_original_aspect_ratio=increase:flags=lanczos,"
+                f"crop={REEL_WIDTH}:{REEL_HEIGHT}"
+            )
+            cmd = [
+                ffmpeg_exe, "-y", "-loglevel", "error", "-i", str(path),
+                "-vf", vf,
+                "-c:v", "libx264", "-preset", "fast", "-crf", "19", "-pix_fmt", "yuv420p",
+            ]
+            if asset.has_audio:
+                cmd.extend(["-c:a", "aac", "-b:a", "192k"])
+            else:
+                cmd.append("-an")
+            cmd.extend(["-movflags", "+faststart", str(dst)])
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+            if proc.returncode != 0 or not dst.exists() or dst.stat().st_size == 0:
+                logger.warning("9:16 pre-crop failed for %s (%s); keeping original.", path.name, (proc.stderr or "")[:200])
+                out_media.append((kind, path))
+                out_probed.append(asset)
+                continue
+            updated = probe_media_asset(ffmpeg_exe, dst, kind="video", media_id=asset.media_id)
+            out_media.append((kind, dst))
+            out_probed.append(updated)
+            logger.info("Pre-cropped video %s (%dx%d) -> %dx%d", path.name, w, h, updated.width, updated.height)
+        except Exception as exc:
+            logger.warning("9:16 pre-crop error for %s (%s); keeping original.", path.name, exc)
+            out_media.append((kind, path))
+            out_probed.append(asset)
+
+    return out_media, out_probed
+
+
 def run_invideo_editor_pipeline(
     settings: Settings,
     *,
@@ -1638,6 +1709,7 @@ def run_invideo_editor_pipeline(
         probe_media_asset(ffmpeg_exe, p, kind=kind, media_id=f"m{i + 1}")
         for i, (kind, p) in enumerate(valid_media)
     ]
+    valid_media, probed_assets = _normalize_media_to_9_16(ffmpeg_exe, valid_media, probed_assets, tmp_dir)
 
     # Optional Gemini/MMS-300M caption cues
     caption_cues: list[dict[str, Any]] = []
