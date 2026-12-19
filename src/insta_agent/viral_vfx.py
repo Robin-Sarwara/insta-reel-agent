@@ -802,6 +802,27 @@ def grade_clean_portrait(bgr: np.ndarray) -> np.ndarray:
     return cv2.addWeighted(out, 1.08, blur, -0.08, 0)
 
 
+def grade_luxury_soft_cinema(bgr: np.ndarray) -> np.ndarray:
+    """Moody low-key luxury cinema grade matching soft automotive edits (zero harsh sharpen shimmer)."""
+    arr = bgr.astype(np.float32) / 255.0
+    # Slight filmic toe/shoulder darkening for rich moody low-key look (like snow BMW / autumn Porsche edits)
+    arr = np.power(np.clip(arr, 0.0, 1.0), 1.18)
+    arr = np.clip(arr * 0.90 + 0.015, 0.0, 1.0)
+    # Gentle S-curve contrast without clipping highlights or crushing shadow detail
+    arr = np.clip(arr + 0.14 * (arr * (1.0 - arr) * (2.0 * arr - 1.0)) * 2.1, 0.0, 1.0)
+    luma = (0.114 * arr[:, :, 0] + 0.587 * arr[:, :, 1] + 0.299 * arr[:, :, 2])[:, :, None]
+    sh = np.power(1.0 - luma, 1.9)
+    hi = np.power(luma, 1.9)
+    # Subtle cool-slate shadows, soft warm ivory highlights
+    arr[:, :, 0] = np.clip(arr[:, :, 0] + sh[:, :, 0] * 0.020 - hi[:, :, 0] * 0.010, 0.0, 1.0)
+    arr[:, :, 2] = np.clip(arr[:, :, 2] + hi[:, :, 0] * 0.016, 0.0, 1.0)
+    # Refined restrained saturation (pure luxury film, never garish)
+    arr = np.clip(luma + (arr - luma) * 0.98, 0.0, 1.0)
+    out = np.clip(arr * 255.0, 0, 255).astype(np.uint8)
+    # Whisper-soft anti-alias bloom (zero unsharp mask -> zero moire/shimmer during slow glides!)
+    return cv2.GaussianBlur(out, (3, 3), 0.45)
+
+
 def _apply_grade_mode(bgr: np.ndarray, grade_mode: ViralGradeMode) -> np.ndarray:
     if grade_mode == "cinematic_travel":
         return grade_cinematic_travel(bgr)
@@ -1209,8 +1230,9 @@ def render_focal_ken_burns(
     zoom: float,
     out_w: int = REEL_W,
     out_h: int = REEL_H,
+    smooth_cubic: bool = True,
 ) -> np.ndarray:
-    """Sub-pixel smooth optical macro zoom / dolly pan anchored cleanly on `(fx, fy)` with zero black borders."""
+    """Silky sub-pixel optical zoom / dolly pan anchored cleanly on `(fx, fy)` with zero jitter or borders."""
     sh, sw = src_bgr.shape[:2]
     z = max(1.0, float(zoom))
     # Source scale matching cover fit * zoom
@@ -1221,20 +1243,146 @@ def render_focal_ken_burns(
     # Clamp focus center cleanly inside image bounds so zero edge reflection ever shows!
     cx = max(half_w, min(sw - half_w, float(fx) * sw))
     cy = max(half_h, min(sh - half_h, float(fy) * sh))
+    # Float64 matrix for exact sub-pixel stability across 60fps frames
     mat = np.array(
         [
             [base_scale, 0.0, out_w * 0.5 - cx * base_scale],
             [0.0, base_scale, out_h * 0.5 - cy * base_scale],
         ],
-        dtype=np.float32,
+        dtype=np.float64,
     )
+    interp = cv2.INTER_CUBIC if smooth_cubic else cv2.INTER_LINEAR
     return cv2.warpAffine(
         src_bgr,
         mat,
         (out_w, out_h),
-        flags=cv2.INTER_LINEAR,
+        flags=interp,
         borderMode=cv2.BORDER_REFLECT_101,
     )
+
+
+def _log_zoom(z0: float, z1: float, progress: float) -> float:
+    """Constant-perceptual-velocity optical zoom in log space (eliminates sluggish/whip uneven zoom speed)."""
+    p = max(0.0, min(1.0, float(progress)))
+    a = max(1.0, float(z0))
+    b = max(1.0, float(z1))
+    return float(a * ((b / a) ** p))
+
+
+def _build_soft_cinema_shots(
+    *,
+    num_plates: int,
+    focal_shots: Sequence[FocalMacroShot],
+    total_duration_sec: float,
+    beat_times_sec: Sequence[float] = (),
+) -> list[dict[str, object]]:
+    """Build smooth slowedit1/slowmoedit2-style timeline: alternating wide hero & dedicated crisp macro cuts.
+
+    Every shot glides gently at 2.0-4.2%/sec in log-space zoom with zero rubber-band whip & zero bass jitter.
+    """
+    n_p = max(1, num_plates)
+    # Target ~1.5-2.0s per shot (opening hero slightly longer ~2.4s, closing hero ~2.3s), matching reference edits!
+    entries: list[dict[str, object]] = []
+
+    # Alternate: wide 0 -> macro 0 -> wide 1 -> macro 1 -> ... -> closing wide hero
+    ordered: list[tuple[str, int]] = []
+    if n_p == 1:
+        ordered = [("wide", 0), ("macro", 0), ("wide", 0)]
+    else:
+        for i in range(n_p):
+            ordered.append(("wide", i))
+            # Insert a dedicated crisp macro cut between wide shots (skip extra after last so outro lands cleanly on wide hero!)
+            if i < n_p - 1 and total_duration_sec >= 11.0:
+                ordered.append(("macro", i))
+        # Ensure we don't crowd super-short reels or 10+ photo batches
+        max_shots = max(n_p, int(round(total_duration_sec / 1.45)))
+        if len(ordered) > max_shots:
+            # Keep every wide plate first, then fill remaining slots evenly with macros
+            wides = [("wide", i) for i in range(n_p)]
+            extra_slots = max(0, max_shots - n_p)
+            macros = [("macro", i) for i in range(min(extra_slots, n_p))]
+            ordered = []
+            for i in range(n_p):
+                ordered.append(wides[i])
+                if i < len(macros):
+                    ordered.append(macros[i])
+
+    # Weighted durations: opening hero 1.35x, closing hero 1.35x, wide 1.05x, macro 0.90x
+    weights: list[float] = []
+    for idx_o, (mode, _) in enumerate(ordered):
+        if idx_o == 0 or idx_o == len(ordered) - 1:
+            weights.append(1.38)
+        elif mode == "wide":
+            weights.append(1.06)
+        else:
+            weights.append(0.90)
+    w_sum = sum(weights) or 1.0
+
+    raw_cuts: list[float] = [0.0]
+    acc = 0.0
+    for w in weights[:-1]:
+        acc += (w / w_sum) * total_duration_sec
+        raw_cuts.append(acc)
+    raw_cuts.append(total_duration_sec)
+
+    # Gently snap interior cuts toward nearest music beat (within +-0.22s) so cuts feel hypnotic & musical!
+    beats = [float(b) for b in beat_times_sec if 0.5 < b < total_duration_sec - 0.5]
+    snapped: list[float] = [0.0]
+    for c in raw_cuts[1:-1]:
+        best_c = c
+        if beats:
+            nearest = min(beats, key=lambda b: abs(b - c))
+            if abs(nearest - c) <= 0.22 and nearest - snapped[-1] >= 1.05:
+                best_c = nearest
+        snapped.append(max(snapped[-1] + 0.95, min(total_duration_sec - 0.95, best_c)))
+    snapped.append(total_duration_sec)
+
+    # Gentle glide patterns alternating push-in / drift-out + subtle micro-pan (zero violent zooming!)
+    pan_patterns = (
+        (0.49, 0.505, 0.51, 0.495),
+        (0.512, 0.50, 0.488, 0.50),
+        (0.50, 0.512, 0.50, 0.490),
+        (0.488, 0.495, 0.512, 0.505),
+    )
+    for idx_o, (mode, plate_idx) in enumerate(ordered):
+        t0 = snapped[idx_o]
+        t1 = snapped[idx_o + 1]
+        fs = focal_shots[plate_idx % len(focal_shots)] if focal_shots else FocalMacroShot()
+        push_in = (idx_o % 2 == 0)
+        z_a, z_b = (1.01, 1.075) if push_in else (1.075, 1.01)
+        if mode == "macro":
+            # Dedicated crisp macro plate already cropped cleanly around the detail -> gentle silky drift!
+            z_a, z_b = (1.015, 1.085) if not push_in else (1.085, 1.015)
+        fx0, fy0, fx1, fy1 = pan_patterns[idx_o % len(pan_patterns)]
+        # Opening shot gently pulls in/out centered cleanly; subtle breath transitions only on phrase shifts
+        if idx_o == 0:
+            trans_kind = "none"
+        elif idx_o % 3 == 0:
+            trans_kind = "velvet_dip"
+        else:
+            trans_kind = "clean_fade"
+        entries.append(
+            {
+                "t0": t0,
+                "t1": t1,
+                "kind": "soft_slowmo",
+                "params": {
+                    "mode": mode,
+                    "plate": plate_idx,
+                    "prev_idx": idx_o - 1,
+                    "fx0": fx0,
+                    "fy0": fy0,
+                    "zoom0": z_a,
+                    "fx1": fx1,
+                    "fy1": fy1,
+                    "zoom1": z_b,
+                    "part_name": ("full_stance" if mode == "wide" else fs.part_name),
+                    "trans_in": trans_kind,
+                    "title": "hero" if idx_o == 0 else ("outro" if idx_o == len(ordered) - 1 else ""),
+                },
+            }
+        )
+    return entries
 
 
 def detect_focal_macro_shots(
@@ -1321,18 +1469,13 @@ def render_soft_focus_dissolve(
     img_b: np.ndarray,
     progress: float,
 ) -> np.ndarray:
-    """Silky cinema cross-dissolve where outgoing softens and incoming blooms cleanly into focus."""
+    """Silky cinema cross-dissolve using continuous float Gaussian sigma (zero odd-kernel stepping lag)."""
     p = ease_in_out_cubic(progress)
-    k_a = int(round(p * 26.0)) | 1
-    k_b = int(round((1.0 - p) * 26.0)) | 1
-    soft_a = cv2.GaussianBlur(img_a, (k_a, k_a), 0) if k_a >= 3 else img_a
-    soft_b = cv2.GaussianBlur(img_b, (k_b, k_b), 0) if k_b >= 3 else img_b
-    out = cv2.addWeighted(soft_a, 1.0 - p, soft_b, p, 0.0)
-    # Whisper warm exposure breath at midpoint
-    breath = math.sin(p * math.pi) * 0.14
-    if breath > 0.01:
-        out = apply_flash(out, breath)
-    return out
+    sigma_a = p * 5.2
+    sigma_b = (1.0 - p) * 5.2
+    soft_a = cv2.GaussianBlur(img_a, (0, 0), sigmaX=sigma_a, sigmaY=sigma_a) if sigma_a > 0.25 else img_a
+    soft_b = cv2.GaussianBlur(img_b, (0, 0), sigmaX=sigma_b, sigmaY=sigma_b) if sigma_b > 0.25 else img_b
+    return cv2.addWeighted(soft_a, 1.0 - p, soft_b, p, 0.0)
 
 
 def render_light_leak_sweep(
@@ -1659,37 +1802,45 @@ def render_viral_car_edit(
     drop_t = analysis.drop_time_in_window_sec
     total_frames = int(round(dur * fps))
 
+    is_soft_mode = style == "soft_cinema_slowmo"
     # 2. Load & grade plates + macro crops + pre-blurred backgrounds (up to MAX_VIRAL_IMAGES = 15!)
     capped_imgs = imgs[:MAX_VIRAL_IMAGES]
     plates: list[np.ndarray] = []
-    for p in capped_imgs:
-        raw = load_cover_9_16(p, width=REEL_W, height=REEL_H, centering=(0.5, 0.52), zoom_margin=1.18)
-        plates.append(_apply_grade_mode(raw, grade_mode))
-
     macros: list[np.ndarray] = []
-    for idx_i, box in _auto_macro_crops_for_images(capped_imgs):
-        m_img = load_macro_crop_9_16(capped_imgs[idx_i % len(capped_imgs)], box_norm=box, width=REEL_W, height=REEL_H, zoom_margin=1.16)
-        macros.append(_apply_grade_mode(m_img, grade_mode))
+    base_1080: list[np.ndarray] = []
+    macro_1080: list[np.ndarray] = []
+    dark_blur_1080: list[np.ndarray] = []
+    cutout_indices: list[int] = [0]
+    cutouts: dict[int, np.ndarray] = {}
 
-    base_1080 = [transform_frame(pl, zoom=1.0) for pl in plates]
-    macro_1080 = [transform_frame(m, zoom=1.0) for m in macros]
-    # Pre-blur dark backgrounds ONCE (instead of 990 times inside the render loop!)
-    dark_blur_1080 = [
-        (cv2.GaussianBlur(b, (25, 25), 0).astype(np.float32) * 0.44).astype(np.uint8)
-        for b in base_1080
-    ]
+    if not is_soft_mode:
+        for p in capped_imgs:
+            raw = load_cover_9_16(p, width=REEL_W, height=REEL_H, centering=(0.5, 0.52), zoom_margin=1.18)
+            plates.append(_apply_grade_mode(raw, grade_mode))
 
-    # 3. Extract up to 3 clean transparent foreground subject cutouts via `rembg` (spread across batch)
-    logger.info("Extracting transparent subject cutouts with rembg...")
-    from rembg import new_session
+        for idx_i, box in _auto_macro_crops_for_images(capped_imgs):
+            m_img = load_macro_crop_9_16(capped_imgs[idx_i % len(capped_imgs)], box_norm=box, width=REEL_W, height=REEL_H, zoom_margin=1.16)
+            macros.append(_apply_grade_mode(m_img, grade_mode))
 
-    rembg_sess = new_session("u2net")
-    cutout_candidates = [0, len(base_1080) // 2, len(base_1080) - 1]
-    cutout_indices = list(dict.fromkeys(cutout_candidates))
-    cutouts: dict[int, np.ndarray] = {
-        ci: extract_subject_cutout_bgra(base_1080[ci], session=rembg_sess)
-        for ci in cutout_indices
-    }
+        base_1080 = [transform_frame(pl, zoom=1.0) for pl in plates]
+        macro_1080 = [transform_frame(m, zoom=1.0) for m in macros]
+        # Pre-blur dark backgrounds ONCE (instead of 990 times inside the render loop!)
+        dark_blur_1080 = [
+            (cv2.GaussianBlur(b, (25, 25), 0).astype(np.float32) * 0.44).astype(np.uint8)
+            for b in base_1080
+        ]
+
+        # 3. Extract up to 3 clean transparent foreground subject cutouts via `rembg` (spread across batch)
+        logger.info("Extracting transparent subject cutouts with rembg...")
+        from rembg import new_session
+
+        rembg_sess = new_session("u2net")
+        cutout_candidates = [0, len(base_1080) // 2, len(base_1080) - 1]
+        cutout_indices = list(dict.fromkeys(cutout_candidates))
+        cutouts = {
+            ci: extract_subject_cutout_bgra(base_1080[ci], session=rembg_sess)
+            for ci in cutout_indices
+        }
 
     font_candidates = [
         settings.assets_dir / "fonts" / "Oswald-Medium.ttf",
@@ -1755,8 +1906,8 @@ def render_viral_car_edit(
 
     choreo = _build_style_choreography(
         style=style,
-        num_plates=len(plates),
-        num_macros=len(macros),
+        num_plates=max(1, len(capped_imgs)),
+        num_macros=max(1, len(macros)),
         cutout_indices=cutout_indices,
         rng=rng,
     )
@@ -1850,48 +2001,96 @@ def render_viral_car_edit(
 
     intro_split_t = drop_t * 0.62
     intro_plate_idx = cutout_indices[0]
-    intro_bg_dark = (cv2.GaussianBlur(base_1080[intro_plate_idx], (15, 15), 0).astype(np.float32) * 0.58).astype(np.uint8)
-    cutout_intro = cutouts[intro_plate_idx]
-    cutout_drop_hero = cutouts[cutout_indices[-1]]
-    drop_bg_blur = dark_blur_1080[min(1, len(dark_blur_1080) - 1)]
-    is_soft_mode = style == "soft_cinema_slowmo"
+    intro_bg_dark: np.ndarray | None = None
+    cutout_intro: np.ndarray | None = None
+    cutout_drop_hero: np.ndarray | None = None
+    drop_bg_blur: np.ndarray | None = None
+    if not is_soft_mode:
+        intro_bg_dark = (cv2.GaussianBlur(base_1080[intro_plate_idx], (15, 15), 0).astype(np.float32) * 0.58).astype(np.uint8)
+        cutout_intro = cutouts[intro_plate_idx]
+        cutout_drop_hero = cutouts[cutout_indices[-1]]
+        drop_bg_blur = dark_blur_1080[min(1, len(dark_blur_1080) - 1)]
 
     if is_soft_mode:
-        # AI Vision pinpoint focal coordinates (headlight -> grille -> wheel -> taillight -> rear badge)
-        # so every shot performs a true luxury commercial MACRO ZOOM-OUT pullback!
+        # Build supersampled moody low-key plates (1.5x canvas -> silky INTER_CUBIC downsample, zero shimmer!)
+        soft_w, soft_h = int(round(REEL_W * 1.5)), int(round(REEL_H * 1.5))
         focal_shots = detect_focal_macro_shots(settings, capped_imgs)
-        n_show = len(plates)
-        scene_len = dur / float(max(1, n_show))
-        trans_cycle = ("light_leak", "soft_focus", "soft_zoom")
-        scenes = []
-        for idx_s in range(n_show):
-            t0 = idx_s * scene_len
-            t1 = dur if idx_s == n_show - 1 else (idx_s + 1) * scene_len
-            fs = focal_shots[idx_s % len(focal_shots)]
-            scenes.append(
-                {
-                    "t0": t0,
-                    "t1": t1,
-                    "kind": "soft_slowmo",
-                    "params": {
-                        "plate": idx_s,
-                        "prev_plate": (idx_s - 1) if idx_s > 0 else -1,
-                        "fx0": fs.fx0,
-                        "fy0": fs.fy0,
-                        "zoom0": fs.zoom0,
-                        "fx1": fs.fx1,
-                        "fy1": fs.fy1,
-                        "zoom1": fs.zoom1,
-                        "part_name": fs.part_name,
-                        "trans_in": trans_cycle[idx_s % len(trans_cycle)],
-                        "title": "hero" if idx_s == 0 else ("outro" if idx_s == n_show - 1 else ""),
-                    },
-                }
+        soft_wide_hi: list[np.ndarray] = []
+        soft_macro_hi: list[np.ndarray] = []
+        for idx_i, p in enumerate(capped_imgs):
+            raw_hi = load_cover_9_16(p, width=soft_w, height=soft_h, centering=(0.5, 0.52), zoom_margin=1.0)
+            graded_wide = grade_luxury_soft_cinema(raw_hi)
+            soft_wide_hi.append(graded_wide)
+
+            fs = focal_shots[idx_i % len(focal_shots)]
+            # Crop a crisp dedicated macro detail shot (like slowmoedit2.mp4's wheel / headlight / badge cuts!)
+            # Using zoom ~1.95-2.10x on supersampled canvas + gentle smooth cubic upsample (zero harsh unsharp shimmer!)
+            macro_z = max(1.85, min(2.20, float(fs.zoom0) * 0.84))
+            macro_hi = render_focal_ken_burns(
+                raw_hi,
+                fx=fs.fx0,
+                fy=fs.fy0,
+                zoom=macro_z,
+                out_w=soft_w,
+                out_h=soft_h,
+                smooth_cubic=True,
             )
-        logger.info(
-            "Soft Cinema macro pullbacks: %s",
-            " -> ".join(f"{s['params']['part_name']}({s['params']['zoom0']:.2f}x->1.04x)" for s in scenes),  # type: ignore[index]
+            soft_macro_hi.append(grade_luxury_soft_cinema(macro_hi))
+
+        scenes = _build_soft_cinema_shots(
+            num_plates=len(capped_imgs),
+            focal_shots=focal_shots,
+            total_duration_sec=dur,
+            beat_times_sec=analysis.beat_times_sec,
         )
+        # Render minimalist refined luxury title layers (small tracked sans, never garish/blocking!)
+        soft_hero_title = render_bold_title_layer(
+            title_main.upper(),
+            font_path=bold_font,
+            font_size=76,
+            color_rgb=(244, 242, 236),
+            stroke_rgb=(0, 0, 0),
+            stroke_width=0,
+            y_center_ratio=0.14,
+            letter_spacing=18,
+            subtitle=title_sub.upper(),
+            subtitle_size=28,
+            subtitle_color_rgb=(210, 206, 198),
+        )
+        soft_outro_title = render_bold_title_layer(
+            (outro_main or title_main).upper(),
+            font_path=bold_font,
+            font_size=68,
+            color_rgb=(244, 242, 236),
+            stroke_rgb=(0, 0, 0),
+            stroke_width=0,
+            y_center_ratio=0.84,
+            letter_spacing=16,
+            subtitle=outro_sub.upper(),
+            subtitle_size=24,
+            subtitle_color_rgb=(210, 206, 198),
+        )
+        logger.info(
+            "Soft Cinema smooth shots (%d): %s",
+            len(scenes),
+            " -> ".join(
+                f"{s['params']['mode']}:{s['params']['part_name']}({s['t1']-s['t0']:.2f}s)"  # type: ignore[index]
+                for s in scenes
+            ),
+        )
+
+    def _soft_shot_frame(sc_dict: dict[str, object], p_norm: float) -> np.ndarray:
+        pr_s = sc_dict["params"]  # type: ignore[assignment]
+        src_hi = soft_wide_hi if pr_s["mode"] == "wide" else soft_macro_hi
+        pl_hi = src_hi[int(pr_s["plate"]) % len(src_hi)]
+        p_cl = max(0.0, min(1.0, p_norm))
+        # Subtle cosine-blended constant velocity (88% linear + 12% gentle sine cushion): silky hypnotic drift!
+        e_vel = 0.88 * p_cl + 0.12 * (0.5 - 0.5 * math.cos(math.pi * p_cl))
+        fx_c = float(pr_s["fx0"]) + (float(pr_s["fx1"]) - float(pr_s["fx0"])) * e_vel
+        fy_c = float(pr_s["fy0"]) + (float(pr_s["fy1"]) - float(pr_s["fy0"])) * e_vel
+        # Log-space optical zoom -> mathematically uniform speed at every single frame, ZERO bass jitter!
+        z_c = _log_zoom(float(pr_s["zoom0"]), float(pr_s["zoom1"]), e_vel)
+        return render_focal_ken_burns(pl_hi, fx=fx_c, fy=fy_c, zoom=z_c, out_w=REEL_W, out_h=REEL_H, smooth_cubic=True)
 
     try:
         for f_idx in range(total_frames):
@@ -1912,55 +2111,50 @@ def render_viral_car_edit(
                 local_dur = max(0.2, t1 - t0)
                 prog = min(1.0, local_t / local_dur)
                 pr = sc["params"]  # type: ignore[assignment]
-                p_cur = int(pr["plate"]) % len(plates)
-                p_prev = int(pr["prev_plate"])
+                prev_idx = int(pr["prev_idx"])
 
-                # True luxury commercial deceleration curve: hold close on detail briefly -> silky zoom-out reveal!
-                e_slow = ease_in_out_cubic(min(1.0, prog / 0.88))
-                fx_c = float(pr["fx0"]) + (float(pr["fx1"]) - float(pr["fx0"])) * e_slow
-                fy_c = float(pr["fy0"]) + (float(pr["fy1"]) - float(pr["fy0"])) * e_slow
-                z_c = float(pr["zoom0"]) + (float(pr["zoom1"]) - float(pr["zoom0"])) * e_slow
-                # Whisper-soft breathing glow synced gently to music bass (zero harsh shake!)
-                cur_frame = render_focal_ken_burns(base_1080[p_cur], fx=fx_c, fy=fy_c, zoom=z_c + 0.008 * bass_lvl)
+                cur_frame = _soft_shot_frame(sc, prog)
 
-                trans_dur = min(0.75, local_dur * 0.26)
-                if p_prev >= 0 and local_t < trans_dur:
-                    tp = local_t / max(0.01, trans_dur)
-                    prev_pr = scenes[p_prev]["params"]  # type: ignore[assignment]
-                    prev_frame = render_focal_ken_burns(
-                        base_1080[p_prev % len(plates)],
-                        fx=float(prev_pr["fx1"]),
-                        fy=float(prev_pr["fy1"]),
-                        zoom=float(prev_pr["zoom1"]),
-                    )
-                    t_kind = str(pr["trans_in"])
-                    if t_kind == "light_leak":
-                        frame = render_light_leak_sweep(prev_frame, cur_frame, tp)
-                    elif t_kind == "soft_zoom":
-                        frame = render_soft_zoom_dissolve(prev_frame, cur_frame, tp)
+                # Razor-smooth short 0.14s (8-frame) velvet cross-fade or subtle dip — zero stepping blur or glare!
+                trans_dur = min(0.16, local_dur * 0.11)
+                t_kind = str(pr["trans_in"])
+                if prev_idx >= 0 and t_kind == "clean_fade" and local_t < trans_dur:
+                    tp = ease_in_out_cubic(local_t / max(0.01, trans_dur))
+                    prev_frame = _soft_shot_frame(scenes[prev_idx], 1.0)
+                    frame = cv2.addWeighted(prev_frame, 1.0 - tp, cur_frame, tp, 0.0)
+                elif prev_idx >= 0 and t_kind == "velvet_dip" and local_t < trans_dur * 1.1:
+                    # Subtle filmic exposure breath (dips softly to 0.72, never cheesy flash!)
+                    dp = local_t / max(0.01, trans_dur * 1.1)
+                    if dp < 0.45:
+                        prev_frame = _soft_shot_frame(scenes[prev_idx], 1.0)
+                        k_dim = 1.0 - 0.30 * (dp / 0.45)
+                        frame = (prev_frame.astype(np.float32) * k_dim).astype(np.uint8)
                     else:
-                        frame = render_soft_focus_dissolve(prev_frame, cur_frame, tp)
+                        k_dim = 0.70 + 0.30 * ((dp - 0.45) / 0.55)
+                        frame = (cur_frame.astype(np.float32) * k_dim).astype(np.uint8)
                 else:
                     frame = cur_frame
 
-                if not no_title and pr.get("title") == "hero" and prog > 0.35:
-                    # Wait until pullback reveals the open sky above the car!
-                    t_alpha = min(1.0, (prog - 0.35) / 0.24) * min(1.0, (1.0 - prog) / 0.14 if prog > 0.86 else 1.0)
+                if not no_title and pr.get("title") == "hero" and 0.14 < prog < 0.88:
+                    fade_in = min(1.0, (prog - 0.14) / 0.22)
+                    fade_out = min(1.0, (0.88 - prog) / 0.20)
                     frame = composite_bgra_onto_bgr(
-                        frame, hero_white_title, scale=1.0 + 0.02 * prog, opacity=t_alpha, shadow_alpha=0.0
+                        frame, soft_hero_title, scale=1.0, opacity=min(fade_in, fade_out) * 0.88, shadow_alpha=0.0
                     )
-                elif not no_title and pr.get("title") == "outro" and prog > 0.38:
-                    t_alpha = min(1.0, (prog - 0.38) / 0.24)
+                elif not no_title and pr.get("title") == "outro" and prog > 0.20:
+                    t_alpha = min(1.0, (prog - 0.20) / 0.24)
                     frame = composite_bgra_onto_bgr(
-                        frame, outro_word, scale=1.0 + 0.02 * prog, opacity=t_alpha, shadow_alpha=0.0
+                        frame, soft_outro_title, scale=1.0, opacity=t_alpha * 0.86, shadow_alpha=0.0
                     )
 
-                # Gentle fade-in first 18 frames (0.30s) and silky fade-out last 36 frames (0.60s)
-                if f_idx < 18:
-                    frame = (frame.astype(np.float32) * (f_idx / 18.0)).astype(np.uint8)
+                # Smooth cinema fade-in (0.45s = 27f) and long graceful fade-out to black (0.95s = 57f)
+                if f_idx < 27:
+                    g_in = ease_in_out_cubic(f_idx / 27.0)
+                    frame = (frame.astype(np.float32) * g_in).astype(np.uint8)
                 rem_frames = total_frames - 1 - f_idx
-                if rem_frames < 36:
-                    frame = (frame.astype(np.float32) * max(0.0, rem_frames / 36.0)).astype(np.uint8)
+                if rem_frames < 57:
+                    g_out = ease_in_out_cubic(max(0.0, rem_frames / 57.0))
+                    frame = (frame.astype(np.float32) * g_out).astype(np.uint8)
 
             elif t_sec < intro_split_t:
                 prog = t_sec / max(0.01, intro_split_t)
@@ -2114,7 +2308,7 @@ def render_viral_car_edit(
                 if rem_frames < 24:
                     frame = (frame.astype(np.float32) * max(0.0, rem_frames / 24.0)).astype(np.uint8)
 
-            frame = apply_vignette(frame, strength=0.30)
+            frame = apply_vignette(frame, strength=(0.22 if is_soft_mode else 0.30))
             proc.stdin.write(frame.tobytes())
     finally:
         try:

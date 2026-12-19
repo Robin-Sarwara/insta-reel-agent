@@ -284,3 +284,41 @@ def test_focal_ken_burns_and_macro_shot_fallback(tmp_path: Path) -> None:
     assert macro.shape == (1920, 1080, 3)
     # Macro zoom centered on headlight should show bright pixels right near the center of the frame
     assert int(macro[880:1040, 460:620].max()) == 255
+
+
+def test_smooth_soft_cinema_shots_log_zoom_and_moody_grade() -> None:
+    from insta_agent.viral_vfx import (
+        FocalMacroShot,
+        _build_soft_cinema_shots,
+        _log_zoom,
+        grade_luxury_soft_cinema,
+    )
+
+    # Log-space zoom moves at constant relative ratio per step
+    r1 = _log_zoom(1.0, 1.08, 0.25) / _log_zoom(1.0, 1.08, 0.0)
+    r2 = _log_zoom(1.0, 1.08, 0.75) / _log_zoom(1.0, 1.08, 0.50)
+    assert abs(r1 - r2) < 1e-6
+
+    shots = _build_soft_cinema_shots(
+        num_plates=5,
+        focal_shots=[FocalMacroShot(part_name=f"p{i}") for i in range(5)],
+        total_duration_sec=15.0,
+        beat_times_sec=[1.8, 3.6, 5.4, 7.2, 9.0, 10.8, 12.6],
+    )
+    # Alternating wide & dedicated crisp macro cuts (matching slowedit1/slowmoedit2 pacing!)
+    assert len(shots) >= 8
+    assert shots[0]["params"]["mode"] == "wide"
+    assert shots[-1]["params"]["mode"] == "wide"
+    assert any(s["params"]["mode"] == "macro" for s in shots)
+    # Every shot has gentle glacial zoom (no violent 2.4x whip zoom!)
+    for s in shots:
+        z0 = float(s["params"]["zoom0"])
+        z1 = float(s["params"]["zoom1"])
+        assert abs(z1 - z0) <= 0.10
+        assert float(s["t1"]) - float(s["t0"]) >= 0.90
+
+    bright = np.full((120, 80, 3), 150, dtype=np.uint8)
+    graded = grade_luxury_soft_cinema(bright)
+    assert graded.shape == bright.shape
+    # Moody low-key grade should be gently darker than bright source
+    assert float(graded.mean()) < float(bright.mean())
