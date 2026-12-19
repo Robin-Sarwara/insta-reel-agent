@@ -1185,6 +1185,137 @@ def render_x_mask_wipe(
 _LIGHT_LEAK_X: np.ndarray | None = None
 
 
+class FocalMacroShot(BaseModel):
+    """Normalized focal-point pullback / dolly pan camera move for soft cinema slow-mo edits."""
+
+    part_name: str = Field(default="detail", description="Target car/subject detail, e.g. headlight, wheel, grille_badge, taillight.")
+    fx0: float = Field(default=0.5, description="Start macro focus X (0..1).")
+    fy0: float = Field(default=0.64, description="Start macro focus Y (0..1).")
+    zoom0: float = Field(default=2.35, description="Start macro zoom (1.8..2.7).")
+    fx1: float = Field(default=0.5, description="End reveal focus X (0..1).")
+    fy1: float = Field(default=0.52, description="End reveal focus Y (0..1).")
+    zoom1: float = Field(default=1.04, description="End reveal zoom (1.0..1.18).")
+
+
+class FocalMacroPlan(BaseModel):
+    shots: list[FocalMacroShot] = Field(default_factory=list)
+
+
+def render_focal_ken_burns(
+    src_bgr: np.ndarray,
+    *,
+    fx: float,
+    fy: float,
+    zoom: float,
+    out_w: int = REEL_W,
+    out_h: int = REEL_H,
+) -> np.ndarray:
+    """Sub-pixel smooth optical macro zoom / dolly pan anchored cleanly on `(fx, fy)` with zero black borders."""
+    sh, sw = src_bgr.shape[:2]
+    z = max(1.0, float(zoom))
+    # Source scale matching cover fit * zoom
+    base_scale = max(out_w / float(sw), out_h / float(sh)) * z
+    # Half visible region in source pixels
+    half_w = (out_w * 0.5) / base_scale
+    half_h = (out_h * 0.5) / base_scale
+    # Clamp focus center cleanly inside image bounds so zero edge reflection ever shows!
+    cx = max(half_w, min(sw - half_w, float(fx) * sw))
+    cy = max(half_h, min(sh - half_h, float(fy) * sh))
+    mat = np.array(
+        [
+            [base_scale, 0.0, out_w * 0.5 - cx * base_scale],
+            [0.0, base_scale, out_h * 0.5 - cy * base_scale],
+        ],
+        dtype=np.float32,
+    )
+    return cv2.warpAffine(
+        src_bgr,
+        mat,
+        (out_w, out_h),
+        flags=cv2.INTER_LINEAR,
+        borderMode=cv2.BORDER_REFLECT_101,
+    )
+
+
+def detect_focal_macro_shots(
+    settings: Settings,
+    image_paths: Sequence[Path],
+    *,
+    mock: bool = False,
+) -> list[FocalMacroShot]:
+    """Use Gemini Vision to pinpoint headlights, badges, wheels & taillights for luxury zoom-out reveals."""
+    count = len(image_paths)
+    default_presets = [
+        FocalMacroShot(part_name="grille_badge", fx0=0.50, fy0=0.66, zoom0=2.45, fx1=0.50, fy1=0.50, zoom1=1.04),
+        FocalMacroShot(part_name="front_wheel", fx0=0.60, fy0=0.68, zoom0=2.35, fx1=0.50, fy1=0.50, zoom1=1.04),
+        FocalMacroShot(part_name="side_sweep", fx0=0.24, fy0=0.65, zoom0=2.30, fx1=0.50, fy1=0.50, zoom1=1.04),
+        FocalMacroShot(part_name="taillight", fx0=0.28, fy0=0.63, zoom0=2.35, fx1=0.50, fy1=0.50, zoom1=1.04),
+        FocalMacroShot(part_name="rear_badge", fx0=0.50, fy0=0.64, zoom0=2.45, fx1=0.50, fy1=0.50, zoom1=1.04),
+    ]
+    fallback = [default_presets[i % len(default_presets)] for i in range(count)]
+    if mock or not settings.has_gemini or count == 0:
+        return fallback
+
+    parts: list[object] = []
+    for idx, p in enumerate(image_paths[:10]):
+        try:
+            with Image.open(p) as im:
+                im = ImageOps.exif_transpose(im).convert("RGB")
+                im.thumbnail((512, 910), Image.Resampling.LANCZOS)
+                buf = BytesIO()
+                im.save(buf, format="JPEG", quality=82)
+            parts.append(f"Image index={idx} ({Path(p).name}):")
+            parts.append(types.Part.from_bytes(data=buf.getvalue(), mime_type="image/jpeg"))
+        except Exception:
+            return fallback
+
+    parts.append(
+        f"""
+You are a luxury automotive / commercial cinematographer directing a silky slow-mo MACRO ZOOM-OUT reel.
+Return EXACTLY {count} entries in `shots` (matching image index 0..{count - 1} in order).
+For each image, pinpoint the BEST visual detail on the main subject (headlight, winged badge/grille, forged wheel/rim, side roofline, or taillight/rear badge) to start a dramatic macro close-up pullback from:
+- `fx0`, `fy0`: exact normalized coordinates (0.0..1.0) directly ON that detail
+- `zoom0`: 2.25..2.55 for crisp macro opening
+- `fx1`, `fy1`: 0.50, 0.50 (full subject reveal)
+- `zoom1`: 1.03..1.06
+Return JSON matching `FocalMacroPlan`.
+"""
+    )
+    try:
+        client = genai.Client(api_key=settings.gemini_api_key)
+        res = client.models.generate_content(
+            model=settings.gemini_video_editor_model or "gemini-3.8-flash",
+            contents=parts,
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_schema=FocalMacroPlan,
+                temperature=0.1,
+            ),
+        )
+        plan = FocalMacroPlan.model_validate_json(res.text)
+        out: list[FocalMacroShot] = []
+        for i in range(count):
+            if i < len(plan.shots):
+                sh = plan.shots[i]
+                out.append(
+                    FocalMacroShot(
+                        part_name=sh.part_name,
+                        fx0=max(0.08, min(0.92, float(sh.fx0))),
+                        fy0=max(0.08, min(0.92, float(sh.fy0))),
+                        zoom0=max(1.85, min(2.75, float(sh.zoom0))),
+                        fx1=max(0.25, min(0.75, float(sh.fx1))),
+                        fy1=max(0.25, min(0.75, float(sh.fy1))),
+                        zoom1=max(1.01, min(1.18, float(sh.zoom1))),
+                    )
+                )
+            else:
+                out.append(fallback[i])
+        return out
+    except Exception as exc:
+        logger.warning("Focal macro detection failed (%s); using smart presets.", exc)
+        return fallback
+
+
 def render_soft_focus_dissolve(
     img_a: np.ndarray,
     img_b: np.ndarray,
@@ -1726,7 +1857,9 @@ def render_viral_car_edit(
     is_soft_mode = style == "soft_cinema_slowmo"
 
     if is_soft_mode:
-        # Build evenly spaced silky slow-mo scenes across the FULL reel duration (covering every photo!)
+        # AI Vision pinpoint focal coordinates (headlight -> grille -> wheel -> taillight -> rear badge)
+        # so every shot performs a true luxury commercial MACRO ZOOM-OUT pullback!
+        focal_shots = detect_focal_macro_shots(settings, capped_imgs)
         n_show = len(plates)
         scene_len = dur / float(max(1, n_show))
         trans_cycle = ("light_leak", "soft_focus", "soft_zoom")
@@ -1734,6 +1867,7 @@ def render_viral_car_edit(
         for idx_s in range(n_show):
             t0 = idx_s * scene_len
             t1 = dur if idx_s == n_show - 1 else (idx_s + 1) * scene_len
+            fs = focal_shots[idx_s % len(focal_shots)]
             scenes.append(
                 {
                     "t0": t0,
@@ -1742,14 +1876,22 @@ def render_viral_car_edit(
                     "params": {
                         "plate": idx_s,
                         "prev_plate": (idx_s - 1) if idx_s > 0 else -1,
-                        "zoom0": 1.00 if idx_s % 2 == 0 else 1.085,
-                        "zoom1": 1.085 if idx_s % 2 == 0 else 1.00,
-                        "pan_dir": -1.0 if idx_s % 2 == 0 else 1.0,
+                        "fx0": fs.fx0,
+                        "fy0": fs.fy0,
+                        "zoom0": fs.zoom0,
+                        "fx1": fs.fx1,
+                        "fy1": fs.fy1,
+                        "zoom1": fs.zoom1,
+                        "part_name": fs.part_name,
                         "trans_in": trans_cycle[idx_s % len(trans_cycle)],
                         "title": "hero" if idx_s == 0 else ("outro" if idx_s == n_show - 1 else ""),
                     },
                 }
             )
+        logger.info(
+            "Soft Cinema macro pullbacks: %s",
+            " -> ".join(f"{s['params']['part_name']}({s['params']['zoom0']:.2f}x->1.04x)" for s in scenes),  # type: ignore[index]
+        )
 
     try:
         for f_idx in range(total_frames):
@@ -1772,18 +1914,25 @@ def render_viral_car_edit(
                 pr = sc["params"]  # type: ignore[assignment]
                 p_cur = int(pr["plate"]) % len(plates)
                 p_prev = int(pr["prev_plate"])
-                e_slow = ease_in_out_cubic(prog)
-                z_cur = float(pr["zoom0"]) + (float(pr["zoom1"]) - float(pr["zoom0"])) * e_slow
-                dx_cur = float(pr["pan_dir"]) * 26.0 * (e_slow - 0.5)
-                # Whisper-soft breathing glow synced gently to sub-bass (zero harsh shake!)
-                cur_frame = transform_frame(plates[p_cur], zoom=z_cur + 0.012 * bass_lvl, dx=dx_cur)
 
-                trans_dur = min(0.88, local_dur * 0.34)
+                # True luxury commercial deceleration curve: hold close on detail briefly -> silky zoom-out reveal!
+                e_slow = ease_in_out_cubic(min(1.0, prog / 0.88))
+                fx_c = float(pr["fx0"]) + (float(pr["fx1"]) - float(pr["fx0"])) * e_slow
+                fy_c = float(pr["fy0"]) + (float(pr["fy1"]) - float(pr["fy0"])) * e_slow
+                z_c = float(pr["zoom0"]) + (float(pr["zoom1"]) - float(pr["zoom0"])) * e_slow
+                # Whisper-soft breathing glow synced gently to music bass (zero harsh shake!)
+                cur_frame = render_focal_ken_burns(base_1080[p_cur], fx=fx_c, fy=fy_c, zoom=z_c + 0.008 * bass_lvl)
+
+                trans_dur = min(0.75, local_dur * 0.26)
                 if p_prev >= 0 and local_t < trans_dur:
                     tp = local_t / max(0.01, trans_dur)
-                    prev_z = 1.085 if (p_prev % 2 == 0) else 1.00
-                    prev_dx = (-1.0 if p_prev % 2 == 0 else 1.0) * 13.0
-                    prev_frame = transform_frame(plates[p_prev % len(plates)], zoom=prev_z, dx=prev_dx)
+                    prev_pr = scenes[p_prev]["params"]  # type: ignore[assignment]
+                    prev_frame = render_focal_ken_burns(
+                        base_1080[p_prev % len(plates)],
+                        fx=float(prev_pr["fx1"]),
+                        fy=float(prev_pr["fy1"]),
+                        zoom=float(prev_pr["zoom1"]),
+                    )
                     t_kind = str(pr["trans_in"])
                     if t_kind == "light_leak":
                         frame = render_light_leak_sweep(prev_frame, cur_frame, tp)
@@ -1794,21 +1943,21 @@ def render_viral_car_edit(
                 else:
                     frame = cur_frame
 
-                if not no_title and pr.get("title") == "hero" and prog < 0.88:
-                    # Silky title fade-in / drift / fade-out
-                    t_alpha = min(1.0, prog / 0.20) * min(1.0, (0.88 - prog) / 0.18)
+                if not no_title and pr.get("title") == "hero" and prog > 0.35:
+                    # Wait until pullback reveals the open sky above the car!
+                    t_alpha = min(1.0, (prog - 0.35) / 0.24) * min(1.0, (1.0 - prog) / 0.14 if prog > 0.86 else 1.0)
                     frame = composite_bgra_onto_bgr(
-                        frame, hero_white_title, scale=1.0 + 0.025 * prog, opacity=t_alpha, shadow_alpha=0.0
+                        frame, hero_white_title, scale=1.0 + 0.02 * prog, opacity=t_alpha, shadow_alpha=0.0
                     )
-                elif not no_title and pr.get("title") == "outro" and prog > 0.16:
-                    t_alpha = min(1.0, (prog - 0.16) / 0.24)
+                elif not no_title and pr.get("title") == "outro" and prog > 0.38:
+                    t_alpha = min(1.0, (prog - 0.38) / 0.24)
                     frame = composite_bgra_onto_bgr(
                         frame, outro_word, scale=1.0 + 0.02 * prog, opacity=t_alpha, shadow_alpha=0.0
                     )
 
-                # Gentle fade-in first 20 frames (0.33s) and silky fade-out last 36 frames (0.60s)
-                if f_idx < 20:
-                    frame = (frame.astype(np.float32) * (f_idx / 20.0)).astype(np.uint8)
+                # Gentle fade-in first 18 frames (0.30s) and silky fade-out last 36 frames (0.60s)
+                if f_idx < 18:
+                    frame = (frame.astype(np.float32) * (f_idx / 18.0)).astype(np.uint8)
                 rem_frames = total_frames - 1 - f_idx
                 if rem_frames < 36:
                     frame = (frame.astype(np.float32) * max(0.0, rem_frames / 36.0)).astype(np.uint8)

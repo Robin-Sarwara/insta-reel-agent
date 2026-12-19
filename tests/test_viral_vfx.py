@@ -266,3 +266,21 @@ def test_soft_cinema_slowmo_transitions_and_choreography() -> None:
     )
     assert all(kind == "soft_slowmo" for _, kind, _ in seq)
     assert {int(p["plate"]) for _, _, p in seq} == set(range(5))
+
+
+def test_focal_ken_burns_and_macro_shot_fallback(tmp_path: Path) -> None:
+    from insta_agent.config import Settings
+    from insta_agent.viral_vfx import detect_focal_macro_shots, render_focal_ken_burns
+
+    s = Settings(gemini_api_key="", output_dir=tmp_path / "out", data_dir=tmp_path / "data")
+    shots = detect_focal_macro_shots(s, [Path(f"car_{i}.png") for i in range(5)], mock=True)
+    assert len(shots) == 5
+    assert all(sh.zoom0 >= 2.2 and sh.zoom1 <= 1.1 for sh in shots)
+
+    canvas = np.full((1920, 1080, 3), 70, dtype=np.uint8)
+    # Draw bright dot on headlight spot (0.25, 0.65)
+    canvas[int(1920 * 0.65) - 10 : int(1920 * 0.65) + 10, int(1080 * 0.25) - 10 : int(1080 * 0.25) + 10] = (255, 255, 255)
+    macro = render_focal_ken_burns(canvas, fx=0.25, fy=0.65, zoom=2.4)
+    assert macro.shape == (1920, 1080, 3)
+    # Macro zoom centered on headlight should show bright pixels right near the center of the frame
+    assert int(macro[880:1040, 460:620].max()) == 255
