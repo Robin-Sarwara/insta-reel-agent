@@ -92,6 +92,13 @@ from insta_agent.renderer import (
     verify_mp4,
 )
 from insta_agent.trends import build_daily_trend_brief
+from insta_agent.viral_vfx import (
+    VIRAL_STYLE_CHOICES,
+    ViralEditStyle,
+    analyze_music_drop_and_beats,
+    fetch_fresh_viral_music,
+    render_viral_car_edit,
+)
 from insta_agent.visuals import acquire_visual_asset
 
 logger = logging.getLogger(__name__)
@@ -2511,22 +2518,52 @@ class AudioMixAgent:
             )
 
         if custom_music_files and custom_music_files[0].exists():
+            m_path = custom_music_files[0]
+            m_start = 0.0
+            if not mock:
+                try:
+                    drop = analyze_music_drop_and_beats(
+                        m_path,
+                        ffmpeg_exe=resolve_ffmpeg_exe(settings),
+                        work_dir=work_dir / "_drop_align",
+                        target_duration_sec=max(8.0, total_duration_sec),
+                        buildup_sec=min(3.0, total_duration_sec * 0.25),
+                    )
+                    m_path = drop.sliced_audio_path
+                    m_start = 0.0
+                except Exception as exc:
+                    logger.debug("Drop alignment skipped for custom audio (%s): %s", m_path.name, exc)
             return PreparedAudioMix(
                 mode=spec.mode,
                 original_volume=spec.original_volume,
                 music_volume=spec.music_volume,
-                music_path=custom_music_files[0],
-                music_start_sec=0.0,
+                music_path=m_path,
+                music_start_sec=m_start,
                 music_title=custom_music_files[0].name,
             )
 
         if preselected_track is not None and preselected_track.local_path and Path(preselected_track.local_path).exists():
+            m_path = Path(preselected_track.local_path)
+            m_start = float(preselected_track.start_sec or 0.0)
+            if not mock and m_start <= 0.1:
+                try:
+                    drop = analyze_music_drop_and_beats(
+                        m_path,
+                        ffmpeg_exe=resolve_ffmpeg_exe(settings),
+                        work_dir=work_dir / "_drop_align",
+                        target_duration_sec=max(8.0, total_duration_sec),
+                        buildup_sec=min(3.0, total_duration_sec * 0.25),
+                    )
+                    m_path = drop.sliced_audio_path
+                    m_start = 0.0
+                except Exception as exc:
+                    logger.debug("Drop alignment skipped for preselected audio (%s): %s", m_path.name, exc)
             return PreparedAudioMix(
                 mode=spec.mode,
                 original_volume=spec.original_volume,
                 music_volume=spec.music_volume,
-                music_path=Path(preselected_track.local_path),
-                music_start_sec=float(preselected_track.start_sec or 0.0),
+                music_path=m_path,
+                music_start_sec=m_start,
                 music_title=preselected_track.title,
             )
 
@@ -3025,6 +3062,49 @@ def _align_segments_to_beats(
     return segments
 
 
+def _infer_viral_title_and_accent(
+    brief: VoiceEditBrief,
+    composition: VisualCompositionAnalysis,
+) -> tuple[str, str, tuple[int, int, int]]:
+    """Infer crisp uppercase viral title + subtitle + theme accent color from scene & prompt."""
+    hay = f"{brief.raw_transcript} {brief.normalized_instructions} {composition.scene_summary}".lower()
+    accent: tuple[int, int, int] = (235, 32, 42)
+    if any(w in hay for w in ("green", "lime", "verde", "emerald", "neon green")):
+        accent = (132, 235, 38)
+    elif any(w in hay for w in ("blue", "cyan", "ice", "electric blue")):
+        accent = (45, 175, 255)
+    elif any(w in hay for w in ("yellow", "gold", "giallo", "orange", "amber")):
+        accent = (250, 195, 25)
+    elif any(w in hay for w in ("purple", "violet", "magenta")):
+        accent = (185, 75, 255)
+
+    for kw, main_t, sub_t in (
+        ("aventador", "AVENTADOR", "SVJ"),
+        ("huracan", "HURACAN", "EVO"),
+        ("lamborghini", "LAMBORGHINI", "UNLEASHED"),
+        ("lambo", "LAMBORGHINI", "UNLEASHED"),
+        ("bmw m4", "BMW M4", "COMPETITION"),
+        ("bmw", "BMW M", "POWER"),
+        ("porsche", "PORSCHE", "GT3 RS"),
+        ("ferrari", "FERRARI", "PURE SPEED"),
+        ("supra", "SUPRA", "MK5"),
+        ("gt 650", "GT 650", "CAFE RACER"),
+        ("hunter", "HUNTER", "350"),
+        ("royal enfield", "ROYAL ENFIELD", "PURE RIDE"),
+        ("bike", "RIDE HARD", "PURE POWER"),
+        ("car", "SUPERCAR", "UNLEASHED"),
+    ):
+        if kw in hay:
+            return main_t, sub_t, accent
+
+    # Fallback to user's explicit overlay text if short
+    if brief.explicit_overlay_text:
+        words = brief.explicit_overlay_text[0].strip().upper().split()
+        if 1 <= len(words) <= 3:
+            return " ".join(words[:2]), (words[2] if len(words) > 2 else "VELOCITY"), accent
+    return "UNLEASHED", "PURE ENERGY", accent
+
+
 def run_editor_pipeline(
     settings: Settings,
     db: Database,
@@ -3033,6 +3113,7 @@ def run_editor_pipeline(
     voice_paths: Sequence[Path] | None = None,
     custom_music_paths: Sequence[Path] | None = None,
     text_instructions: Sequence[str] | None = None,
+    viral_style: ViralEditStyle | None = None,
     interactive_telegram: bool | None = None,
     intake_timeout_sec: int = 600,
     mock: bool = False,
@@ -3112,6 +3193,101 @@ def run_editor_pipeline(
             work_dir=tmp_dir,
             mock=mock,
         )
+
+        # Viral Edit Style Category Picker (60fps Bass-Flutter Cutout / Splits / Stomp / Cinema Strips vs Standard Edit)
+        selected_viral_style: ViralEditStyle | None = viral_style
+        if selected_viral_style is None and is_interactive:
+            prompt_lower = f"{brief.raw_transcript} {brief.normalized_instructions}".lower()
+            wants_viral_default = (
+                all(m.kind == "image" for m in probed_assets)
+                or any(
+                    k in prompt_lower
+                    for k in ("viral", "crazy", "insane", "bass", "phonk", "flutter", "cutout", "car edit", "bike edit", "split", "stomp")
+                )
+            )
+            style_options = [label for _, label in VIRAL_STYLE_CHOICES] + [
+                "✨ Standard Cinematic Edit (Timeline + Slow-Mo + Quotes)"
+            ]
+            st_act, st_val = request_telegram_creative_choice(
+                settings,
+                question="Choose your Edit Style Category (each run generates fresh non-repeating cuts & bass-synced music!):",
+                options=style_options,
+                default_index=(0 if wants_viral_default else len(VIRAL_STYLE_CHOICES)),
+                timeout_sec=min(intake_timeout_sec, 120),
+            )
+            if st_act == "cancel":
+                shutil.rmtree(edit_dir, ignore_errors=True)
+                return {"status": "CANCELLED", "cancelled": True, "stage": "style_category"}
+            if st_act in {"pick", "timeout"} and isinstance(st_val, int) and 0 <= st_val < len(VIRAL_STYLE_CHOICES):
+                selected_viral_style = VIRAL_STYLE_CHOICES[st_val][0]
+            elif st_act == "custom" and isinstance(st_val, str):
+                custom_low = st_val.lower()
+                for s_key, _ in VIRAL_STYLE_CHOICES:
+                    if s_key.replace("_", " ") in custom_low or s_key in custom_low:
+                        selected_viral_style = s_key
+                        break
+                if selected_viral_style is None and any(k in custom_low for k in ("viral", "crazy", "bass", "phonk", "cutout", "split")):
+                    selected_viral_style = "viral_mashup"
+
+        if selected_viral_style is not None:
+            # Resolve non-repeating high-energy drop music (user upload -> user requested song -> fresh pool track)
+            viral_audio_path: Path | None = music_files[0] if music_files else None
+            viral_music_title = viral_audio_path.stem if viral_audio_path else ""
+            viral_music_artist = ""
+            if viral_audio_path is None:
+                recent_audio_titles = [
+                    str(r.audio_id or "") for r in db.list_recent_reels(limit=10) if getattr(r, "audio_id", None)
+                ]
+                fetched = fetch_fresh_viral_music(
+                    tmp_dir / "_viral_music",
+                    requested_query=brief.requested_song_query,
+                    exclude_titles=recent_audio_titles,
+                )
+                if fetched is not None:
+                    viral_audio_path, viral_music_title, viral_music_artist = fetched
+            if viral_audio_path is not None and viral_audio_path.exists():
+                v_title, v_sub, v_accent = _infer_viral_title_and_accent(brief, composition)
+                v_dur = float(brief.target_duration_sec or 16.5)
+                v_dur = max(10.0, min(26.0, v_dur))
+                if settings.has_telegram and not mock:
+                    send_telegram_message(
+                        settings,
+                        f"🔥 Rendering 60fps Viral Edit [{selected_viral_style}]...\n"
+                        f"• Music: {viral_music_title}" + (f" — {viral_music_artist}" if viral_music_artist else "") + "\n"
+                        f"• Auto-syncing exact bass drop + pure bass-flutter + rembg 3D cutouts!",
+                    )
+                out_video = edit_dir / "edited_reel.mp4"
+                v_res = render_viral_car_edit(
+                    settings,
+                    image_paths=[p for _, p in media_files],
+                    audio_path=viral_audio_path,
+                    output_mp4=out_video,
+                    work_dir=tmp_dir,
+                    title_main=v_title,
+                    title_sub=v_sub,
+                    accent_rgb=v_accent,
+                    style=selected_viral_style,
+                    target_duration_sec=v_dur,
+                    buildup_sec=3.0,
+                    fps=60,
+                    bass_flutter=True,
+                )
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+                mp4_info = verify_mp4(out_video, settings)
+                v_res["mp4_info"] = mp4_info
+                v_res["music_title"] = viral_music_title
+                v_res["music_artist"] = viral_music_artist
+                meta_path = edit_dir / "edit_metadata.json"
+                meta_path.write_text(json.dumps(v_res, indent=2), encoding="utf-8")
+                if settings.has_telegram and not mock:
+                    tg_cap = (
+                        f"🔥 [60fps Viral VFX · {selected_viral_style}]\n"
+                        f"Music: {viral_music_title}" + (f" — {viral_music_artist}" if viral_music_artist else "")
+                        + f" (auto-sliced @{v_res['music_window_start_sec']}s, drop @{v_res['music_drop_in_reel_sec']}s · {v_res['bpm']} BPM)\n"
+                        f"Bass-flutter · {v_res['scenes_count']} dynamic cuts · {v_res['duration_sec']}s 60fps"
+                    )
+                    v_res["telegram_delivered"] = send_telegram_video(settings, out_video, caption=tg_cap)
+                return v_res
 
         # Subagent 1C: Full Video Watching & Autonomous Highlight/Transition Cutting
         video_report = VideoUnderstandingAgent.inspect_videos(

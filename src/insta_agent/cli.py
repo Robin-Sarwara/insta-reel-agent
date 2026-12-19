@@ -277,6 +277,12 @@ def _build_parser() -> argparse.ArgumentParser:
     p_edit.add_argument("--edit-url", default="", help="Existing invideo edit URL for post-edit music swap / captions")
     p_edit.add_argument("--no-resync", action="store_true", help="Keep original cut timings when swapping music on --edit-url")
     p_edit.add_argument("--prompt", default="", help="Text edit instructions")
+    p_edit.add_argument(
+        "--viral-style",
+        choices=["viral_mashup", "car_cutout_funk", "split_panel_velocity", "stomp_title_strobe", "cinema_strip_hype"],
+        default=None,
+        help="Render directly with the 60fps Viral VFX Bass-Flutter Engine in the chosen category",
+    )
     p_edit.add_argument("--engine", choices=["auto", "ffmpeg", "invideo"], default=None, help="Editor backend engine (defaults to EDITOR_ENGINE / invideo with automatic ffmpeg fallback)")
     p_edit.add_argument("--target-duration", type=float, default=20.0, help="Target Reel length in seconds for invideo mode")
     p_edit.add_argument("--title", default="", help="Project title for invideo mode")
@@ -629,7 +635,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         requested_engine = (args.engine or settings.editor_engine or "invideo").lower()
         has_edit_url = bool(str(args.edit_url or "").strip())
         explicit_invideo = (args.engine or "").lower() == "invideo" or has_edit_url
-        if args.mock and not explicit_invideo:
+        if args.viral_style:
+            engine = "ffmpeg"
+        elif args.mock and not explicit_invideo:
             engine = "ffmpeg"
         elif requested_engine in {"invideo", "auto"}:
             if explicit_invideo:
@@ -722,6 +730,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             voice_paths=[Path(p) for p in args.voice] if args.voice else None,
             custom_music_paths=[Path(p) for p in args.music_file] if args.music_file else None,
             text_instructions=([args.prompt] if str(args.prompt or "").strip() else None),
+            viral_style=args.viral_style,
             interactive_telegram=(False if args.no_telegram else None),
             intake_timeout_sec=int(args.timeout or 600),
             mock=bool(args.mock),

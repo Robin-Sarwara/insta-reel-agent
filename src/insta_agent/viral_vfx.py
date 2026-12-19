@@ -1,0 +1,1462 @@
+"""Studio-grade 60fps Viral VFX & Beat-Drop Engine.
+
+Mimics viral Instagram Reel edit styles across 5 distinct categories:
+- `viral_mashup`: All FX combined with randomized beat choreography & bass flutter
+- `car_cutout_funk`: Heavy `rembg` 3D floating subject cutout drops + rapid macro beat strobes
+- `split_panel_velocity`: 2-panel vertical splits, 2-strip horizontal splits & floating PiP velocity cards
+- `stomp_title_strobe`: Letter-by-letter bass-stomp 3D depth typography behind subject + RGB strobe
+- `cinema_strip_hype`: 3-bar horizontal cinema strips, X-mask geometric wipes & kinetic word flashes
+
+Every edit automatically detects the track's hardest sub-bass drop (skipping slow
+intro tunes), extracts exact kick/beat onsets, and drives real-time bass-reactive
+image flutter ("feeling the bass") at 60fps.
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+import random
+import subprocess
+import wave
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal, Sequence
+
+import cv2
+import httpx
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont, ImageOps
+from scipy.signal import butter, filtfilt, find_peaks
+
+from insta_agent.audio import search_deezer_audio, search_itunes_audio
+from insta_agent.config import Settings, resolve_ffmpeg_exe
+
+logger = logging.getLogger(__name__)
+
+ViralEditStyle = Literal[
+    "viral_mashup",
+    "car_cutout_funk",
+    "split_panel_velocity",
+    "stomp_title_strobe",
+    "cinema_strip_hype",
+]
+
+VIRAL_STYLE_CHOICES: list[tuple[ViralEditStyle, str]] = [
+    ("viral_mashup", "💥 Viral Mashup (60fps Cutout + Splits + Bass Flutter)"),
+    ("car_cutout_funk", "🔥 3D Cutout Funk Drop (rembg Drop-In + Macro Flashes)"),
+    ("split_panel_velocity", "⚡ Split-Panel Velocity (Vertical/Horizontal Splits + PiP)"),
+    ("stomp_title_strobe", "🎬 3D Stomp Depth & RGB Strobe (Text Behind Subject)"),
+    ("cinema_strip_hype", "🎞️ Cinema Strip & X-Mask Hype (3-Bar Reveals + Wipes)"),
+]
+
+# Diverse high-impact beat-drop track pool (rotated so the agent NEVER repeats the same song!)
+VIRAL_MUSIC_POOL: tuple[str, ...] = (
+    "NEXT! NCTS",
+    "FUNK NA MIRA Rezcaze",
+    "Dxrk RAVE",
+    "Hensonn Flare",
+    "Kerosene Crystal Castles",
+    "DVRST Close Eyes",
+    "Kordhell Live Another Day",
+    "MUPP Vendetta",
+    "Tokyo Drift Teriyaki Boyz",
+    "Memory Reboot VOJ",
+    "INTERWORLD METAMORPHOSIS",
+    "MoonDeity NEON BLADE",
+    "Hensonn Sahara",
+    "PlayaPhonk Phonky Town",
+)
+
+REEL_W = 1080
+REEL_H = 1920
+
+
+@dataclass(frozen=True)
+class BeatDropAnalysis:
+    """Exact drop-aligned music window, continuous sub-bass envelope, and beat/kick grid."""
+
+    source_audio_path: Path
+    sliced_audio_path: Path
+    source_duration_sec: float
+    window_start_sec: float
+    window_duration_sec: float
+    drop_time_in_window_sec: float
+    beat_times_sec: tuple[float, ...]
+    strong_beat_times_sec: tuple[float, ...]
+    bpm: float
+    bass_env_100hz: tuple[float, ...] = ()
+
+
+def _load_wav_mono(ffmpeg_exe: str, audio_path: Path, wav_path: Path, sr: int = 22050) -> tuple[np.ndarray, int]:
+    wav_path.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        [ffmpeg_exe, "-y", "-loglevel", "error", "-i", str(audio_path), "-ac", "1", "-ar", str(sr), str(wav_path)],
+        check=True,
+    )
+    with wave.open(str(wav_path), "rb") as wf:
+        rate = wf.getframerate()
+        samples = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
+    return samples, rate
+
+
+def _compute_subbass_envelope(samples: np.ndarray, sr: int, hop_sec: float = 0.01) -> tuple[np.ndarray, float]:
+    """Return smooth sub-bass (20-145 Hz) RMS envelope at 100 Hz frame rate."""
+    b, a = butter(4, 145.0 / (sr / 2.0), btype="low")
+    bass = filtfilt(b, a, samples)
+    hop = max(1, int(round(sr * hop_sec)))
+    win = max(hop, int(round(sr * 0.04)))
+    n_frames = max(1, (len(bass) - win) // hop)
+    sq = bass ** 2
+    csum = np.concatenate(([0.0], np.cumsum(sq, dtype=np.float64)))
+    starts = np.arange(n_frames) * hop
+    env = np.sqrt(np.maximum(0.0, (csum[starts + win] - csum[starts]) / float(win)))
+    return env.astype(np.float32), float(hop) / float(sr)
+
+
+def _compute_onset_strength(samples: np.ndarray, sr: int, hop_sec: float = 0.01) -> tuple[np.ndarray, float]:
+    """Combined sub-bass kick + mid/high percussive spectral-flux onset envelope."""
+    hop = max(1, int(round(sr * hop_sec)))
+    n_fft = 1024
+    if len(samples) < n_fft:
+        return np.zeros(1, dtype=np.float32), hop_sec
+
+    b_low, a_low = butter(4, 140.0 / (sr / 2.0), btype="low")
+    bass_sig = filtfilt(b_low, a_low, samples)
+    b_hi, a_hi = butter(4, [250.0 / (sr / 2.0), 4500.0 / (sr / 2.0)], btype="band")
+    perc_sig = filtfilt(b_hi, a_hi, samples)
+
+    n_frames = (len(samples) - n_fft) // hop
+    win_h = np.hanning(n_fft).astype(np.float32)
+    bass_e = np.empty(n_frames, dtype=np.float32)
+    perc_e = np.empty(n_frames, dtype=np.float32)
+    for i in range(n_frames):
+        s = i * hop
+        seg_b = bass_sig[s : s + n_fft] * win_h
+        seg_p = perc_sig[s : s + n_fft] * win_h
+        bass_e[i] = float(np.sqrt(np.mean(seg_b * seg_b)))
+        perc_e[i] = float(np.sqrt(np.mean(seg_p * seg_p)))
+
+    d_bass = np.maximum(0.0, np.diff(bass_e, prepend=bass_e[0]))
+    d_perc = np.maximum(0.0, np.diff(perc_e, prepend=perc_e[0]))
+    d_bass /= float(np.max(d_bass) + 1e-6)
+    d_perc /= float(np.max(d_perc) + 1e-6)
+    combined = 0.68 * d_bass + 0.32 * d_perc
+    return combined, float(hop) / float(sr)
+
+
+def analyze_music_drop_and_beats(
+    audio_path: Path,
+    *,
+    ffmpeg_exe: str,
+    work_dir: Path,
+    target_duration_sec: float = 16.5,
+    buildup_sec: float = 3.0,
+) -> BeatDropAnalysis:
+    """Find the hardest bass drop, slice starting `buildup_sec` before it, and extract exact beat timestamps."""
+    work_dir.mkdir(parents=True, exist_ok=True)
+    full_wav = work_dir / "_full_audio.wav"
+    samples, sr = _load_wav_mono(ffmpeg_exe, audio_path, full_wav, sr=22050)
+    total_dur = len(samples) / float(sr)
+    clip_dur = min(float(target_duration_sec), max(4.0, total_dur - 0.1))
+
+    bass_env, dt = _compute_subbass_envelope(samples, sr, hop_sec=0.01)
+    pre_n = int(round(2.0 / dt))
+    post_n = int(round(3.5 / dt))
+    best_drop_sec = min(buildup_sec, total_dur * 0.25)
+    best_score = -1.0
+
+    min_drop_t = max(1.0, buildup_sec * 0.5)
+    max_drop_t = max(min_drop_t + 0.5, total_dur - max(6.0, clip_dur - buildup_sec - 1.5))
+
+    step = max(1, int(round(0.05 / dt)))
+    for idx in range(int(round(min_drop_t / dt)), min(len(bass_env) - post_n, int(round(max_drop_t / dt))), step):
+        pre_mean = float(np.mean(bass_env[max(0, idx - pre_n) : idx]))
+        post_mean = float(np.mean(bass_env[idx : min(len(bass_env), idx + post_n)]))
+        jump = post_mean - pre_mean
+        sustained = float(np.mean(bass_env[idx : min(len(bass_env), idx + int(round((clip_dur - buildup_sec) / dt)))]))
+        score = jump * 1.65 + sustained * 0.95
+        if score > best_score:
+            best_score = score
+            best_drop_sec = idx * dt
+
+    onset_full, odt = _compute_onset_strength(samples, sr, hop_sec=0.01)
+    lo_i = max(0, int(round((best_drop_sec - 0.35) / odt)))
+    hi_i = min(len(onset_full) - 1, int(round((best_drop_sec + 0.35) / odt)))
+    if hi_i > lo_i:
+        refined_idx = lo_i + int(np.argmax(onset_full[lo_i : hi_i + 1]))
+        best_drop_sec = refined_idx * odt
+
+    window_start = max(0.0, best_drop_sec - buildup_sec)
+    if window_start + clip_dur > total_dur:
+        window_start = max(0.0, total_dur - clip_dur)
+    drop_in_window = max(0.5, best_drop_sec - window_start)
+
+    sliced_audio = work_dir / f"{audio_path.stem}_drop_slice.m4a"
+    fade_out_start = max(0.5, clip_dur - 0.9)
+    subprocess.run(
+        [
+            ffmpeg_exe,
+            "-y",
+            "-loglevel",
+            "error",
+            "-ss",
+            f"{window_start:.3f}",
+            "-t",
+            f"{clip_dur:.3f}",
+            "-i",
+            str(audio_path),
+            "-af",
+            f"afade=t=in:st=0:d=0.12,afade=t=out:st={fade_out_start:.3f}:d=0.90",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            str(sliced_audio),
+        ],
+        check=True,
+    )
+
+    slice_wav = work_dir / "_slice_audio.wav"
+    s_samples, s_sr = _load_wav_mono(ffmpeg_exe, sliced_audio, slice_wav, sr=22050)
+    onset_env, s_dt = _compute_onset_strength(s_samples, s_sr, hop_sec=0.01)
+    slice_bass_env, _ = _compute_subbass_envelope(s_samples, s_sr, hop_sec=0.01)
+    bass_peak = float(np.percentile(slice_bass_env, 98)) if slice_bass_env.size else 1.0
+    norm_bass = np.clip(slice_bass_env / max(1e-5, bass_peak), 0.0, 1.25)
+
+    drop_frame = int(round(drop_in_window / s_dt))
+    post_onset = onset_env[min(len(onset_env) - 1, drop_frame) :]
+    bpm = 128.0
+    if len(post_onset) > 200:
+        ac = np.correlate(post_onset - np.mean(post_onset), post_onset - np.mean(post_onset), mode="full")
+        ac = ac[len(ac) // 2 :]
+        min_lag = int(round((60.0 / 168.0) / s_dt))
+        max_lag = min(len(ac) - 1, int(round((60.0 / 92.0) / s_dt)))
+        if max_lag > min_lag:
+            best_lag = min_lag + int(np.argmax(ac[min_lag : max_lag + 1]))
+            bpm = round(60.0 / (best_lag * s_dt), 1)
+
+    beat_period = 60.0 / max(90.0, min(170.0, bpm))
+    min_dist = max(12, int(round(beat_period * 0.62 / s_dt)))
+    peaks, _ = find_peaks(onset_env, distance=min_dist, prominence=0.12, height=0.18)
+    raw_beats = [round(float(p * s_dt), 3) for p in peaks]
+
+    beats: list[float] = []
+    t_cursor = drop_in_window
+    while t_cursor - beat_period >= 0.25:
+        t_cursor -= beat_period
+        near = [rb for rb in raw_beats if abs(rb - t_cursor) <= 0.065]
+        beats.append(round(near[0] if near else t_cursor, 3))
+    beats.sort()
+    beats.append(round(drop_in_window, 3))
+    t_cursor = drop_in_window
+    while t_cursor + beat_period <= clip_dur - 0.15:
+        t_cursor += beat_period
+        near = [rb for rb in raw_beats if abs(rb - t_cursor) <= 0.075]
+        snapped = near[0] if near else t_cursor
+        beats.append(round(snapped, 3))
+        t_cursor = 0.65 * t_cursor + 0.35 * snapped
+
+    strong: list[float] = [round(drop_in_window, 3)]
+    for bt in beats:
+        if bt <= drop_in_window + 0.05:
+            continue
+        idx_b = min(len(onset_env) - 1, int(round(bt / s_dt)))
+        lo = max(0, idx_b - 3)
+        hi = min(len(onset_env), idx_b + 4)
+        if float(np.max(onset_env[lo:hi])) >= 0.34:
+            strong.append(bt)
+
+    logger.info(
+        "BeatDropAnalysis: window=%.2fs..%.2fs | drop@%.2fs | bpm=%.1f | beats=%d | strong=%d",
+        window_start,
+        window_start + clip_dur,
+        drop_in_window,
+        bpm,
+        len(beats),
+        len(strong),
+    )
+    return BeatDropAnalysis(
+        source_audio_path=audio_path,
+        sliced_audio_path=sliced_audio,
+        source_duration_sec=round(total_dur, 3),
+        window_start_sec=round(window_start, 3),
+        window_duration_sec=round(clip_dur, 3),
+        drop_time_in_window_sec=round(drop_in_window, 3),
+        beat_times_sec=tuple(beats),
+        strong_beat_times_sec=tuple(strong),
+        bpm=bpm,
+        bass_env_100hz=tuple(round(float(x), 4) for x in norm_bass),
+    )
+
+
+def fetch_fresh_viral_music(
+    work_dir: Path,
+    *,
+    requested_query: str = "",
+    exclude_titles: Sequence[str] = (),
+    seed: int | None = None,
+) -> tuple[Path, str, str] | None:
+    """Download a fresh, non-repeating beat-drop track preview via iTunes/Deezer."""
+    work_dir.mkdir(parents=True, exist_ok=True)
+    excluded = {t.strip().lower() for t in exclude_titles if t and t.strip()}
+    rng = random.Random(seed)
+
+    queries: list[str] = []
+    if requested_query.strip():
+        queries.append(requested_query.strip())
+    pool = list(VIRAL_MUSIC_POOL)
+    rng.shuffle(pool)
+    for q in pool:
+        if q.lower() not in {x.lower() for x in queries}:
+            queries.append(q)
+
+    with httpx.Client(timeout=25.0, follow_redirects=True) as client:
+        for q in queries[:8]:
+            candidates = search_itunes_audio(q, limit=4) + search_deezer_audio(q, limit=3)
+            for track in candidates:
+                title_key = (track.title or "").strip().lower()
+                if not requested_query.strip() and any(ex in title_key for ex in excluded):
+                    continue
+                dl_url = str(track.download_url or "").strip()
+                if not dl_url:
+                    continue
+                try:
+                    resp = client.get(dl_url)
+                    if resp.status_code != 200 or len(resp.content) < 50_000:
+                        continue
+                    ct = (resp.headers.get("content-type") or "").lower()
+                    if "text/html" in ct:
+                        continue
+                    ext = ".mp3" if ("mpeg" in ct or dl_url.lower().endswith(".mp3")) else ".m4a"
+                    safe_name = "".join(c if c.isalnum() else "_" for c in (track.title or "track"))[:36].strip("_") or "track"
+                    dest = work_dir / f"{safe_name}{ext}"
+                    dest.write_bytes(resp.content)
+                    return dest, (track.title or q), (track.artist or "")
+                except Exception as exc:
+                    logger.debug("Viral music fetch failed for %s: %s", q, exc)
+                    continue
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Easing curves (CapCut Flow-2 / After Effects velocity graphs)
+# ---------------------------------------------------------------------------
+
+
+def ease_out_expo(t: float) -> float:
+    t = max(0.0, min(1.0, t))
+    return 1.0 if t >= 1.0 else 1.0 - (2.0 ** (-10.0 * t))
+
+
+def ease_in_out_cubic(t: float) -> float:
+    t = max(0.0, min(1.0, t))
+    return 4 * t * t * t if t < 0.5 else 1 - ((-2 * t + 2) ** 3) / 2
+
+
+def ease_flow2(t: float) -> float:
+    """Fast explosive entry -> silky deceleration (CapCut 'Flow 2' graph)."""
+    t = max(0.0, min(1.0, t))
+    return 1.0 - (1.0 - t) ** 4.2
+
+
+def ease_snap_overshoot(t: float) -> float:
+    """Elastic punch-in overshoot used on cutout slams and card pops."""
+    t = max(0.0, min(1.0, t))
+    c1 = 1.45
+    c3 = c1 + 1.0
+    return 1.0 + c3 * ((t - 1.0) ** 3) + c1 * ((t - 1.0) ** 2)
+
+
+# ---------------------------------------------------------------------------
+# Image/video prep, rembg subject cutout, & 60fps VFX primitives
+# ---------------------------------------------------------------------------
+
+
+def extract_frames_from_videos(
+    ffmpeg_exe: str,
+    video_paths: Sequence[Path],
+    work_dir: Path,
+    *,
+    frames_per_video: int = 3,
+) -> list[Path]:
+    """Extract sharp evenly-spaced high-res still frames from uploaded videos for viral VFX mixing."""
+    out_dir = work_dir / "_extracted_video_frames"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    extracted: list[Path] = []
+    for vi, vp in enumerate(video_paths):
+        # Probe duration quickly via ffmpeg stderr
+        probe = subprocess.run([ffmpeg_exe, "-i", str(vp)], capture_output=True, text=True)
+        dur = 8.0
+        for line in (probe.stderr or "").splitlines():
+            if "Duration:" in line:
+                try:
+                    raw_t = line.split("Duration:")[1].split(",")[0].strip()
+                    hh, mm, ss = raw_t.split(":")
+                    dur = max(1.0, int(hh) * 3600 + int(mm) * 60 + float(ss))
+                except Exception:
+                    pass
+                break
+        n = max(1, frames_per_video)
+        for fi in range(n):
+            ts = dur * (0.18 + 0.64 * (fi / max(1, n - 1))) if n > 1 else dur * 0.45
+            dest = out_dir / f"vid{vi:02d}_f{fi:02d}.jpg"
+            res = subprocess.run(
+                [ffmpeg_exe, "-y", "-loglevel", "error", "-ss", f"{ts:.2f}", "-i", str(vp), "-frames:v", "1", "-q:v", "2", str(dest)],
+                capture_output=True,
+                text=True,
+            )
+            if res.returncode == 0 and dest.exists() and dest.stat().st_size > 5000:
+                extracted.append(dest)
+    return extracted
+
+
+def load_cover_9_16(
+    path: Path,
+    *,
+    width: int = REEL_W,
+    height: int = REEL_H,
+    centering: tuple[float, float] = (0.5, 0.5),
+    zoom_margin: float = 1.0,
+) -> np.ndarray:
+    """Load an image as BGR uint8 cleanly fitted to (width*margin, height*margin)."""
+    tw = int(round(width * zoom_margin))
+    th = int(round(height * zoom_margin))
+    with Image.open(path) as im:
+        im = ImageOps.exif_transpose(im).convert("RGB")
+        fitted = ImageOps.fit(im, (tw, th), method=Image.Resampling.LANCZOS, centering=centering)
+    return cv2.cvtColor(np.array(fitted, dtype=np.uint8), cv2.COLOR_RGB2BGR)
+
+
+def load_macro_crop_9_16(
+    path: Path,
+    *,
+    box_norm: tuple[float, float, float, float],
+    width: int = REEL_W,
+    height: int = REEL_H,
+    zoom_margin: float = 1.0,
+) -> np.ndarray:
+    """Crop a high-res normalized region (x0, y0, x1, y1) and fit cleanly to 9:16 BGR."""
+    tw = int(round(width * zoom_margin))
+    th = int(round(height * zoom_margin))
+    with Image.open(path) as im:
+        im = ImageOps.exif_transpose(im).convert("RGB")
+        w, h = im.size
+        x0 = int(round(max(0.0, min(0.95, box_norm[0])) * w))
+        y0 = int(round(max(0.0, min(0.95, box_norm[1])) * h))
+        x1 = int(round(max(box_norm[0] + 0.05, min(1.0, box_norm[2])) * w))
+        y1 = int(round(max(box_norm[1] + 0.05, min(1.0, box_norm[3])) * h))
+        crop = im.crop((x0, y0, x1, y1))
+        fitted = ImageOps.fit(crop, (tw, th), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))
+    return cv2.cvtColor(np.array(fitted, dtype=np.uint8), cv2.COLOR_RGB2BGR)
+
+
+def extract_subject_cutout_bgra(
+    bgr_frame: np.ndarray,
+    *,
+    session: object | None = None,
+) -> np.ndarray:
+    """Use `rembg` to extract a clean transparent BGRA foreground subject cutout."""
+    from rembg import remove
+
+    rgb = cv2.cvtColor(bgr_frame, cv2.COLOR_BGR2RGB)
+    pil_in = Image.fromarray(rgb)
+    pil_out = remove(pil_in, session=session) if session is not None else remove(pil_in)
+    rgba = np.array(pil_out.convert("RGBA"), dtype=np.uint8)
+    alpha = rgba[:, :, 3]
+    alpha = cv2.GaussianBlur(alpha, (3, 3), 0.7)
+    alpha = np.where(alpha < 18, 0, alpha).astype(np.uint8)
+    bgra = cv2.cvtColor(rgba[:, :, :3], cv2.COLOR_RGB2BGR)
+    return np.dstack([bgra, alpha])
+
+
+def grade_aggressive_auto(bgr: np.ndarray) -> np.ndarray:
+    """Rich dark-cinema automotive/street grade: crisp highlights, cool deep shadows, punchy vibrance."""
+    arr = bgr.astype(np.float32) / 255.0
+    arr = np.clip(arr + 0.22 * (arr * (1.0 - arr) * (2.0 * arr - 1.0)) * 2.3, 0.0, 1.0)
+    luma = (0.114 * arr[:, :, 0] + 0.587 * arr[:, :, 1] + 0.299 * arr[:, :, 2])[:, :, None]
+    sh = np.power(1.0 - luma, 1.7)
+    arr[:, :, 0] = np.clip(arr[:, :, 0] + sh[:, :, 0] * 0.028, 0.0, 1.0)
+    arr = np.clip(luma + (arr - luma) * 1.14, 0.0, 1.0)
+    out = np.clip(arr * 255.0, 0, 255).astype(np.uint8)
+    blur = cv2.GaussianBlur(out, (0, 0), 1.3)
+    return cv2.addWeighted(out, 1.20, blur, -0.20, 0)
+
+
+_VIGNETTE_CACHE: dict[tuple[int, int, float], np.ndarray] = {}
+
+
+def apply_vignette(bgr: np.ndarray, strength: float = 0.30) -> np.ndarray:
+    h, w = bgr.shape[:2]
+    key = (w, h, round(strength, 2))
+    blended = _VIGNETTE_CACHE.get(key)
+    if blended is None:
+        yy, xx = np.ogrid[:h, :w]
+        ny = (yy - h * 0.5) / (h * 0.55)
+        nx = (xx - w * 0.5) / (w * 0.55)
+        r2 = nx * nx + ny * ny
+        mask = np.clip(1.0 - np.maximum(0.0, r2 - 0.35) * 0.55, 0.35, 1.0).astype(np.float32)[:, :, None]
+        blended = (1.0 - (1.0 - mask) * strength).astype(np.float32)
+        _VIGNETTE_CACHE[key] = blended
+    return np.clip(bgr.astype(np.float32) * blended, 0, 255).astype(np.uint8)
+
+
+def transform_frame(
+    src_bgr: np.ndarray,
+    *,
+    out_w: int = REEL_W,
+    out_h: int = REEL_H,
+    zoom: float = 1.0,
+    dx: float = 0.0,
+    dy: float = 0.0,
+    angle_deg: float = 0.0,
+) -> np.ndarray:
+    """Smooth affine zoom/pan/rotate camera transform with edge replication (never black borders)."""
+    sh, sw = src_bgr.shape[:2]
+    cx, cy = sw * 0.5, sh * 0.5
+    base_scale = max(out_w / float(sw), out_h / float(sh)) * max(0.2, zoom)
+    mat = cv2.getRotationMatrix2D((cx, cy), angle_deg, base_scale)
+    mat[0, 2] += (out_w * 0.5 - cx) + dx
+    mat[1, 2] += (out_h * 0.5 - cy) + dy
+    return cv2.warpAffine(
+        src_bgr,
+        mat,
+        (out_w, out_h),
+        flags=cv2.INTER_LINEAR,
+        borderMode=cv2.BORDER_REFLECT_101,
+    )
+
+
+def apply_directional_blur(bgr: np.ndarray, amount: float, axis: Literal["x", "y"] = "x") -> np.ndarray:
+    """Fast 1D directional whip-pan motion blur."""
+    k = int(round(amount))
+    if k < 3:
+        return bgr
+    if k % 2 == 0:
+        k += 1
+    k = min(k, 41)
+    kernel = np.zeros((k, k), dtype=np.float32)
+    if axis == "x":
+        kernel[k // 2, :] = 1.0 / k
+    else:
+        kernel[:, k // 2] = 1.0 / k
+    return cv2.filter2D(bgr, -1, kernel)
+
+
+def apply_rgb_split(bgr: np.ndarray, shift_px: int) -> np.ndarray:
+    """Chromatic aberration RGB split synced to bass hits."""
+    s = int(round(shift_px))
+    if s <= 0:
+        return bgr
+    out = bgr.copy()
+    out[:, s:, 2] = bgr[:, :-s, 2]
+    out[:, :-s, 0] = bgr[:, s:, 0]
+    return out
+
+
+def apply_flash(bgr: np.ndarray, intensity: float) -> np.ndarray:
+    """Clean exposure flash / bloom punch (intensity 0..1)."""
+    if intensity <= 0.005:
+        return bgr
+    alpha = min(0.88, max(0.0, intensity))
+    return np.clip(bgr.astype(np.float32) * (1.0 - alpha) + 255.0 * alpha, 0, 255).astype(np.uint8)
+
+
+def apply_bass_flutter(
+    bgr: np.ndarray,
+    *,
+    bass_level: float,
+    beat_imp: float,
+    frame_idx: int,
+) -> np.ndarray:
+    """Pure image flutter 'feeling the bass': micro-vibration, elastic sub-bass breathe, & impact RGB pulse."""
+    energy = max(0.0, min(1.3, 0.55 * bass_level + 0.75 * beat_imp))
+    if energy < 0.22:
+        return bgr
+    # High-frequency alternating camera flutter + elastic bass zoom pulse
+    pulse = max(0.0, energy - 0.20)
+    zoom_bump = 1.0 + 0.048 * pulse + 0.022 * beat_imp
+    # Rapid alternating directional micro-flutter (changes sign every 2 frames @ 60fps = crisp 15Hz bass shake!)
+    osc_x = math.sin(frame_idx * 1.85) + 0.5 * math.cos(frame_idx * 3.1)
+    osc_y = math.cos(frame_idx * 2.15)
+    dx = osc_x * 9.5 * pulse * (0.4 + 0.6 * beat_imp)
+    dy = osc_y * 7.5 * pulse * (0.4 + 0.6 * beat_imp)
+    ang = math.sin(frame_idx * 1.45) * 0.95 * pulse * beat_imp
+    out = transform_frame(bgr, zoom=zoom_bump, dx=dx, dy=dy, angle_deg=ang)
+    # Subtle brightness throb & RGB split on heavy bass peaks
+    if beat_imp > 0.45:
+        out = apply_flash(out, 0.14 * (beat_imp - 0.40))
+    rgb_px = int(round(10.0 * max(0.0, pulse - 0.30) * (0.45 + 0.55 * beat_imp)))
+    if rgb_px >= 2:
+        out = apply_rgb_split(out, rgb_px)
+    return out
+
+
+def composite_bgra_onto_bgr(
+    bg_bgr: np.ndarray,
+    fg_bgra: np.ndarray,
+    *,
+    scale: float = 1.0,
+    dx: float = 0.0,
+    dy: float = 0.0,
+    angle_deg: float = 0.0,
+    opacity: float = 1.0,
+    shadow_offset: tuple[int, int] = (0, 24),
+    shadow_alpha: float = 0.45,
+) -> np.ndarray:
+    """Fast composite of scaled/shifted BGRA cutout with 4x-downsampled soft drop shadow onto `bg_bgr`."""
+    h, w = bg_bgr.shape[:2]
+    sh, sw = fg_bgra.shape[:2]
+    cx, cy = sw * 0.5, sh * 0.5
+    mat = cv2.getRotationMatrix2D((cx, cy), angle_deg, max(0.05, scale))
+    mat[0, 2] += (w * 0.5 - cx) + dx
+    mat[1, 2] += (h * 0.5 - cy) + dy
+    warped = cv2.warpAffine(
+        fg_bgra,
+        mat,
+        (w, h),
+        flags=cv2.INTER_LINEAR,
+        borderMode=cv2.BORDER_CONSTANT,
+        borderValue=(0, 0, 0, 0),
+    )
+    a = (warped[:, :, 3].astype(np.float32) * (max(0.0, min(1.0, opacity)) / 255.0))
+    out = bg_bgr.astype(np.float32)
+
+    if shadow_alpha > 0.01:
+        sx, sy = shadow_offset
+        # Fast 4x downsampled Gaussian shadow (visually identical, 5x faster at 60fps!)
+        small_w, small_h = max(16, w // 4), max(16, h // 4)
+        a_small = cv2.resize(a, (small_w, small_h), interpolation=cv2.INTER_AREA)
+        sh_m = np.float32([[1, 0, sx / 4.0], [0, 1, sy / 4.0]])
+        sh_small = cv2.warpAffine(a_small, sh_m, (small_w, small_h), borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+        sh_small = cv2.GaussianBlur(sh_small, (9, 9), 3.0) * shadow_alpha
+        sh_a = cv2.resize(sh_small, (w, h), interpolation=cv2.INTER_LINEAR)
+        out *= 1.0 - sh_a[:, :, None]
+
+    fg_rgb = warped[:, :, :3].astype(np.float32)
+    out = out * (1.0 - a[:, :, None]) + fg_rgb * a[:, :, None]
+    return np.clip(out, 0, 255).astype(np.uint8)
+
+
+def render_bold_title_layer(
+    text: str,
+    *,
+    font_path: Path,
+    font_size: int = 160,
+    color_rgb: tuple[int, int, int] = (230, 28, 36),
+    stroke_rgb: tuple[int, int, int] = (0, 0, 0),
+    stroke_width: int = 0,
+    y_center_ratio: float = 0.34,
+    letter_spacing: int = 6,
+    subtitle: str = "",
+    subtitle_size: int = 54,
+    subtitle_color_rgb: tuple[int, int, int] = (255, 255, 255),
+) -> np.ndarray:
+    """Render an RGBA (returned as BGRA) crisp bold typography layer for 3D depth or stomp intros."""
+    canvas = Image.new("RGBA", (REEL_W, REEL_H), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(canvas)
+    try:
+        font = ImageFont.truetype(str(font_path), font_size)
+    except OSError:
+        font = ImageFont.load_default()
+
+    chars = list(text)
+    widths = [draw.textbbox((0, 0), ch, font=font, stroke_width=stroke_width)[2] for ch in chars]
+    total_w = sum(widths) + letter_spacing * max(0, len(chars) - 1)
+    # Auto-shrink font if text exceeds 92% frame width
+    if total_w > int(REEL_W * 0.92) and font_size > 72:
+        scale_down = (REEL_W * 0.90) / max(1, total_w)
+        font_size = max(72, int(round(font_size * scale_down)))
+        try:
+            font = ImageFont.truetype(str(font_path), font_size)
+        except OSError:
+            font = ImageFont.load_default()
+        widths = [draw.textbbox((0, 0), ch, font=font, stroke_width=stroke_width)[2] for ch in chars]
+        total_w = sum(widths) + letter_spacing * max(0, len(chars) - 1)
+
+    bbox_full = draw.textbbox((0, 0), text or "A", font=font, stroke_width=stroke_width)
+    text_h = bbox_full[3] - bbox_full[1]
+
+    x = int((REEL_W - total_w) / 2)
+    y = int(REEL_H * y_center_ratio - text_h / 2)
+
+    for ch, cw in zip(chars, widths):
+        draw.text((x, y + 6), ch, font=font, fill=(0, 0, 0, 175))
+        draw.text(
+            (x, y),
+            ch,
+            font=font,
+            fill=(*color_rgb, 255),
+            stroke_width=stroke_width,
+            stroke_fill=(*stroke_rgb, 255) if stroke_width > 0 else None,
+        )
+        x += cw + letter_spacing
+
+    if subtitle.strip():
+        try:
+            sub_font = ImageFont.truetype(str(font_path), subtitle_size)
+        except OSError:
+            sub_font = ImageFont.load_default()
+        sb = draw.textbbox((0, 0), subtitle, font=sub_font, stroke_width=2)
+        sw = sb[2] - sb[0]
+        sx = int((REEL_W - sw) / 2)
+        sy = y + bbox_full[3] + 24
+        draw.text((sx, sy + 4), subtitle, font=sub_font, fill=(0, 0, 0, 185))
+        draw.text(
+            (sx, sy),
+            subtitle,
+            font=sub_font,
+            fill=(*subtitle_color_rgb, 255),
+            stroke_width=2,
+            stroke_fill=(0, 0, 0, 225),
+        )
+
+    rgba = np.array(canvas, dtype=np.uint8)
+    bgr = cv2.cvtColor(rgba[:, :, :3], cv2.COLOR_RGB2BGR)
+    return np.dstack([bgr, rgba[:, :, 3]])
+
+
+def render_split_panel_vertical(
+    dark_bg_bgr: np.ndarray,
+    panel_bgr: np.ndarray,
+    progress: float,
+) -> np.ndarray:
+    """2-panel vertical split sliding together/apart over pre-blurred darkened background."""
+    p = ease_flow2(progress)
+    out = dark_bg_bgr.copy()
+
+    box_w, box_h = 840, 1360
+    x0 = (REEL_W - box_w) // 2
+    y0 = (REEL_H - box_h) // 2
+    gap = 26
+    half_w = (box_w - gap) // 2
+
+    resized = cv2.resize(panel_bgr, (box_w, box_h), interpolation=cv2.INTER_LINEAR)
+    left_half = resized[:, :half_w]
+    right_half = resized[:, box_w - half_w :]
+
+    slide_px = int(round((1.0 - p) * 260.0))
+    for img_half, px, py in (
+        (left_half, x0, y0 + slide_px),
+        (right_half, x0 + half_w + gap, y0 - slide_px),
+    ):
+        dst_y1 = max(0, py)
+        dst_y2 = min(REEL_H, py + box_h)
+        src_y1 = dst_y1 - py
+        src_y2 = src_y1 + (dst_y2 - dst_y1)
+        if dst_y2 > dst_y1:
+            out[dst_y1:dst_y2, px : px + half_w] = img_half[src_y1:src_y2, :]
+            cv2.rectangle(out, (px, dst_y1), (px + half_w - 1, dst_y2 - 1), (12, 12, 16), 4)
+    return out
+
+
+def render_split_strip_horizontal(
+    dark_bg_bgr: np.ndarray,
+    top_bgr: np.ndarray,
+    bot_bgr: np.ndarray,
+    progress: float,
+) -> np.ndarray:
+    """2-strip horizontal split sliding in from opposite left/right edges."""
+    p = ease_flow2(progress)
+    out = dark_bg_bgr.copy()
+    strip_w, strip_h = 920, 500
+    x_center = (REEL_W - strip_w) // 2
+    y_top = 410
+    y_bot = 990
+    offset = int(round((1.0 - p) * 420.0))
+
+    for src, y_pos, dx in ((top_bgr, y_top, -offset), (bot_bgr, y_bot, offset)):
+        band = cv2.resize(src[REEL_H // 4 : (3 * REEL_H) // 4, :], (strip_w, strip_h), interpolation=cv2.INTER_LINEAR)
+        px = x_center + dx
+        dx1 = max(0, px)
+        dx2 = min(REEL_W, px + strip_w)
+        sx1 = dx1 - px
+        sx2 = sx1 + (dx2 - dx1)
+        if dx2 > dx1:
+            out[y_pos : y_pos + strip_h, dx1:dx2] = band[:, sx1:sx2]
+            cv2.rectangle(out, (dx1, y_pos), (dx2 - 1, y_pos + strip_h - 1), (10, 10, 14), 4)
+    return out
+
+
+def render_pip_card(
+    dark_bg_bgr: np.ndarray,
+    card_bgr: np.ndarray,
+    progress: float,
+    *,
+    zoom_card: float = 1.07,
+) -> np.ndarray:
+    """Floating Picture-in-Picture zoom card over pre-blurred darkened background."""
+    p = ease_snap_overshoot(min(1.0, progress * 1.45))
+    out = dark_bg_bgr.copy()
+    cw = int(round(780 * (0.86 + 0.14 * min(1.06, p))))
+    ch = int(round(1080 * (0.86 + 0.14 * min(1.06, p))))
+    cw = max(100, min(REEL_W - 20, cw))
+    ch = max(100, min(REEL_H - 20, ch))
+    card_zoomed = transform_frame(card_bgr, out_w=cw, out_h=ch, zoom=1.0 + (zoom_card - 1.0) * progress)
+    x0 = (REEL_W - cw) // 2
+    y0 = (REEL_H - ch) // 2
+    pad = 14
+    sy1, sy2 = max(0, y0 + pad), min(REEL_H, y0 + ch + pad)
+    sx1, sx2 = max(0, x0 + pad), min(REEL_W, x0 + cw + pad)
+    out[sy1:sy2, sx1:sx2] = (out[sy1:sy2, sx1:sx2].astype(np.float32) * 0.45).astype(np.uint8)
+    out[y0 : y0 + ch, x0 : x0 + cw] = card_zoomed
+    cv2.rectangle(out, (x0, y0), (x0 + cw - 1, y0 + ch - 1), (255, 255, 255), 3)
+    return out
+
+
+def render_cinema_three_bars(
+    img_a: np.ndarray,
+    img_b: np.ndarray,
+    img_c: np.ndarray,
+    progress: float,
+) -> np.ndarray:
+    """3 stacked horizontal cinema strips sliding in opposite directions."""
+    p = ease_flow2(progress)
+    out = np.full((REEL_H, REEL_W, 3), 8, dtype=np.uint8)
+    bar_h = 540
+    gap = 44
+    ys = (110, 110 + bar_h + gap, 110 + 2 * (bar_h + gap))
+    dirs = (-1, 1, -1)
+    imgs = (img_a, img_b, img_c)
+    for src, y0, direction in zip(imgs, ys, dirs):
+        band = cv2.resize(src[520:1400, :], (REEL_W, bar_h), interpolation=cv2.INTER_LINEAR)
+        shift = int(round((1.0 - p) * 480.0 * direction))
+        if abs(shift) > 14:
+            band = apply_directional_blur(band, min(23, abs(shift) / 16.0), axis="x")
+        px = shift
+        dx1 = max(0, px)
+        dx2 = min(REEL_W, px + REEL_W)
+        sx1 = dx1 - px
+        sx2 = sx1 + (dx2 - dx1)
+        if dx2 > dx1:
+            out[y0 : y0 + bar_h, dx1:dx2] = band[:, sx1:sx2]
+    return out
+
+
+_X_WIPE_GRID: np.ndarray | None = None
+
+
+def render_x_mask_wipe(
+    img_a: np.ndarray,
+    img_b: np.ndarray,
+    progress: float,
+) -> np.ndarray:
+    """Bold geometric X-prism reveal transition (cached coordinate grid for 60fps speed)."""
+    global _X_WIPE_GRID
+    if _X_WIPE_GRID is None:
+        yy, xx = np.mgrid[0:REEL_H, 0:REEL_W]
+        nx = (xx - REEL_W * 0.5) / (REEL_W * 0.5)
+        ny = (yy - REEL_H * 0.5) / (REEL_H * 0.5)
+        _X_WIPE_GRID = np.minimum(np.abs(nx + ny * 0.65), np.abs(nx - ny * 0.65)).astype(np.float32)
+
+    p = ease_in_out_cubic(progress)
+    mask = (_X_WIPE_GRID < p * 1.45).astype(np.float32)
+    mask = cv2.GaussianBlur(mask, (9, 9), 2.5)[:, :, None]
+    blended = img_a.astype(np.float32) * (1.0 - mask) + img_b.astype(np.float32) * mask
+    return np.clip(blended, 0, 255).astype(np.uint8)
+
+
+# ---------------------------------------------------------------------------
+# Dynamic non-repeating choreography builder per style category
+# ---------------------------------------------------------------------------
+
+
+def _build_stomp_progression(title_main: str) -> list[str]:
+    clean = (title_main or "BEAST").strip().upper()
+    if len(clean) <= 3:
+        return [clean[: i + 1] for i in range(len(clean))]
+    # 4 progressive stomp hits leading to full word
+    pts = [
+        max(1, len(clean) // 4),
+        max(2, len(clean) // 2),
+        max(3, (len(clean) * 3) // 4),
+        len(clean),
+    ]
+    out: list[str] = []
+    for p in pts:
+        sub = clean[:p].strip()
+        if sub and (not out or out[-1] != sub):
+            out.append(sub)
+    if out[-1] != clean:
+        out.append(clean)
+    return out
+
+
+def _build_style_choreography(
+    *,
+    style: ViralEditStyle,
+    num_plates: int,
+    num_macros: int,
+    cutout_indices: list[int],
+    rng: random.Random,
+) -> list[tuple[int, str, dict[str, object]]]:
+    """Generate a FRESH, non-repeating beat choreography tailored to the chosen category."""
+    p_idxs = list(range(max(1, num_plates)))
+    m_idxs = list(range(max(1, num_macros)))
+    rng.shuffle(p_idxs)
+    rng.shuffle(m_idxs)
+    dirs = ["left", "right", "up"]
+
+    def pick_p(step: int) -> int:
+        return p_idxs[step % len(p_idxs)]
+
+    def pick_m(step: int) -> int:
+        return m_idxs[step % len(m_idxs)]
+
+    def pick_cut(step: int) -> int:
+        return cutout_indices[step % len(cutout_indices)]
+
+    # Always slam the main drop with a massive hero punch + title!
+    seq: list[tuple[int, str, dict[str, object]]] = [
+        (2, "hero_punch", {"plate": pick_p(0), "zoom0": 1.24, "zoom1": 1.03, "angle0": rng.choice([-2.4, 2.4]), "title": "hero"}),
+    ]
+
+    if style == "car_cutout_funk":
+        # Rapid 0.4s macro detail strobes + multiple floating 3D cutout drops + flutter slams
+        pattern = [
+            (1, "macro_whip", {"macro": pick_m(0), "dir": rng.choice(dirs), "zoom0": 1.20, "zoom1": 1.04}),
+            (1, "macro_whip", {"macro": pick_m(1), "dir": rng.choice(dirs), "zoom0": 1.18, "zoom1": 1.02}),
+            (2, "cutout_drop", {"bg_plate": pick_p(1), "cutout_idx": pick_cut(1)}),
+            (1, "macro_whip", {"macro": pick_m(2), "dir": rng.choice(dirs), "zoom0": 1.22, "zoom1": 1.04}),
+            (1, "macro_whip", {"macro": pick_m(3), "dir": rng.choice(dirs), "zoom0": 1.19, "zoom1": 1.03}),
+            (2, "cutout_drop", {"bg_plate": pick_p(2), "cutout_idx": pick_cut(2)}),
+            (1, "hero_punch", {"plate": pick_p(3), "zoom0": 1.20, "zoom1": 1.03, "angle0": -2.0}),
+            (1, "macro_whip", {"macro": pick_m(4), "dir": rng.choice(dirs), "zoom0": 1.22, "zoom1": 1.05}),
+            (2, "split_vert", {"bg": pick_p(4), "panel": pick_p(0)}),
+            (1, "macro_whip", {"macro": pick_m(5), "dir": rng.choice(dirs), "zoom0": 1.20, "zoom1": 1.04}),
+            (2, "cutout_drop", {"bg_plate": pick_p(0), "cutout_idx": pick_cut(0)}),
+            (2, "depth_outro", {"plate": pick_cut(0), "cutout_idx": pick_cut(0)}),
+        ]
+        seq.extend(pattern)
+
+    elif style == "split_panel_velocity":
+        pattern = [
+            (2, "split_vert", {"bg": pick_p(1), "panel": pick_p(2)}),
+            (1, "macro_whip", {"macro": pick_m(0), "dir": "left", "zoom0": 1.18, "zoom1": 1.03}),
+            (2, "split_horiz", {"bg": pick_p(3), "top": pick_m(1), "bot": pick_m(2)}),
+            (2, "pip_card", {"bg": pick_p(4), "card": pick_p(1)}),
+            (1, "macro_whip", {"macro": pick_m(3), "dir": "right", "zoom0": 1.20, "zoom1": 1.04}),
+            (2, "split_vert", {"bg": pick_p(2), "panel": pick_p(4)}),
+            (2, "pip_card", {"bg": pick_p(0), "card": pick_p(3)}),
+            (2, "split_horiz", {"bg": pick_p(1), "top": pick_m(4), "bot": pick_m(5)}),
+            (2, "hero_punch", {"plate": pick_p(2), "zoom0": 1.18, "zoom1": 1.02, "angle0": 2.0, "title": "outro"}),
+            (2, "depth_outro", {"plate": pick_cut(0), "cutout_idx": pick_cut(0)}),
+        ]
+        seq.extend(pattern)
+
+    elif style == "stomp_title_strobe":
+        pattern = [
+            (1, "macro_whip", {"macro": pick_m(0), "dir": "left", "zoom0": 1.22, "zoom1": 1.04}),
+            (1, "hero_punch", {"plate": pick_p(1), "zoom0": 1.22, "zoom1": 1.02, "angle0": 2.2}),
+            (1, "macro_whip", {"macro": pick_m(1), "dir": "right", "zoom0": 1.22, "zoom1": 1.04}),
+            (1, "hero_punch", {"plate": pick_p(2), "zoom0": 1.22, "zoom1": 1.02, "angle0": -2.2}),
+            (2, "depth_outro", {"plate": pick_cut(1), "cutout_idx": pick_cut(1)}),
+            (1, "macro_whip", {"macro": pick_m(2), "dir": "up", "zoom0": 1.24, "zoom1": 1.05}),
+            (1, "macro_whip", {"macro": pick_m(3), "dir": "left", "zoom0": 1.20, "zoom1": 1.03}),
+            (2, "cutout_drop", {"bg_plate": pick_p(3), "cutout_idx": pick_cut(2)}),
+            (1, "macro_whip", {"macro": pick_m(4), "dir": "right", "zoom0": 1.22, "zoom1": 1.04}),
+            (1, "hero_punch", {"plate": pick_p(4), "zoom0": 1.20, "zoom1": 1.02, "angle0": 1.8}),
+            (2, "x_wipe", {"a": pick_p(2), "b": pick_p(0)}),
+            (2, "depth_outro", {"plate": pick_cut(0), "cutout_idx": pick_cut(0)}),
+        ]
+        seq.extend(pattern)
+
+    elif style == "cinema_strip_hype":
+        pattern = [
+            (2, "cinema_bars", {"a": pick_p(0), "b": pick_p(1), "c": pick_p(2)}),
+            (2, "x_wipe", {"a": pick_p(1), "b": pick_p(3)}),
+            (1, "macro_whip", {"macro": pick_m(0), "dir": "left", "zoom0": 1.20, "zoom1": 1.04}),
+            (1, "macro_whip", {"macro": pick_m(1), "dir": "right", "zoom0": 1.20, "zoom1": 1.04}),
+            (2, "cinema_bars", {"a": pick_p(3), "b": pick_p(4), "c": pick_p(0)}),
+            (2, "split_horiz", {"bg": pick_p(2), "top": pick_m(2), "bot": pick_m(3)}),
+            (2, "x_wipe", {"a": pick_p(4), "b": pick_p(1)}),
+            (2, "pip_card", {"bg": pick_p(0), "card": pick_p(2)}),
+            (2, "depth_outro", {"plate": pick_cut(0), "cutout_idx": pick_cut(0)}),
+        ]
+        seq.extend(pattern)
+
+    else:
+        # `viral_mashup`: Shuffle modular viral blocks so EVERY run has fresh order & cuts!
+        blocks: list[list[tuple[int, str, dict[str, object]]]] = [
+            [
+                (1, "macro_whip", {"macro": pick_m(0), "dir": rng.choice(dirs), "zoom0": 1.20, "zoom1": 1.04}),
+                (1, "macro_whip", {"macro": pick_m(1), "dir": rng.choice(dirs), "zoom0": 1.18, "zoom1": 1.02}),
+            ],
+            [(2, "split_vert", {"bg": pick_p(1), "panel": pick_p(2)})],
+            [(2, "cutout_drop", {"bg_plate": pick_p(2), "cutout_idx": pick_cut(1)})],
+            [(2, "split_horiz", {"bg": pick_p(3), "top": pick_m(2), "bot": pick_m(3)})],
+            [(2, "cinema_bars", {"a": pick_p(0), "b": pick_p(3), "c": pick_p(4)})],
+            [(2, "pip_card", {"bg": pick_p(4), "card": pick_p(1)})],
+            [(2, "x_wipe", {"a": pick_p(3), "b": pick_p(0)})],
+            [
+                (1, "macro_whip", {"macro": pick_m(4), "dir": rng.choice(dirs), "zoom0": 1.22, "zoom1": 1.04}),
+                (1, "macro_whip", {"macro": pick_m(5), "dir": rng.choice(dirs), "zoom0": 1.20, "zoom1": 1.03}),
+            ],
+        ]
+        rng.shuffle(blocks)
+        for blk in blocks:
+            seq.extend(blk)
+        seq.append((2, "depth_outro", {"plate": pick_cut(0), "cutout_idx": pick_cut(0)}))
+
+    # Extra safety tail blocks in case of higher-BPM tracks (>135 BPM)
+    seq.extend(
+        [
+            (2, "hero_punch", {"plate": pick_p(1), "zoom0": 1.18, "zoom1": 1.02, "angle0": -1.8, "title": "outro"}),
+            (2, "split_vert", {"bg": pick_p(0), "panel": pick_p(3)}),
+            (2, "depth_outro", {"plate": pick_cut(0), "cutout_idx": pick_cut(0)}),
+        ]
+    )
+    return seq
+
+
+def _auto_macro_crops_for_images(imgs: Sequence[Path]) -> list[tuple[int, tuple[float, float, float, float]]]:
+    """Build 6 dynamic crisp macro crop boxes spread across whatever images the user uploaded."""
+    boxes = [
+        (0.05, 0.28, 0.60, 0.82),  # left headlight / front detail
+        (0.38, 0.32, 0.94, 0.86),  # right headlight / fender angle
+        (0.18, 0.34, 0.82, 0.86),  # center front grille / subject face
+        (0.02, 0.40, 0.62, 0.94),  # lower-left wheel / aero splitter
+        (0.36, 0.16, 0.92, 0.74),  # upper-right roofline / hood line
+        (0.42, 0.42, 0.98, 0.96),  # lower-right wheel / rear diffuser
+    ]
+    n = max(1, len(imgs))
+    return [(i % n, box) for i, box in enumerate(boxes)]
+
+
+# ---------------------------------------------------------------------------
+# High-level 60fps Viral VFX Renderer (works on ANY images or videos!)
+# ---------------------------------------------------------------------------
+
+
+def render_viral_car_edit(
+    settings: Settings,
+    *,
+    image_paths: Sequence[Path],
+    audio_path: Path,
+    output_mp4: Path,
+    work_dir: Path,
+    title_main: str = "SUPERCAR",
+    title_sub: str = "UNLEASHED",
+    outro_main: str = "",
+    outro_sub: str = "PURE POWER",
+    accent_rgb: tuple[int, int, int] = (235, 32, 42),
+    style: ViralEditStyle = "viral_mashup",
+    target_duration_sec: float = 16.5,
+    buildup_sec: float = 3.0,
+    fps: int = 60,
+    seed: int | None = None,
+    bass_flutter: bool = True,
+) -> dict[str, object]:
+    """Render an ultra-crisp 60fps beat-locked viral edit with real sub-bass image flutter."""
+    if not image_paths:
+        raise ValueError("At least 1 image or video is required.")
+    ffmpeg_exe = resolve_ffmpeg_exe(settings)
+    work_dir.mkdir(parents=True, exist_ok=True)
+    output_mp4.parent.mkdir(parents=True, exist_ok=True)
+    rng = random.Random(seed)
+
+    # Support BOTH images and videos (extract crisp frames from videos if user sent videos!)
+    img_exts = {".png", ".jpg", ".jpeg", ".webp"}
+    imgs: list[Path] = []
+    vids: list[Path] = []
+    for raw_p in image_paths:
+        p = Path(raw_p)
+        if not p.exists():
+            continue
+        if p.suffix.lower() in img_exts:
+            imgs.append(p)
+        else:
+            vids.append(p)
+    if vids:
+        imgs.extend(extract_frames_from_videos(ffmpeg_exe, vids, work_dir, frames_per_video=max(2, 6 // len(vids))))
+    if not imgs:
+        raise ValueError("No readable images/frames found for viral VFX edit.")
+
+    # 1. Exact music drop, continuous bass curve, & beat grid analysis
+    analysis = analyze_music_drop_and_beats(
+        audio_path,
+        ffmpeg_exe=ffmpeg_exe,
+        work_dir=work_dir,
+        target_duration_sec=target_duration_sec,
+        buildup_sec=buildup_sec,
+    )
+    dur = analysis.window_duration_sec
+    drop_t = analysis.drop_time_in_window_sec
+    total_frames = int(round(dur * fps))
+
+    # 2. Load & grade plates + macro crops + pre-blurred backgrounds (huge 60fps speedup!)
+    plates: list[np.ndarray] = []
+    for p in imgs[:10]:
+        raw = load_cover_9_16(p, width=REEL_W, height=REEL_H, centering=(0.5, 0.56), zoom_margin=1.18)
+        plates.append(grade_aggressive_auto(raw))
+
+    macros: list[np.ndarray] = []
+    for idx_i, box in _auto_macro_crops_for_images(imgs[:10]):
+        m_img = load_macro_crop_9_16(imgs[idx_i % len(imgs[:10])], box_norm=box, width=REEL_W, height=REEL_H, zoom_margin=1.16)
+        macros.append(grade_aggressive_auto(m_img))
+
+    base_1080 = [transform_frame(pl, zoom=1.0) for pl in plates]
+    macro_1080 = [transform_frame(m, zoom=1.0) for m in macros]
+    # Pre-blur dark backgrounds ONCE (instead of 990 times inside the render loop!)
+    dark_blur_1080 = [
+        (cv2.GaussianBlur(b, (25, 25), 0).astype(np.float32) * 0.44).astype(np.uint8)
+        for b in base_1080
+    ]
+
+    # 3. Extract up to 3 clean transparent foreground subject cutouts via `rembg`
+    logger.info("Extracting transparent subject cutouts with rembg...")
+    from rembg import new_session
+
+    rembg_sess = new_session("u2net")
+    cutout_candidates = [0, min(1, len(base_1080) - 1), min(len(base_1080) - 1, 3)]
+    cutout_indices = list(dict.fromkeys(cutout_candidates))
+    cutouts: dict[int, np.ndarray] = {
+        ci: extract_subject_cutout_bgra(base_1080[ci], session=rembg_sess)
+        for ci in cutout_indices
+    }
+
+    font_candidates = [
+        settings.assets_dir / "fonts" / "Oswald-Medium.ttf",
+        settings.assets_dir / "fonts" / "Poppins-SemiBold.ttf",
+        settings.assets_dir / "fonts" / "Montserrat-Medium.ttf",
+    ]
+    bold_font = next((f for f in font_candidates if f.exists()), font_candidates[0])
+
+    stomp_steps = _build_stomp_progression(title_main)
+    stomp_layers = [
+        render_bold_title_layer(
+            txt,
+            font_path=bold_font,
+            font_size=215,
+            color_rgb=accent_rgb,
+            stroke_rgb=(0, 0, 0),
+            stroke_width=6,
+            y_center_ratio=0.31,
+            letter_spacing=10,
+            subtitle=(title_sub if txt == stomp_steps[-1] else ""),
+            subtitle_size=58,
+            subtitle_color_rgb=(255, 255, 255),
+        )
+        for txt in stomp_steps
+    ]
+    hero_white_title = render_bold_title_layer(
+        title_main.upper(),
+        font_path=bold_font,
+        font_size=175,
+        color_rgb=(255, 255, 255),
+        stroke_rgb=(0, 0, 0),
+        stroke_width=8,
+        y_center_ratio=0.22,
+        letter_spacing=10,
+        subtitle=title_sub.upper(),
+        subtitle_size=54,
+        subtitle_color_rgb=accent_rgb,
+    )
+    outro_word = render_bold_title_layer(
+        (outro_main or title_main).upper(),
+        font_path=bold_font,
+        font_size=158,
+        color_rgb=(255, 255, 255),
+        stroke_rgb=(0, 0, 0),
+        stroke_width=6,
+        y_center_ratio=0.79,
+        letter_spacing=12,
+        subtitle=outro_sub.upper(),
+        subtitle_size=46,
+        subtitle_color_rgb=accent_rgb,
+    )
+
+    # 4. Build dynamic beat-locked scene timeline anchored directly to `drop_t` & real kicks
+    post_beats = [b for b in analysis.beat_times_sec if b >= drop_t - 0.01]
+    if not post_beats or post_beats[0] > drop_t + 0.05:
+        post_beats = [drop_t, *post_beats]
+
+    def b_at(idx: int) -> float:
+        if idx < len(post_beats):
+            return post_beats[idx]
+        step_b = 60.0 / max(95.0, analysis.bpm)
+        return min(dur, post_beats[-1] + (idx - len(post_beats) + 1) * step_b)
+
+    choreo = _build_style_choreography(
+        style=style,
+        num_plates=len(plates),
+        num_macros=len(macros),
+        cutout_indices=cutout_indices,
+        rng=rng,
+    )
+    scenes: list[dict[str, object]] = []
+    b_cursor = 0
+    for span, kind, params in choreo:
+        t0 = b_at(b_cursor)
+        if t0 >= dur - 0.15:
+            break
+        t1 = min(dur, b_at(b_cursor + span))
+        if t1 - t0 < 0.18:
+            break
+        scenes.append({"t0": t0, "t1": t1, "kind": kind, "params": params})
+        b_cursor += span
+    if scenes:
+        scenes[-1]["t1"] = dur
+
+    beats_np = np.array(analysis.beat_times_sec, dtype=np.float32)
+    bass_arr = np.array(analysis.bass_env_100hz, dtype=np.float32)
+
+    def _beat_impulse(t_sec: float, decay_sec: float = 0.12) -> float:
+        diffs = t_sec - beats_np
+        valid = diffs[diffs >= -0.004]
+        if valid.size == 0:
+            return 0.0
+        dt_since = float(np.min(valid))
+        if dt_since > decay_sec * 3.0:
+            return 0.0
+        return math.exp(-max(0.0, dt_since) / max(0.02, decay_sec))
+
+    def _bass_at(t_sec: float) -> float:
+        if bass_arr.size == 0:
+            return 0.0
+        idx_b = min(bass_arr.size - 1, max(0, int(round(t_sec * 100.0))))
+        return float(bass_arr[idx_b])
+
+    # 5. Stream raw 60fps BGR frames directly into FFmpeg H.264 encoder
+    ff_cmd = [
+        ffmpeg_exe,
+        "-y",
+        "-loglevel",
+        "error",
+        "-f",
+        "rawvideo",
+        "-vcodec",
+        "rawvideo",
+        "-pix_fmt",
+        "bgr24",
+        "-s",
+        f"{REEL_W}x{REEL_H}",
+        "-r",
+        str(fps),
+        "-i",
+        "-",
+        "-i",
+        str(analysis.sliced_audio_path),
+        "-map",
+        "0:v:0",
+        "-map",
+        "1:a:0",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "fast",
+        "-crf",
+        "17",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "192k",
+        "-shortest",
+        "-movflags",
+        "+faststart",
+        str(output_mp4),
+    ]
+
+    logger.info(
+        "Rendering %d frames (%.2fs @ %dfps, style=%s, %d beat-locked scenes) -> %s",
+        total_frames,
+        dur,
+        fps,
+        style,
+        len(scenes),
+        output_mp4.name,
+    )
+
+    proc = subprocess.Popen(ff_cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+    assert proc.stdin is not None
+
+    intro_split_t = drop_t * 0.62
+    intro_plate_idx = cutout_indices[0]
+    intro_bg_dark = (cv2.GaussianBlur(base_1080[intro_plate_idx], (15, 15), 0).astype(np.float32) * 0.58).astype(np.uint8)
+    cutout_intro = cutouts[intro_plate_idx]
+    cutout_drop_hero = cutouts[cutout_indices[-1]]
+    drop_bg_blur = dark_blur_1080[min(1, len(dark_blur_1080) - 1)]
+
+    try:
+        for f_idx in range(total_frames):
+            t_sec = f_idx / float(fps)
+            imp = _beat_impulse(t_sec, decay_sec=0.12)
+            bass_lvl = _bass_at(t_sec)
+            frame: np.ndarray
+
+            if t_sec < intro_split_t:
+                prog = t_sec / max(0.01, intro_split_t)
+                step_idx = min(len(stomp_steps) - 1, int(prog * len(stomp_steps)))
+                local_step_p = (prog * len(stomp_steps)) - step_idx
+                stomp_scale = 1.12 - 0.12 * ease_out_expo(min(1.0, local_step_p * 2.4))
+                frame = transform_frame(intro_bg_dark, zoom=1.0 + 0.06 * prog)
+                frame = composite_bgra_onto_bgr(frame, stomp_layers[step_idx], scale=stomp_scale, shadow_alpha=0.0)
+                frame = composite_bgra_onto_bgr(
+                    frame, cutout_intro, scale=1.0 + 0.05 * prog, dy=12.0 * (1.0 - prog), shadow_offset=(0, 18), shadow_alpha=0.55
+                )
+                if local_step_p < 0.14:
+                    frame = apply_flash(frame, 0.24 * (1.0 - local_step_p / 0.14))
+                    frame = apply_rgb_split(frame, int(round(10 * (1.0 - local_step_p / 0.14))))
+                if f_idx < 10:
+                    frame = (frame.astype(np.float32) * (f_idx / 10.0)).astype(np.uint8)
+
+            elif t_sec < drop_t:
+                prog = (t_sec - intro_split_t) / max(0.01, drop_t - intro_split_t)
+                e = ease_flow2(prog)
+                bg_f = transform_frame(drop_bg_blur, zoom=1.02 + 0.15 * prog)
+                c_scale = 0.45 + 0.63 * e
+                c_dy = -340.0 * (1.0 - e) + 18.0 * math.sin(prog * math.pi)
+                frame = composite_bgra_onto_bgr(
+                    bg_f,
+                    cutout_drop_hero,
+                    scale=c_scale,
+                    dy=c_dy,
+                    shadow_offset=(0, int(65 * (1.0 - e) + 18)),
+                    shadow_alpha=0.62,
+                )
+                if prog > 0.84:
+                    swell = (prog - 0.84) / 0.16
+                    frame = apply_flash(frame, 0.58 * swell)
+                    frame = apply_rgb_split(frame, int(round(16 * swell)))
+
+            else:
+                sc = scenes[-1]
+                for cand in scenes:
+                    if float(cand["t0"]) <= t_sec < float(cand["t1"]):
+                        sc = cand
+                        break
+                t0 = float(sc["t0"])
+                t1 = float(sc["t1"])
+                local_t = max(0.0, t_sec - t0)
+                local_dur = max(0.05, t1 - t0)
+                prog = min(1.0, local_t / local_dur)
+                kind = str(sc["kind"])
+                pr = sc["params"]  # type: ignore[assignment]
+                cut_imp = math.exp(-local_t / 0.09)
+
+                if kind == "hero_punch":
+                    pl = plates[int(pr["plate"]) % len(plates)]
+                    e = ease_flow2(prog)
+                    z = float(pr["zoom0"]) + (float(pr["zoom1"]) - float(pr["zoom0"])) * e
+                    ang = float(pr.get("angle0", 0.0)) * (1.0 - e)
+                    frame = transform_frame(pl, zoom=z, angle_deg=ang)
+                    if pr.get("title") == "hero" and prog < 0.92:
+                        t_sc = 1.12 - 0.12 * ease_out_expo(min(1.0, prog * 3.0))
+                        frame = composite_bgra_onto_bgr(frame, hero_white_title, scale=t_sc, shadow_alpha=0.0)
+                    elif pr.get("title") == "outro":
+                        frame = composite_bgra_onto_bgr(frame, outro_word, scale=1.0, shadow_alpha=0.0)
+
+                elif kind == "macro_whip":
+                    m_pl = macros[int(pr["macro"]) % len(macros)]
+                    e = ease_flow2(prog)
+                    direction = str(pr.get("dir", "left"))
+                    slide_rem = (1.0 - e) * 215.0
+                    dx = -slide_rem if direction == "left" else (slide_rem if direction == "right" else 0.0)
+                    dy = -slide_rem if direction == "up" else 0.0
+                    z = float(pr["zoom0"]) + (float(pr["zoom1"]) - float(pr["zoom0"])) * e
+                    frame = transform_frame(m_pl, zoom=z, dx=dx, dy=dy, angle_deg=1.6 * cut_imp * (-1 if direction == "left" else 1))
+                    if cut_imp > 0.25:
+                        frame = apply_directional_blur(frame, 17.0 * cut_imp, axis=("y" if direction == "up" else "x"))
+
+                elif kind == "split_vert":
+                    bg_d = transform_frame(dark_blur_1080[int(pr["bg"]) % len(dark_blur_1080)], zoom=1.04 + 0.08 * prog)
+                    pan_i = base_1080[int(pr["panel"]) % len(base_1080)]
+                    frame = render_split_panel_vertical(bg_d, pan_i, min(1.0, prog * 1.35))
+
+                elif kind == "split_horiz":
+                    bg_d = transform_frame(dark_blur_1080[int(pr["bg"]) % len(dark_blur_1080)], zoom=1.04 + 0.08 * prog)
+                    top_i = macro_1080[int(pr["top"]) % len(macro_1080)]
+                    bot_i = macro_1080[int(pr["bot"]) % len(macro_1080)]
+                    frame = render_split_strip_horizontal(bg_d, top_i, bot_i, min(1.0, prog * 1.4))
+
+                elif kind == "cutout_drop":
+                    bg_idx = int(pr["bg_plate"]) % len(dark_blur_1080)
+                    c_idx = int(pr["cutout_idx"])
+                    fg_cut = cutouts[c_idx]
+                    e = ease_snap_overshoot(min(1.0, prog * 1.45))
+                    if prog < 0.56:
+                        bg_f = transform_frame(dark_blur_1080[bg_idx], zoom=1.02 + 0.07 * prog)
+                        c_sc = 0.52 + 0.50 * e
+                        c_dy = -260.0 * (1.0 - min(1.0, e))
+                        frame = composite_bgra_onto_bgr(bg_f, fg_cut, scale=c_sc, dy=c_dy, shadow_offset=(0, 34), shadow_alpha=0.6)
+                    else:
+                        land_p = (prog - 0.56) / 0.44
+                        z = 1.09 - 0.07 * ease_out_expo(land_p)
+                        frame = transform_frame(plates[c_idx % len(plates)], zoom=z)
+                        if land_p < 0.16:
+                            frame = apply_flash(frame, 0.48 * (1.0 - land_p / 0.16))
+
+                elif kind == "cinema_bars":
+                    a_i = base_1080[int(pr["a"]) % len(base_1080)]
+                    b_i = base_1080[int(pr["b"]) % len(base_1080)]
+                    c_i = base_1080[int(pr["c"]) % len(base_1080)]
+                    frame = render_cinema_three_bars(a_i, b_i, c_i, min(1.0, prog * 1.45))
+
+                elif kind == "pip_card":
+                    bg_d = transform_frame(dark_blur_1080[int(pr["bg"]) % len(dark_blur_1080)], zoom=1.05 + 0.07 * prog)
+                    card_i = base_1080[int(pr["card"]) % len(base_1080)]
+                    frame = render_pip_card(bg_d, card_i, prog)
+
+                elif kind == "x_wipe":
+                    a_i = transform_frame(plates[int(pr["a"]) % len(plates)], zoom=1.06)
+                    b_i = transform_frame(plates[int(pr["b"]) % len(plates)], zoom=1.0 + 0.08 * prog)
+                    frame = render_x_mask_wipe(a_i, b_i, min(1.0, prog * 1.4))
+
+                elif kind == "depth_outro":
+                    c_idx = int(pr["cutout_idx"])
+                    bg_f = transform_frame(plates[c_idx % len(plates)], zoom=1.0 + 0.07 * prog)
+                    bg_f = (bg_f.astype(np.float32) * 0.72).astype(np.uint8)
+                    frame = composite_bgra_onto_bgr(bg_f, stomp_layers[-1], scale=1.0 + 0.04 * prog, shadow_alpha=0.0)
+                    frame = composite_bgra_onto_bgr(
+                        frame, cutouts[c_idx], scale=1.0 + 0.06 * prog, shadow_offset=(0, 22), shadow_alpha=0.55
+                    )
+                    frame = composite_bgra_onto_bgr(frame, outro_word, scale=1.0, shadow_alpha=0.0)
+
+                else:
+                    frame = transform_frame(plates[0], zoom=1.0 + 0.06 * prog)
+
+                # PURE BASS FLUTTER ("feeling the bass" on every 808 kick & sustained sub-bass!)
+                if bass_flutter:
+                    frame = apply_bass_flutter(frame, bass_level=bass_lvl, beat_imp=imp, frame_idx=f_idx)
+
+                # Hard drop flash right on main drop_t or crisp cut flash on scene boundaries
+                if abs(t_sec - drop_t) < 0.11:
+                    drop_f = max(0.0, 1.0 - abs(t_sec - drop_t) / 0.11)
+                    frame = apply_flash(frame, 0.75 * drop_f)
+                    frame = apply_rgb_split(frame, int(round(20 * drop_f)))
+                elif cut_imp > 0.38:
+                    frame = apply_flash(frame, 0.26 * cut_imp)
+
+                rem_frames = total_frames - 1 - f_idx
+                if rem_frames < 24:
+                    frame = (frame.astype(np.float32) * max(0.0, rem_frames / 24.0)).astype(np.uint8)
+
+            frame = apply_vignette(frame, strength=0.30)
+            proc.stdin.write(frame.tobytes())
+    finally:
+        try:
+            proc.stdin.close()
+        except Exception:
+            pass
+        stderr_out = proc.stderr.read().decode("utf-8", errors="replace") if proc.stderr else ""
+        rc = proc.wait()
+        if rc != 0:
+            raise RuntimeError(f"FFmpeg 60fps render failed (rc={rc}): {stderr_out[:600]}")
+
+    return {
+        "status": "EDITED",
+        "engine": "viral_vfx_60fps",
+        "style": style,
+        "video_path": str(output_mp4),
+        "duration_sec": round(dur, 2),
+        "fps": fps,
+        "resolution": f"{REEL_W}x{REEL_H}",
+        "bpm": analysis.bpm,
+        "music_window_start_sec": analysis.window_start_sec,
+        "music_drop_in_reel_sec": analysis.drop_time_in_window_sec,
+        "beats_count": len(analysis.beat_times_sec),
+        "scenes_count": len(scenes),
+        "size_mb": round(output_mp4.stat().st_size / (1024 * 1024), 2),
+    }
