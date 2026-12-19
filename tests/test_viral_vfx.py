@@ -193,3 +193,28 @@ def test_interactive_telegram_viral_flow_asks_style_title_music_and_duration(tmp
     assert captured_render_kwargs["flutter_intensity"] == "balanced"
     assert captured_render_kwargs["target_duration_sec"] == 22.0
     assert captured_render_kwargs["no_title"] is False
+
+
+def test_all_15_images_covered_across_all_5_viral_styles() -> None:
+    from insta_agent.viral_vfx import MAX_VIRAL_IMAGES, _auto_macro_crops_for_images
+
+    assert MAX_VIRAL_IMAGES == 15
+    fake_paths = [Path(f"img_{i:02d}.jpg") for i in range(15)]
+    macros = _auto_macro_crops_for_images(fake_paths)
+    assert len(macros) == 15
+    assert {idx for idx, _ in macros} == set(range(15))
+
+    for style_key, _ in VIRAL_STYLE_CHOICES:
+        seq = _build_style_choreography(
+            style=style_key,
+            num_plates=15,
+            num_macros=15,
+            cutout_indices=[0, 7, 14],
+            rng=random.Random(42),
+        )
+        seen: set[int] = set()
+        for _span, kind, params in seq:
+            for k in ("plate", "panel", "card", "a", "b", "c", "macro", "top", "bot", "cutout_idx"):
+                if k in params and isinstance(params[k], int):
+                    seen.add(int(params[k]))
+        assert seen == set(range(15)), f"Style {style_key} missed plates: {set(range(15)) - seen}"

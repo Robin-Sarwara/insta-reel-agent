@@ -209,8 +209,15 @@ def plan_viral_vfx_creative_options(
         return _fallback()
 
     img_exts = {".png", ".jpg", ".jpeg", ".webp"}
+    valid_imgs = [Path(x) for x in image_paths if Path(x).exists() and Path(x).suffix.lower() in img_exts][:MAX_VIRAL_IMAGES]
+    # Sample up to 4 evenly spaced images across the whole batch (keeps API cost ~₹0.30 even for 15 photos!)
+    if len(valid_imgs) <= 4:
+        sampled_imgs = valid_imgs
+    else:
+        sampled_idxs = sorted({0, len(valid_imgs) // 3, (2 * len(valid_imgs)) // 3, len(valid_imgs) - 1})
+        sampled_imgs = [valid_imgs[i] for i in sampled_idxs]
     thumb_parts: list[object] = []
-    for p in [Path(x) for x in image_paths if Path(x).exists() and Path(x).suffix.lower() in img_exts][:4]:
+    for p in sampled_imgs:
         try:
             with Image.open(p) as im:
                 im = ImageOps.exif_transpose(im).convert("RGB")
@@ -269,6 +276,7 @@ Return JSON matching `ViralCreativeBrief`:
 
 REEL_W = 1080
 REEL_H = 1920
+MAX_VIRAL_IMAGES = 15
 
 
 @dataclass(frozen=True)
@@ -1122,88 +1130,104 @@ def _build_style_choreography(
     cutout_indices: list[int],
     rng: random.Random,
 ) -> list[tuple[int, str, dict[str, object]]]:
-    """Generate a FRESH, non-repeating beat choreography tailored to the chosen category."""
-    p_idxs = list(range(max(1, num_plates)))
-    m_idxs = list(range(max(1, num_macros)))
-    rng.shuffle(p_idxs)
-    rng.shuffle(m_idxs)
+    """Generate a FRESH, non-repeating beat choreography guaranteeing EVERY uploaded image (up to 15) appears."""
+    n_p = max(1, num_plates)
+    n_m = max(1, num_macros)
+    p_deck = list(range(n_p))
+    m_deck = list(range(n_m))
+    rng.shuffle(p_deck)
+    rng.shuffle(m_deck)
     dirs = ["left", "right", "up"]
 
-    def pick_p(step: int) -> int:
-        return p_idxs[step % len(p_idxs)]
+    p_pos = [0]
+    m_pos = [0]
+    shown_plates: set[int] = set()
 
-    def pick_m(step: int) -> int:
-        return m_idxs[step % len(m_idxs)]
+    def next_p(*, count_as_shown: bool = True) -> int:
+        idx = p_deck[p_pos[0] % n_p]
+        p_pos[0] += 1
+        if count_as_shown:
+            shown_plates.add(idx)
+        return idx
+
+    def next_m() -> int:
+        idx = m_deck[m_pos[0] % n_m]
+        m_pos[0] += 1
+        if idx < n_p:
+            shown_plates.add(idx)
+        return idx
 
     def pick_cut(step: int) -> int:
-        return cutout_indices[step % len(cutout_indices)]
+        c = cutout_indices[step % len(cutout_indices)]
+        shown_plates.add(c)
+        return c
 
     # Always slam the main drop with a massive hero punch + title!
     seq: list[tuple[int, str, dict[str, object]]] = [
-        (2, "hero_punch", {"plate": pick_p(0), "zoom0": 1.24, "zoom1": 1.03, "angle0": rng.choice([-2.4, 2.4]), "title": "hero"}),
+        (2, "hero_punch", {"plate": next_p(), "zoom0": 1.24, "zoom1": 1.03, "angle0": rng.choice([-2.4, 2.4]), "title": "hero"}),
     ]
 
+    # When user uploads 9-15 photos, use snappy 1-beat pacing on punches so EVERY photo gets screen time!
+    fast_span = 1 if n_p >= 9 else 2
+
     if style == "car_cutout_funk":
-        # Rapid 0.4s macro detail strobes + multiple floating 3D cutout drops + flutter slams
         pattern = [
-            (1, "macro_whip", {"macro": pick_m(0), "dir": rng.choice(dirs), "zoom0": 1.20, "zoom1": 1.04}),
-            (1, "macro_whip", {"macro": pick_m(1), "dir": rng.choice(dirs), "zoom0": 1.18, "zoom1": 1.02}),
-            (2, "cutout_drop", {"bg_plate": pick_p(1), "cutout_idx": pick_cut(1)}),
-            (1, "macro_whip", {"macro": pick_m(2), "dir": rng.choice(dirs), "zoom0": 1.22, "zoom1": 1.04}),
-            (1, "macro_whip", {"macro": pick_m(3), "dir": rng.choice(dirs), "zoom0": 1.19, "zoom1": 1.03}),
-            (2, "cutout_drop", {"bg_plate": pick_p(2), "cutout_idx": pick_cut(2)}),
-            (1, "hero_punch", {"plate": pick_p(3), "zoom0": 1.20, "zoom1": 1.03, "angle0": -2.0}),
-            (1, "macro_whip", {"macro": pick_m(4), "dir": rng.choice(dirs), "zoom0": 1.22, "zoom1": 1.05}),
-            (2, "split_vert", {"bg": pick_p(4), "panel": pick_p(0)}),
-            (1, "macro_whip", {"macro": pick_m(5), "dir": rng.choice(dirs), "zoom0": 1.20, "zoom1": 1.04}),
-            (2, "cutout_drop", {"bg_plate": pick_p(0), "cutout_idx": pick_cut(0)}),
-            (2, "depth_outro", {"plate": pick_cut(0), "cutout_idx": pick_cut(0)}),
+            (1, "macro_whip", {"macro": next_m(), "dir": rng.choice(dirs), "zoom0": 1.20, "zoom1": 1.04}),
+            (1, "macro_whip", {"macro": next_m(), "dir": rng.choice(dirs), "zoom0": 1.18, "zoom1": 1.02}),
+            (2, "cutout_drop", {"bg_plate": next_p(count_as_shown=False), "cutout_idx": pick_cut(1)}),
+            (1, "hero_punch", {"plate": next_p(), "zoom0": 1.20, "zoom1": 1.03, "angle0": -2.0}),
+            (1, "macro_whip", {"macro": next_m(), "dir": rng.choice(dirs), "zoom0": 1.22, "zoom1": 1.04}),
+            (2, "cinema_bars", {"a": next_p(), "b": next_p(), "c": next_p()}),
+            (1, "hero_punch", {"plate": next_p(), "zoom0": 1.19, "zoom1": 1.02, "angle0": 2.0}),
+            (1, "macro_whip", {"macro": next_m(), "dir": rng.choice(dirs), "zoom0": 1.22, "zoom1": 1.05}),
+            (2, "cutout_drop", {"bg_plate": next_p(count_as_shown=False), "cutout_idx": pick_cut(2)}),
+            (2, "split_vert", {"bg": next_p(count_as_shown=False), "panel": next_p()}),
+            (1, "macro_whip", {"macro": next_m(), "dir": rng.choice(dirs), "zoom0": 1.20, "zoom1": 1.04}),
+            (1, "hero_punch", {"plate": next_p(), "zoom0": 1.20, "zoom1": 1.03, "angle0": -1.8}),
         ]
         seq.extend(pattern)
 
     elif style == "split_panel_velocity":
         pattern = [
-            (2, "split_vert", {"bg": pick_p(1), "panel": pick_p(2)}),
-            (1, "macro_whip", {"macro": pick_m(0), "dir": "left", "zoom0": 1.18, "zoom1": 1.03}),
-            (2, "split_horiz", {"bg": pick_p(3), "top": pick_m(1), "bot": pick_m(2)}),
-            (2, "pip_card", {"bg": pick_p(4), "card": pick_p(1)}),
-            (1, "macro_whip", {"macro": pick_m(3), "dir": "right", "zoom0": 1.20, "zoom1": 1.04}),
-            (2, "split_vert", {"bg": pick_p(2), "panel": pick_p(4)}),
-            (2, "pip_card", {"bg": pick_p(0), "card": pick_p(3)}),
-            (2, "split_horiz", {"bg": pick_p(1), "top": pick_m(4), "bot": pick_m(5)}),
-            (2, "hero_punch", {"plate": pick_p(2), "zoom0": 1.18, "zoom1": 1.02, "angle0": 2.0, "title": "outro"}),
-            (2, "depth_outro", {"plate": pick_cut(0), "cutout_idx": pick_cut(0)}),
+            (2, "split_vert", {"bg": next_p(count_as_shown=False), "panel": next_p()}),
+            (1, "hero_punch", {"plate": next_p(), "zoom0": 1.18, "zoom1": 1.03, "angle0": 1.8}),
+            (2, "split_horiz", {"bg": next_p(count_as_shown=False), "top": next_m(), "bot": next_m()}),
+            (2, "pip_card", {"bg": next_p(count_as_shown=False), "card": next_p()}),
+            (1, "macro_whip", {"macro": next_m(), "dir": "right", "zoom0": 1.20, "zoom1": 1.04}),
+            (2, "cinema_bars", {"a": next_p(), "b": next_p(), "c": next_p()}),
+            (2, "split_vert", {"bg": next_p(count_as_shown=False), "panel": next_p()}),
+            (2, "pip_card", {"bg": next_p(count_as_shown=False), "card": next_p()}),
+            (2, "split_horiz", {"bg": next_p(count_as_shown=False), "top": next_m(), "bot": next_m()}),
+            (fast_span, "hero_punch", {"plate": next_p(), "zoom0": 1.18, "zoom1": 1.02, "angle0": 2.0, "title": "outro"}),
         ]
         seq.extend(pattern)
 
     elif style == "stomp_title_strobe":
         pattern = [
-            (1, "macro_whip", {"macro": pick_m(0), "dir": "left", "zoom0": 1.22, "zoom1": 1.04}),
-            (1, "hero_punch", {"plate": pick_p(1), "zoom0": 1.22, "zoom1": 1.02, "angle0": 2.2}),
-            (1, "macro_whip", {"macro": pick_m(1), "dir": "right", "zoom0": 1.22, "zoom1": 1.04}),
-            (1, "hero_punch", {"plate": pick_p(2), "zoom0": 1.22, "zoom1": 1.02, "angle0": -2.2}),
-            (2, "depth_outro", {"plate": pick_cut(1), "cutout_idx": pick_cut(1)}),
-            (1, "macro_whip", {"macro": pick_m(2), "dir": "up", "zoom0": 1.24, "zoom1": 1.05}),
-            (1, "macro_whip", {"macro": pick_m(3), "dir": "left", "zoom0": 1.20, "zoom1": 1.03}),
-            (2, "cutout_drop", {"bg_plate": pick_p(3), "cutout_idx": pick_cut(2)}),
-            (1, "macro_whip", {"macro": pick_m(4), "dir": "right", "zoom0": 1.22, "zoom1": 1.04}),
-            (1, "hero_punch", {"plate": pick_p(4), "zoom0": 1.20, "zoom1": 1.02, "angle0": 1.8}),
-            (2, "x_wipe", {"a": pick_p(2), "b": pick_p(0)}),
-            (2, "depth_outro", {"plate": pick_cut(0), "cutout_idx": pick_cut(0)}),
+            (1, "hero_punch", {"plate": next_p(), "zoom0": 1.22, "zoom1": 1.02, "angle0": 2.2}),
+            (1, "macro_whip", {"macro": next_m(), "dir": "left", "zoom0": 1.22, "zoom1": 1.04}),
+            (1, "hero_punch", {"plate": next_p(), "zoom0": 1.22, "zoom1": 1.02, "angle0": -2.2}),
+            (1, "macro_whip", {"macro": next_m(), "dir": "right", "zoom0": 1.22, "zoom1": 1.04}),
+            (2, "cinema_bars", {"a": next_p(), "b": next_p(), "c": next_p()}),
+            (1, "hero_punch", {"plate": next_p(), "zoom0": 1.22, "zoom1": 1.03, "angle0": 1.8}),
+            (1, "macro_whip", {"macro": next_m(), "dir": "up", "zoom0": 1.24, "zoom1": 1.05}),
+            (2, "cutout_drop", {"bg_plate": next_p(count_as_shown=False), "cutout_idx": pick_cut(2)}),
+            (1, "hero_punch", {"plate": next_p(), "zoom0": 1.20, "zoom1": 1.02, "angle0": -1.8}),
+            (1, "macro_whip", {"macro": next_m(), "dir": "right", "zoom0": 1.22, "zoom1": 1.04}),
+            (2, "x_wipe", {"a": next_p(), "b": next_p()}),
         ]
         seq.extend(pattern)
 
     elif style == "cinema_strip_hype":
         pattern = [
-            (2, "cinema_bars", {"a": pick_p(0), "b": pick_p(1), "c": pick_p(2)}),
-            (2, "x_wipe", {"a": pick_p(1), "b": pick_p(3)}),
-            (1, "macro_whip", {"macro": pick_m(0), "dir": "left", "zoom0": 1.20, "zoom1": 1.04}),
-            (1, "macro_whip", {"macro": pick_m(1), "dir": "right", "zoom0": 1.20, "zoom1": 1.04}),
-            (2, "cinema_bars", {"a": pick_p(3), "b": pick_p(4), "c": pick_p(0)}),
-            (2, "split_horiz", {"bg": pick_p(2), "top": pick_m(2), "bot": pick_m(3)}),
-            (2, "x_wipe", {"a": pick_p(4), "b": pick_p(1)}),
-            (2, "pip_card", {"bg": pick_p(0), "card": pick_p(2)}),
-            (2, "depth_outro", {"plate": pick_cut(0), "cutout_idx": pick_cut(0)}),
+            (2, "cinema_bars", {"a": next_p(), "b": next_p(), "c": next_p()}),
+            (2, "x_wipe", {"a": next_p(), "b": next_p()}),
+            (1, "hero_punch", {"plate": next_p(), "zoom0": 1.20, "zoom1": 1.04, "angle0": -1.6}),
+            (1, "macro_whip", {"macro": next_m(), "dir": "right", "zoom0": 1.20, "zoom1": 1.04}),
+            (2, "cinema_bars", {"a": next_p(), "b": next_p(), "c": next_p()}),
+            (2, "split_horiz", {"bg": next_p(count_as_shown=False), "top": next_m(), "bot": next_m()}),
+            (2, "x_wipe", {"a": next_p(), "b": next_p()}),
+            (2, "pip_card", {"bg": next_p(count_as_shown=False), "card": next_p()}),
         ]
         seq.extend(pattern)
 
@@ -1211,30 +1235,41 @@ def _build_style_choreography(
         # `viral_mashup`: Shuffle modular viral blocks so EVERY run has fresh order & cuts!
         blocks: list[list[tuple[int, str, dict[str, object]]]] = [
             [
-                (1, "macro_whip", {"macro": pick_m(0), "dir": rng.choice(dirs), "zoom0": 1.20, "zoom1": 1.04}),
-                (1, "macro_whip", {"macro": pick_m(1), "dir": rng.choice(dirs), "zoom0": 1.18, "zoom1": 1.02}),
+                (1, "hero_punch", {"plate": next_p(), "zoom0": 1.20, "zoom1": 1.04, "angle0": -1.8}),
+                (1, "macro_whip", {"macro": next_m(), "dir": rng.choice(dirs), "zoom0": 1.18, "zoom1": 1.02}),
             ],
-            [(2, "split_vert", {"bg": pick_p(1), "panel": pick_p(2)})],
-            [(2, "cutout_drop", {"bg_plate": pick_p(2), "cutout_idx": pick_cut(1)})],
-            [(2, "split_horiz", {"bg": pick_p(3), "top": pick_m(2), "bot": pick_m(3)})],
-            [(2, "cinema_bars", {"a": pick_p(0), "b": pick_p(3), "c": pick_p(4)})],
-            [(2, "pip_card", {"bg": pick_p(4), "card": pick_p(1)})],
-            [(2, "x_wipe", {"a": pick_p(3), "b": pick_p(0)})],
+            [(2, "split_vert", {"bg": next_p(count_as_shown=False), "panel": next_p()})],
+            [(2, "cutout_drop", {"bg_plate": next_p(count_as_shown=False), "cutout_idx": pick_cut(1)})],
+            [(2, "split_horiz", {"bg": next_p(count_as_shown=False), "top": next_m(), "bot": next_m()})],
+            [(2, "cinema_bars", {"a": next_p(), "b": next_p(), "c": next_p()})],
+            [(2, "pip_card", {"bg": next_p(count_as_shown=False), "card": next_p()})],
+            [(2, "x_wipe", {"a": next_p(), "b": next_p()})],
             [
-                (1, "macro_whip", {"macro": pick_m(4), "dir": rng.choice(dirs), "zoom0": 1.22, "zoom1": 1.04}),
-                (1, "macro_whip", {"macro": pick_m(5), "dir": rng.choice(dirs), "zoom0": 1.20, "zoom1": 1.03}),
+                (1, "hero_punch", {"plate": next_p(), "zoom0": 1.22, "zoom1": 1.04, "angle0": 1.8}),
+                (1, "macro_whip", {"macro": next_m(), "dir": rng.choice(dirs), "zoom0": 1.20, "zoom1": 1.03}),
             ],
         ]
         rng.shuffle(blocks)
         for blk in blocks:
             seq.extend(blk)
-        seq.append((2, "depth_outro", {"plate": pick_cut(0), "cutout_idx": pick_cut(0)}))
 
-    # Extra safety tail blocks in case of higher-BPM tracks (>135 BPM)
+    # GUARANTEE EVERY SINGLE UPLOADED IMAGE (up to 15) appears clearly in the Reel!
+    unseen = [i for i in p_deck if i not in shown_plates]
+    while len(unseen) >= 3:
+        a, b, c = unseen.pop(0), unseen.pop(0), unseen.pop(0)
+        seq.append((2, "cinema_bars", {"a": a, "b": b, "c": c}))
+        shown_plates.update((a, b, c))
+    for rem_idx in unseen:
+        seq.append((1, "hero_punch", {"plate": rem_idx, "zoom0": 1.20, "zoom1": 1.03, "angle0": rng.choice([-1.8, 1.8])}))
+        shown_plates.add(rem_idx)
+
+    seq.append((2, "depth_outro", {"plate": pick_cut(0), "cutout_idx": pick_cut(0)}))
+
+    # Extra safety tail blocks in case of higher-BPM or longer 22s+ tracks
     seq.extend(
         [
-            (2, "hero_punch", {"plate": pick_p(1), "zoom0": 1.18, "zoom1": 1.02, "angle0": -1.8, "title": "outro"}),
-            (2, "split_vert", {"bg": pick_p(0), "panel": pick_p(3)}),
+            (2, "hero_punch", {"plate": next_p(), "zoom0": 1.18, "zoom1": 1.02, "angle0": -1.8, "title": "outro"}),
+            (2, "split_vert", {"bg": next_p(count_as_shown=False), "panel": next_p()}),
             (2, "depth_outro", {"plate": pick_cut(0), "cutout_idx": pick_cut(0)}),
         ]
     )
@@ -1242,17 +1277,18 @@ def _build_style_choreography(
 
 
 def _auto_macro_crops_for_images(imgs: Sequence[Path]) -> list[tuple[int, tuple[float, float, float, float]]]:
-    """Build 6 dynamic crisp macro crop boxes spread across whatever images the user uploaded."""
+    """Build crisp macro crop boxes covering every uploaded image (at least 6, up to 15)."""
     boxes = [
-        (0.05, 0.28, 0.60, 0.82),  # left headlight / front detail
-        (0.38, 0.32, 0.94, 0.86),  # right headlight / fender angle
-        (0.18, 0.34, 0.82, 0.86),  # center front grille / subject face
-        (0.02, 0.40, 0.62, 0.94),  # lower-left wheel / aero splitter
-        (0.36, 0.16, 0.92, 0.74),  # upper-right roofline / hood line
-        (0.42, 0.42, 0.98, 0.96),  # lower-right wheel / rear diffuser
+        (0.05, 0.28, 0.60, 0.82),
+        (0.38, 0.32, 0.94, 0.86),
+        (0.18, 0.34, 0.82, 0.86),
+        (0.02, 0.40, 0.62, 0.94),
+        (0.36, 0.16, 0.92, 0.74),
+        (0.42, 0.42, 0.98, 0.96),
     ]
     n = max(1, len(imgs))
-    return [(i % n, box) for i, box in enumerate(boxes)]
+    total = max(6, n)
+    return [(i % n, boxes[i % len(boxes)]) for i in range(total)]
 
 
 # ---------------------------------------------------------------------------
@@ -1319,15 +1355,16 @@ def render_viral_car_edit(
     drop_t = analysis.drop_time_in_window_sec
     total_frames = int(round(dur * fps))
 
-    # 2. Load & grade plates + macro crops + pre-blurred backgrounds (huge 60fps speedup!)
+    # 2. Load & grade plates + macro crops + pre-blurred backgrounds (up to MAX_VIRAL_IMAGES = 15!)
+    capped_imgs = imgs[:MAX_VIRAL_IMAGES]
     plates: list[np.ndarray] = []
-    for p in imgs[:10]:
+    for p in capped_imgs:
         raw = load_cover_9_16(p, width=REEL_W, height=REEL_H, centering=(0.5, 0.52), zoom_margin=1.18)
         plates.append(_apply_grade_mode(raw, grade_mode))
 
     macros: list[np.ndarray] = []
-    for idx_i, box in _auto_macro_crops_for_images(imgs[:10]):
-        m_img = load_macro_crop_9_16(imgs[idx_i % len(imgs[:10])], box_norm=box, width=REEL_W, height=REEL_H, zoom_margin=1.16)
+    for idx_i, box in _auto_macro_crops_for_images(capped_imgs):
+        m_img = load_macro_crop_9_16(capped_imgs[idx_i % len(capped_imgs)], box_norm=box, width=REEL_W, height=REEL_H, zoom_margin=1.16)
         macros.append(_apply_grade_mode(m_img, grade_mode))
 
     base_1080 = [transform_frame(pl, zoom=1.0) for pl in plates]
@@ -1338,12 +1375,12 @@ def render_viral_car_edit(
         for b in base_1080
     ]
 
-    # 3. Extract up to 3 clean transparent foreground subject cutouts via `rembg`
+    # 3. Extract up to 3 clean transparent foreground subject cutouts via `rembg` (spread across batch)
     logger.info("Extracting transparent subject cutouts with rembg...")
     from rembg import new_session
 
     rembg_sess = new_session("u2net")
-    cutout_candidates = [0, min(1, len(base_1080) - 1), min(len(base_1080) - 1, 3)]
+    cutout_candidates = [0, len(base_1080) // 2, len(base_1080) - 1]
     cutout_indices = list(dict.fromkeys(cutout_candidates))
     cutouts: dict[int, np.ndarray] = {
         ci: extract_subject_cutout_bgra(base_1080[ci], session=rembg_sess)
