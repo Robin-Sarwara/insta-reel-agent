@@ -56,7 +56,9 @@ def test_analyze_music_drop_skips_quiet_intro_and_locks_drop(tmp_path: Path) -> 
 
 
 def test_style_choreographies_are_distinct_and_non_repeating() -> None:
-    assert len(VIRAL_STYLE_CHOICES) == 6
+    assert len(VIRAL_STYLE_CHOICES) == 7
+    assert any(k == "part_flash_glow" for k, _ in VIRAL_STYLE_CHOICES)
+    assert any(k == "soft_cinema_slowmo" and "Smooth" in lbl for k, lbl in VIRAL_STYLE_CHOICES)
     assert len(VIRAL_MUSIC_POOL) >= 12
     c1 = _build_style_choreography(
         style="viral_mashup", num_plates=5, num_macros=6, cutout_indices=[0, 1, 2], rng=random.Random(1)
@@ -322,3 +324,38 @@ def test_smooth_soft_cinema_shots_log_zoom_and_moody_grade() -> None:
     assert graded.shape == bright.shape
     # Moody low-key grade should be gently darker than bright source
     assert float(graded.mean()) < float(bright.mean())
+
+
+def test_part_flash_glow_masks_bloom_and_pulse(tmp_path: Path) -> None:
+    from insta_agent.config import Settings
+    from insta_agent.viral_vfx import (
+        apply_part_flash_pulse,
+        build_part_glow_layer,
+        detect_car_part_flash_masks,
+    )
+
+    s = Settings(gemini_api_key="", output_dir=tmp_path / "out", data_dir=tmp_path / "data")
+    plans = detect_car_part_flash_masks(s, [Path("c0.png"), Path("c1.png")], mock=True)
+    assert len(plans) == 2
+    assert len(plans[0]) >= 3
+    head_reg = plans[0][0]
+    core, glow = build_part_glow_layer((1920, 1080), head_reg)
+    assert core.shape == (1920, 1080)
+    assert glow.shape == (1920, 1080, 3)
+
+    dark_car = np.full((1920, 1080, 3), 40, dtype=np.uint8)
+    flashed = apply_part_flash_pulse(dark_car, core, glow, 1.0, glow_tint=head_reg.glow_tint)
+    assert flashed.shape == dark_car.shape
+    # Glowing polygon region must blaze near pure white while far background corner stays dark!
+    assert float(flashed[int(1920 * 0.59), int(1080 * 0.24)].mean()) > 235.0
+    assert float(flashed[40, 40].mean()) < 55.0
+
+    seq = _build_style_choreography(
+        style="part_flash_glow",
+        num_plates=5,
+        num_macros=5,
+        cutout_indices=[0, 2, 4],
+        rng=random.Random(3),
+    )
+    assert all(k == "part_flash" for _, k, _ in seq)
+    assert {int(p["plate"]) for _, _, p in seq} == set(range(5))

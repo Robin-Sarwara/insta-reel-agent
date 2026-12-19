@@ -45,6 +45,7 @@ ViralEditStyle = Literal[
     "stomp_title_strobe",
     "cinema_strip_hype",
     "soft_cinema_slowmo",
+    "part_flash_glow",
 ]
 
 VIRAL_STYLE_CHOICES: list[tuple[ViralEditStyle, str]] = [
@@ -53,7 +54,8 @@ VIRAL_STYLE_CHOICES: list[tuple[ViralEditStyle, str]] = [
     ("split_panel_velocity", "⚡ Split-Panel Velocity (Vertical/Horizontal Splits + PiP)"),
     ("stomp_title_strobe", "🎬 3D Stomp Depth & RGB Strobe (Text Behind Subject)"),
     ("cinema_strip_hype", "🎞️ Cinema Strip & X-Mask Hype (3-Bar Reveals + Wipes)"),
-    ("soft_cinema_slowmo", "🌙 Soft Cinema Slow-Mo (Silky Dissolves + Light Leaks)"),
+    ("soft_cinema_slowmo", "🌙 Smooth Cinema Slow-Mo (Silky Glides + Crisp Macro Cuts)"),
+    ("part_flash_glow", "💡 Part-Flash Glow Edit (Headlight/Grille/Wheel/Glass Pulse)"),
 ]
 
 # Diverse high-impact beat-drop track pools by subject vibe (rotated so the agent NEVER repeats!)
@@ -1525,6 +1527,257 @@ def render_soft_zoom_dissolve(
 # ---------------------------------------------------------------------------
 
 
+class PartFlashRegion(BaseModel):
+    """Tight normalized polygon outline for one glowing car/subject part (headlight, grille, glass, wheel, tail)."""
+
+    part_name: str = Field(default="headlights", description="e.g. headlights, grille, windshield, front_wheel, rear_wheel, taillights, exhaust.")
+    points: list[list[float]] = Field(
+        default_factory=list,
+        description="Normalized [x, y] vertices (0.0..1.0) hugging the EXACT contour of this part (6-14 points).",
+    )
+    glow_tint: Literal["white", "ice", "crimson", "amber"] = Field(
+        default="white",
+        description="Pure white for headlights/grille/glass/wheels; crimson for taillights if desired.",
+    )
+
+
+class PartFlashImagePlan(BaseModel):
+    image_index: int = 0
+    parts: list[PartFlashRegion] = Field(default_factory=list)
+
+
+class PartFlashBatchPlan(BaseModel):
+    images: list[PartFlashImagePlan] = Field(default_factory=list)
+
+
+def detect_car_part_flash_masks(
+    settings: Settings,
+    image_paths: Sequence[Path],
+    *,
+    mock: bool = False,
+) -> list[list[PartFlashRegion]]:
+    """Use Gemini Vision to outline exact glowing polygons (headlights, grille, windshield, wheels, taillights) per photo."""
+    count = len(image_paths)
+    default_regions = [
+        PartFlashRegion(
+            part_name="headlights",
+            points=[[0.14, 0.56], [0.34, 0.57], [0.35, 0.62], [0.15, 0.61]],
+            glow_tint="white",
+        ),
+        PartFlashRegion(
+            part_name="grille",
+            points=[[0.31, 0.65], [0.69, 0.65], [0.68, 0.75], [0.32, 0.75]],
+            glow_tint="white",
+        ),
+        PartFlashRegion(
+            part_name="windshield",
+            points=[[0.30, 0.57], [0.70, 0.57], [0.74, 0.65], [0.26, 0.65]],
+            glow_tint="ice",
+        ),
+        PartFlashRegion(
+            part_name="front_wheel",
+            points=[[0.18, 0.68], [0.30, 0.66], [0.34, 0.74], [0.28, 0.81], [0.18, 0.80], [0.14, 0.74]],
+            glow_tint="white",
+        ),
+    ]
+    fallback = [[r.model_copy(deep=True) for r in default_regions] for _ in range(count)]
+    if mock or not settings.has_gemini or count == 0:
+        return fallback
+
+    results: list[list[PartFlashRegion]] = []
+    client = genai.Client(api_key=settings.gemini_api_key)
+    model_name = settings.gemini_video_editor_model or "gemini-3.8-flash"
+
+    # Analyze each image in clean 1-image calls for MAXIMUM polygon coordinate precision (zero cross-image drift!)
+    for idx, p in enumerate(image_paths):
+        try:
+            with Image.open(p) as im:
+                im = ImageOps.exif_transpose(im).convert("RGB")
+                # Work in EXACT 9:16 cover framing so polygon coords match rendered canvas 1:1!
+                ow, oh = im.size
+                if oh > 0 and (ow / float(oh)) <= 0.90:
+                    im = ImageOps.fit(im, (720, 1280), method=Image.Resampling.LANCZOS, centering=(0.5, 0.52))
+                else:
+                    im.thumbnail((720, 1280), Image.Resampling.LANCZOS)
+                buf = BytesIO()
+                im.save(buf, format="JPEG", quality=88)
+
+            prompt = (
+                "You are a precision VFX rotoscoping artist for a viral car-part GLOW FLASH edit (like CapCut headlight/grille/windshield/wheel pulses).\n"
+                "For this single car photo, return 4 to 5 DISTINCT visible car parts in `parts` (in the best flash order from front to back or top to bottom).\n"
+                "CRITICAL: Always outline ONE SINGLE part per entry (NEVER combine left+right headlights or front+rear wheels into one polygon!).\n"
+                "Pick ONLY parts that are CLEARLY visible in this exact angle:\n"
+                "- Front / Front 3/4 view: `left_headlight`, `right_headlight`, `grille`, `windshield`, `front_wheel`\n"
+                "- Side view: `front_wheel`, `rear_wheel`, `side_window`, `side_vent`\n"
+                "- Rear / Rear 3/4 view: `left_taillight`, `right_taillight`, `rear_window`, `rear_wheel`, `diffuser`\n"
+                "CRITICAL COORDINATE RULES:\n"
+                "- Return `points` as a closed normalized polygon list of 6 to 14 `[x, y]` pairs where `x` is 0.0 (left edge) to 1.0 (right edge) and `y` is 0.0 (top edge) to 1.0 (bottom edge).\n"
+                "- Trace the EXACT tight outer edge of ONLY that part (do NOT include the bumper/road/sky around it!).\n"
+                "- For `headlight` / `grille` / `windshield` / `wheel` / `side_window`: set `glow_tint=\"white\"` (or `\"ice\"` for glass).\n"
+                "- For `taillight`: set `glow_tint=\"crimson\"`.\n"
+                "Return JSON matching `PartFlashImagePlan`."
+            )
+            parsed: PartFlashImagePlan | None = None
+            last_exc: Exception | None = None
+            for attempt in range(2):
+                try:
+                    res = client.models.generate_content(
+                        model=model_name,
+                        contents=[
+                            types.Part.from_bytes(data=buf.getvalue(), mime_type="image/jpeg"),
+                            prompt,
+                        ],
+                        config=types.GenerateContentConfig(
+                            response_mime_type="application/json",
+                            response_schema=PartFlashImagePlan,
+                            temperature=0.05,
+                        ),
+                    )
+                    parsed = PartFlashImagePlan.model_validate_json(res.text)
+                    break
+                except Exception as exc_try:
+                    last_exc = exc_try
+            if parsed is None:
+                raise last_exc or RuntimeError("Empty PartFlashImagePlan")
+            valid_parts: list[PartFlashRegion] = []
+            for reg in parsed.parts:
+                pts = [
+                    [max(0.0, min(1.0, float(pt[0]))), max(0.0, min(1.0, float(pt[1])))]
+                    for pt in reg.points
+                    if isinstance(pt, (list, tuple)) and len(pt) >= 2
+                ]
+                if len(pts) >= 3:
+                    valid_parts.append(
+                        PartFlashRegion(
+                            part_name=(reg.part_name or "part").strip().lower(),
+                            points=pts,
+                            glow_tint=reg.glow_tint if reg.glow_tint in ("white", "ice", "crimson", "amber") else "white",
+                        )
+                    )
+            results.append(valid_parts[:6] if valid_parts else fallback[idx])
+            logger.info(
+                "PartFlash polygons [%d %s]: %s",
+                idx,
+                Path(p).name,
+                ", ".join(f"{r.part_name}({len(r.points)}pt)" for r in results[-1]),
+            )
+        except Exception as exc:
+            logger.warning("PartFlash polygon detection failed on %s (%s); using fallback.", p, exc)
+            results.append(fallback[idx])
+    return results
+
+
+def _chaikin_smooth_closed(pts: np.ndarray, iterations: int = 2) -> np.ndarray:
+    """Subdivide a closed polygon smoothly (Chaikin corner cutting) for organic car contours."""
+    cur = pts.astype(np.float32)
+    for _ in range(iterations):
+        nxt = np.empty((len(cur) * 2, 2), dtype=np.float32)
+        p_next = np.roll(cur, -1, axis=0)
+        nxt[0::2] = 0.75 * cur + 0.25 * p_next
+        nxt[1::2] = 0.25 * cur + 0.75 * p_next
+        cur = nxt
+    return cur
+
+
+def build_part_glow_layer(
+    shape_hw: tuple[int, int],
+    region: PartFlashRegion,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Rasterize a razor-clean core fill mask + multi-layer optical bloom halo for one car part."""
+    h, w = shape_hw
+    mask_u8 = np.zeros((h, w), dtype=np.uint8)
+    pts_px = np.array(
+        [[pt[0] * (w - 1), pt[1] * (h - 1)] for pt in region.points],
+        dtype=np.float32,
+    )
+    tokens = set((region.part_name or "").lower().replace("-", "_").split("_"))
+    is_single_wheel = bool(tokens & {"wheel", "rim", "tire", "tyre"}) and not bool(tokens & {"wheels", "rims", "tires", "tyres", "trim"})
+    drew_ellipse = False
+    if is_single_wheel and len(pts_px) >= 5:
+        bx, by, bw, bh = cv2.boundingRect(np.round(pts_px).astype(np.int32))
+        if bw > 16 and bh > 16:
+            ell = cv2.fitEllipse(pts_px)
+            (ecx, ecy), (ew, eh), _ang = ell
+            max_side = max(ew, eh)
+            min_side = max(1.0, min(ew, eh))
+            # Guard against degenerate elongated ovals spanning across the whole car!
+            if (
+                max_side / min_side <= 1.75
+                and ew <= bw * 1.28
+                and eh <= bh * 1.28
+                and bx <= ecx <= bx + bw
+                and by <= ecy <= by + bh
+            ):
+                cv2.ellipse(mask_u8, ell, 255, thickness=-1, lineType=cv2.LINE_AA)
+                drew_ellipse = True
+    if not drew_ellipse:
+        if len(pts_px) >= 3:
+            smooth_pts = _chaikin_smooth_closed(pts_px, iterations=2)
+            cv2.fillPoly(mask_u8, [np.round(smooth_pts).astype(np.int32)], 255, lineType=cv2.LINE_AA)
+        else:
+            cv2.fillPoly(mask_u8, [np.round(pts_px).astype(np.int32)], 255, lineType=cv2.LINE_AA)
+    # Feather edge softly so the glowing part melts organically into adjacent bodywork (zero jagged edges!)
+    core = cv2.GaussianBlur(mask_u8.astype(np.float32) / 255.0, (0, 0), sigmaX=2.6, sigmaY=2.6)
+    core = np.clip(core * 1.12, 0.0, 1.0)
+
+    # 3-layer optical bloom halo: crisp tight rim + rich mid glow + wide atmospheric spill
+    b1 = cv2.GaussianBlur(core, (0, 0), sigmaX=10.0, sigmaY=10.0)
+    b2 = cv2.GaussianBlur(core, (0, 0), sigmaX=28.0, sigmaY=28.0)
+    b3 = cv2.GaussianBlur(core, (0, 0), sigmaX=58.0, sigmaY=58.0)
+    halo = np.clip(0.55 * b1 + 0.45 * b2 + 0.30 * b3, 0.0, 1.35)
+
+    # BGR bloom tint colors (core stays blinding near-white; outer halo carries subtle mood tint!)
+    if region.glow_tint == "crimson":
+        halo_bgr = np.array([62.0, 68.0, 255.0], dtype=np.float32)
+        core_bgr = np.array([218.0, 224.0, 255.0], dtype=np.float32)
+    elif region.glow_tint == "ice":
+        halo_bgr = np.array([255.0, 240.0, 212.0], dtype=np.float32)
+        core_bgr = np.array([255.0, 252.0, 246.0], dtype=np.float32)
+    elif region.glow_tint == "amber":
+        halo_bgr = np.array([96.0, 198.0, 255.0], dtype=np.float32)
+        core_bgr = np.array([225.0, 246.0, 255.0], dtype=np.float32)
+    else:
+        halo_bgr = np.array([248.0, 250.0, 255.0], dtype=np.float32)
+        core_bgr = np.array([255.0, 255.0, 255.0], dtype=np.float32)
+
+    glow_bgr = np.clip(
+        core[:, :, None] * core_bgr[None, None, :] * 0.25 + halo[:, :, None] * halo_bgr[None, None, :] * 0.92,
+        0.0,
+        255.0,
+    ).astype(np.float32)
+    return core, glow_bgr
+
+
+def apply_part_flash_pulse(
+    base_bgr: np.ndarray,
+    core_mask: np.ndarray,
+    glow_bgr: np.ndarray,
+    intensity: float,
+    *,
+    glow_tint: str = "white",
+) -> np.ndarray:
+    """Composite a dazzling CapCut-style selective car-part flash pulse at `intensity` (0..1), ROI-accelerated."""
+    k = max(0.0, min(1.0, float(intensity)))
+    if k < 0.015:
+        return base_bgr
+    # Crop blend strictly to non-zero halo bounding box (5-8x faster at 60fps!)
+    ys, xs = np.where(glow_bgr[:, :, 0] + glow_bgr[:, :, 1] + glow_bgr[:, :, 2] > 2.0)
+    if ys.size == 0:
+        return base_bgr
+    y0, y1 = int(ys.min()), int(ys.max()) + 1
+    x0, x1 = int(xs.min()), int(xs.max()) + 1
+
+    out_full = base_bgr.copy()
+    roi = base_bgr[y0:y1, x0:x1].astype(np.float32)
+    halo_norm = np.clip((glow_bgr[y0:y1, x0:x1] * k) / 255.0, 0.0, 0.95)
+    blended = 255.0 - (255.0 - roi) * (1.0 - halo_norm)
+    core_col = np.array([222.0, 228.0, 255.0], dtype=np.float32) if glow_tint == "crimson" else np.array([255.0, 255.0, 255.0], dtype=np.float32)
+    c_alpha = np.clip(core_mask[y0:y1, x0:x1] * (0.94 * (k ** 0.72)), 0.0, 0.96)[:, :, None]
+    blended = blended * (1.0 - c_alpha) + core_col[None, None, :] * c_alpha
+    out_full[y0:y1, x0:x1] = np.clip(blended, 0, 255).astype(np.uint8)
+    return out_full
+
+
 def _build_stomp_progression(title_main: str) -> list[str]:
     clean = (title_main or "BEAST").strip().upper()
     if len(clean) <= 3:
@@ -1665,6 +1918,13 @@ def _build_style_choreography(
             )
         return seq
 
+    elif style == "part_flash_glow":
+        # Part-by-part headlight / grille / windshield / wheel glow-flash sequence
+        seq = []
+        for idx_p in range(max(n_p, 4)):
+            seq.append((4, "part_flash", {"plate": next_p()}))
+        return seq
+
     elif style == "cinema_strip_hype":
         pattern = [
             (2, "cinema_bars", {"a": next_p(), "b": next_p(), "c": next_p()}),
@@ -1803,6 +2063,7 @@ def render_viral_car_edit(
     total_frames = int(round(dur * fps))
 
     is_soft_mode = style == "soft_cinema_slowmo"
+    is_flash_mode = style == "part_flash_glow"
     # 2. Load & grade plates + macro crops + pre-blurred backgrounds (up to MAX_VIRAL_IMAGES = 15!)
     capped_imgs = imgs[:MAX_VIRAL_IMAGES]
     plates: list[np.ndarray] = []
@@ -1813,7 +2074,7 @@ def render_viral_car_edit(
     cutout_indices: list[int] = [0]
     cutouts: dict[int, np.ndarray] = {}
 
-    if not is_soft_mode:
+    if not is_soft_mode and not is_flash_mode:
         for p in capped_imgs:
             raw = load_cover_9_16(p, width=REEL_W, height=REEL_H, centering=(0.5, 0.52), zoom_margin=1.18)
             plates.append(_apply_grade_mode(raw, grade_mode))
@@ -2005,11 +2266,77 @@ def render_viral_car_edit(
     cutout_intro: np.ndarray | None = None
     cutout_drop_hero: np.ndarray | None = None
     drop_bg_blur: np.ndarray | None = None
-    if not is_soft_mode:
+    if not is_soft_mode and not is_flash_mode:
         intro_bg_dark = (cv2.GaussianBlur(base_1080[intro_plate_idx], (15, 15), 0).astype(np.float32) * 0.58).astype(np.uint8)
         cutout_intro = cutouts[intro_plate_idx]
         cutout_drop_hero = cutouts[cutout_indices[-1]]
         drop_bg_blur = dark_blur_1080[min(1, len(dark_blur_1080) - 1)]
+
+    flash_bases: list[np.ndarray] = []
+    flash_layers_per_plate: list[list[tuple[str, str, np.ndarray, np.ndarray]]] = []
+    flash_events: list[tuple[float, int, int]] = []  # (beat_time, plate_idx, part_idx)
+    flash_plate_windows: list[tuple[float, float, int]] = []
+
+    if is_flash_mode:
+        # Build crisp moody plates (slightly deeper darks so pure-white part flashes BLINDINGLY pop!)
+        part_plans = detect_car_part_flash_masks(settings, capped_imgs)
+        for idx_i, p in enumerate(capped_imgs):
+            raw_fl = load_cover_9_16(p, width=REEL_W, height=REEL_H, centering=(0.5, 0.52), zoom_margin=1.0)
+            graded_fl = grade_aggressive_auto(raw_fl)
+            # Subtle 15% exposure pull-down for cinema punch so glowing white headlights/grille/wheels POP hard!
+            darkened_fl = np.clip(graded_fl.astype(np.float32) * 0.84, 0, 255).astype(np.uint8)
+            flash_bases.append(darkened_fl)
+            p_layers: list[tuple[str, str, np.ndarray, np.ndarray]] = []
+            for reg in part_plans[idx_i]:
+                core_m, glow_bgr = build_part_glow_layer((REEL_H, REEL_W), reg)
+                p_layers.append((reg.part_name, reg.glow_tint, core_m, glow_bgr))
+            flash_layers_per_plate.append(p_layers)
+
+        # Divide reel cleanly across all uploaded cars/angles (snapped near music beats!)
+        n_fp = len(flash_bases)
+        raw_step = dur / float(max(1, n_fp))
+        beats_all = [float(b) for b in analysis.beat_times_sec if 0.35 <= b <= dur - 0.15]
+        # Guarantee brisk flash beats even on slow tracks (~2.0-2.5 flashes/sec)
+        if len(beats_all) < int(dur * 1.4):
+            step_f = 60.0 / max(105.0, min(145.0, analysis.bpm or 128.0))
+            beats_all = [round(t, 3) for t in np.arange(0.55, dur - 0.15, step_f)]
+
+        cuts_f = [0.0]
+        for k_c in range(1, n_fp):
+            target_c = k_c * raw_step
+            near_b = min(beats_all, key=lambda b: abs(b - target_c)) if beats_all else target_c
+            cuts_f.append(near_b if abs(near_b - target_c) <= 0.35 and near_b - cuts_f[-1] >= 1.4 else target_c)
+        cuts_f.append(dur)
+
+        flash_plate_windows = [(cuts_f[i], cuts_f[i + 1], i) for i in range(n_fp)]
+        soft_fl_title = render_bold_title_layer(
+            title_main.upper(),
+            font_path=bold_font,
+            font_size=76,
+            color_rgb=(248, 248, 248),
+            stroke_rgb=(0, 0, 0),
+            stroke_width=2,
+            y_center_ratio=0.14,
+            letter_spacing=16,
+            subtitle=title_sub.upper(),
+            subtitle_size=28,
+            subtitle_color_rgb=(218, 222, 230),
+        )
+        scenes = [
+            {"t0": t0_w, "t1": t1_w, "kind": "part_flash", "params": {"plate": pi, "parts": [x[0] for x in flash_layers_per_plate[pi]]}}
+            for t0_w, t1_w, pi in flash_plate_windows
+        ]
+        # Assign one part-flash per beat inside each car's window (skip very first 0.5s for clean dramatic reveal!)
+        for t0_w, t1_w, pi in flash_plate_windows:
+            n_parts = max(1, len(flash_layers_per_plate[pi]))
+            w_beats = [b for b in beats_all if (t0_w - 0.02) <= b < (t1_w - 0.10) and b >= 0.45]
+            for bi, bt in enumerate(w_beats):
+                flash_events.append((bt, pi, bi % n_parts))
+        logger.info(
+            "PartFlash timeline: %d cars, %d beat-synced part flashes",
+            n_fp,
+            len(flash_events),
+        )
 
     if is_soft_mode:
         # Build supersampled moody low-key plates (1.5x canvas -> silky INTER_CUBIC downsample, zero shimmer!)
@@ -2155,6 +2482,67 @@ def render_viral_car_edit(
                 if rem_frames < 57:
                     g_out = ease_in_out_cubic(max(0.0, rem_frames / 57.0))
                     frame = (frame.astype(np.float32) * g_out).astype(np.uint8)
+
+            elif is_flash_mode:
+                # Find active car window
+                w_t0, w_t1, p_idx = flash_plate_windows[-1]
+                for wt0, wt1, pi in flash_plate_windows:
+                    if wt0 <= t_sec < wt1:
+                        w_t0, w_t1, p_idx = wt0, wt1, pi
+                        break
+                local_t = max(0.0, t_sec - w_t0)
+                local_dur = max(0.2, w_t1 - w_t0)
+                prog = min(1.0, local_t / local_dur)
+
+                base_img = flash_bases[p_idx]
+                p_layers = flash_layers_per_plate[p_idx]
+
+                # Sum active beat-synced part flash pulses (snap ON sharp, silky exponential decay!)
+                work_img = base_img
+                max_pulse = 0.0
+                for bt, e_pi, part_i in flash_events:
+                    if e_pi != p_idx:
+                        continue
+                    dt_b = t_sec - bt
+                    if -0.015 <= dt_b <= 0.48:
+                        # Instant 1-frame snap attack -> silky exponential bloom falloff
+                        att = 1.0 if dt_b >= 0.0 else max(0.0, 1.0 + dt_b / 0.015)
+                        decay = math.exp(-max(0.0, dt_b) / 0.145)
+                        pulse_k = att * decay
+                        if pulse_k > 0.02:
+                            p_name, p_tint, core_m, glow_bgr = p_layers[part_i % len(p_layers)]
+                            work_img = apply_part_flash_pulse(work_img, core_m, glow_bgr, pulse_k, glow_tint=p_tint)
+                            max_pulse = max(max_pulse, pulse_k)
+
+                # Smooth glacial zoom + tiny crisp beat-lock punch (keeps car parts razor-locked & legible!)
+                slow_z = _log_zoom(1.00, 1.055, prog)
+                cut_punch = 0.032 * math.exp(-local_t / 0.11) if p_idx > 0 else 0.0
+                hit_bump = 0.016 * max_pulse
+                frame = render_focal_ken_burns(
+                    work_img,
+                    fx=0.50,
+                    fy=0.51,
+                    zoom=slow_z + cut_punch + hit_bump,
+                    out_w=REEL_W,
+                    out_h=REEL_H,
+                    smooth_cubic=True,
+                )
+
+                # Crisp subtle white camera-cut micro-flash right on angle switches
+                if p_idx > 0 and local_t < 0.08:
+                    frame = apply_flash(frame, 0.24 * (1.0 - local_t / 0.08))
+
+                # Subtle minimal luxury title only during first 2.2s if user didn't pick No Title
+                if not no_title and p_idx == 0 and 0.12 < prog < 0.72:
+                    t_a = min(1.0, (prog - 0.12) / 0.16) * min(1.0, (0.72 - prog) / 0.16)
+                    frame = composite_bgra_onto_bgr(frame, soft_fl_title, scale=1.0, opacity=t_a * 0.90, shadow_alpha=0.0)
+
+                # Clean cinema fade-in (0.30s) & graceful fade-out to black (0.75s)
+                if f_idx < 18:
+                    frame = (frame.astype(np.float32) * ease_in_out_cubic(f_idx / 18.0)).astype(np.uint8)
+                rem_frames = total_frames - 1 - f_idx
+                if rem_frames < 45:
+                    frame = (frame.astype(np.float32) * ease_in_out_cubic(max(0.0, rem_frames / 45.0))).astype(np.uint8)
 
             elif t_sec < intro_split_t:
                 prog = t_sec / max(0.01, intro_split_t)
@@ -2308,7 +2696,7 @@ def render_viral_car_edit(
                 if rem_frames < 24:
                     frame = (frame.astype(np.float32) * max(0.0, rem_frames / 24.0)).astype(np.uint8)
 
-            frame = apply_vignette(frame, strength=(0.22 if is_soft_mode else 0.30))
+            frame = apply_vignette(frame, strength=(0.22 if is_soft_mode else (0.28 if is_flash_mode else 0.30)))
             proc.stdin.write(frame.tobytes())
     finally:
         try:

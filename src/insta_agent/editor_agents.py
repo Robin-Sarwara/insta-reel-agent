@@ -93,6 +93,7 @@ from insta_agent.renderer import (
 )
 from insta_agent.trends import build_daily_trend_brief
 from insta_agent.viral_vfx import (
+    VIRAL_SOFT_SLOWMO_MUSIC_POOL,
     VIRAL_STYLE_CHOICES,
     ViralEditStyle,
     _hex_to_rgb,
@@ -3316,12 +3317,18 @@ def run_editor_pipeline(
             chosen_song_query = (brief.requested_song_query or "").strip()
 
             if viral_audio_path is None and not chosen_song_query and is_interactive:
-                song_opts = [f"🎵 {s}" for s in creative_brief.recommended_songs[:3]] + [
-                    "🎲 Auto-Pick Fresh Beat-Drop Track"
+                # Match music suggestions directly to selected category (soft dreamy tracks for smooth slow-mo!)
+                pool_recs = (
+                    list(VIRAL_SOFT_SLOWMO_MUSIC_POOL[:3])
+                    if selected_viral_style == "soft_cinema_slowmo"
+                    else list(creative_brief.recommended_songs[:3])
+                )
+                song_opts = [f"🎵 {s}" for s in pool_recs] + [
+                    "🎲 Auto-Pick Fresh Track"
                 ]
                 m_act, m_val = request_telegram_creative_choice(
                     settings,
-                    question="Pick a Music Vibe (auto-synced to its exact bass drop, or type ANY song name):",
+                    question="Pick a Music Vibe (auto-synced to its exact beat/drop, or type ANY song name):",
                     options=song_opts,
                     default_index=0,
                     timeout_sec=min(intake_timeout_sec, 120),
@@ -3330,8 +3337,8 @@ def run_editor_pipeline(
                     shutil.rmtree(edit_dir, ignore_errors=True)
                     return {"status": "CANCELLED", "cancelled": True, "stage": "viral_music"}
                 if m_act in {"pick", "timeout"} and isinstance(m_val, int):
-                    if 0 <= m_val < len(creative_brief.recommended_songs):
-                        chosen_song_query = creative_brief.recommended_songs[m_val]
+                    if 0 <= m_val < len(pool_recs):
+                        chosen_song_query = pool_recs[m_val]
                 elif m_act == "custom" and isinstance(m_val, str) and m_val.strip():
                     chosen_song_query = m_val.strip()
 
@@ -3398,7 +3405,7 @@ def run_editor_pipeline(
                     target_duration_sec=v_dur,
                     buildup_sec=3.0,
                     fps=60,
-                    bass_flutter=True,
+                    bass_flutter=(selected_viral_style not in {"soft_cinema_slowmo", "part_flash_glow"}),
                 )
                 shutil.rmtree(tmp_dir, ignore_errors=True)
                 mp4_info = verify_mp4(out_video, settings)
