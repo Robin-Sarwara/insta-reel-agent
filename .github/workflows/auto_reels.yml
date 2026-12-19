@@ -47,7 +47,6 @@ jobs:
       EDITOR_ENGINE: invideo
       INVIDEO_NO_BROWSER: "1"
       INVIDEO_ALLOW_PAID_CREDITS: "false"
-      INVIDEO_HOME: ${{ runner.temp }}/invideo
       INVIDEO_CREDENTIALS_JSON: ${{ secrets.INVIDEO_CREDENTIALS_JSON }}
       VISUAL_PROVIDER: mix
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -123,6 +122,8 @@ jobs:
         if: steps.resolve.outputs.action == 'on_demand_editor'
         run: |
           npm install -g invideo
+          export INVIDEO_HOME="${RUNNER_TEMP}/invideo"
+          echo "INVIDEO_HOME=$INVIDEO_HOME" >> "$GITHUB_ENV"
           if [ -n "$INVIDEO_CREDENTIALS_JSON" ]; then
             mkdir -p "$INVIDEO_HOME" "$HOME/.config/invideo"
             printf '%s' "$INVIDEO_CREDENTIALS_JSON" > "$INVIDEO_HOME/credentials.json"
