@@ -93,6 +93,7 @@ from insta_agent.renderer import (
 )
 from insta_agent.trends import build_daily_trend_brief
 from insta_agent.viral_vfx import (
+    VIRAL_LYRICAL_CAR_MUSIC_POOL,
     VIRAL_SOFT_SLOWMO_MUSIC_POOL,
     VIRAL_STYLE_CHOICES,
     ViralEditStyle,
@@ -3321,7 +3322,11 @@ def run_editor_pipeline(
                 pool_recs = (
                     list(VIRAL_SOFT_SLOWMO_MUSIC_POOL[:3])
                     if selected_viral_style == "soft_cinema_slowmo"
-                    else list(creative_brief.recommended_songs[:3])
+                    else (
+                        list(VIRAL_LYRICAL_CAR_MUSIC_POOL[:3])
+                        if selected_viral_style == "lyrical_car_edit"
+                        else list(creative_brief.recommended_songs[:3])
+                    )
                 )
                 song_opts = [f"🎵 {s}" for s in pool_recs] + [
                     "🎲 Auto-Pick Fresh Track"
@@ -3405,7 +3410,8 @@ def run_editor_pipeline(
                     target_duration_sec=v_dur,
                     buildup_sec=3.0,
                     fps=60,
-                    bass_flutter=(selected_viral_style not in {"soft_cinema_slowmo", "part_flash_glow"}),
+                    bass_flutter=(selected_viral_style not in {"soft_cinema_slowmo", "part_flash_glow", "lyrical_car_edit"}),
+                    song_title=viral_music_title,
                 )
                 shutil.rmtree(tmp_dir, ignore_errors=True)
                 mp4_info = verify_mp4(out_video, settings)

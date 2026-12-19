@@ -56,8 +56,9 @@ def test_analyze_music_drop_skips_quiet_intro_and_locks_drop(tmp_path: Path) -> 
 
 
 def test_style_choreographies_are_distinct_and_non_repeating() -> None:
-    assert len(VIRAL_STYLE_CHOICES) == 7
+    assert len(VIRAL_STYLE_CHOICES) == 8
     assert any(k == "part_flash_glow" for k, _ in VIRAL_STYLE_CHOICES)
+    assert any(k == "lyrical_car_edit" for k, _ in VIRAL_STYLE_CHOICES)
     assert any(k == "soft_cinema_slowmo" and "Smooth" in lbl for k, lbl in VIRAL_STYLE_CHOICES)
     assert len(VIRAL_MUSIC_POOL) >= 12
     c1 = _build_style_choreography(
@@ -358,4 +359,62 @@ def test_part_flash_glow_masks_bloom_and_pulse(tmp_path: Path) -> None:
         rng=random.Random(3),
     )
     assert all(k == "part_flash" for _, k, _ in seq)
+    assert {int(p["plate"]) for _, _, p in seq} == set(range(5))
+
+
+def test_lyrical_car_edit_events_teal_grade_and_giant_word(tmp_path: Path) -> None:
+    from insta_agent.models import LyricCue, WordTiming
+    from insta_agent.viral_vfx import (
+        VIRAL_LYRICAL_CAR_MUSIC_POOL,
+        build_lyrical_word_events,
+        grade_teal_cinema,
+        render_lyrical_word_layer,
+    )
+
+    assert len(VIRAL_LYRICAL_CAR_MUSIC_POOL) >= 8
+    cues = [
+        LyricCue(
+            start_sec=0.5,
+            end_sec=3.0,
+            text="Take me to the moon",
+            words=[
+                WordTiming(start_sec=0.5, end_sec=0.85, word="Take"),
+                WordTiming(start_sec=0.85, end_sec=1.15, word="me"),
+                WordTiming(start_sec=1.15, end_sec=1.40, word="to"),
+                WordTiming(start_sec=1.40, end_sec=1.70, word="the"),
+                WordTiming(start_sec=1.70, end_sec=2.95, word="moon"),
+            ],
+        )
+    ]
+    events = build_lyrical_word_events(cues, duration_sec=4.0)
+    assert len(events) == 5
+    # Final word forced accent crimson OR hero giant for long sustained power word
+    assert events[-1].word == "MOON"
+    assert events[-1].kind in {"accent", "hero_giant"}
+
+    font_p = get_settings().assets_dir / "fonts" / "Oswald-Medium.ttf"
+    if font_p.exists():
+        from insta_agent.viral_vfx import LyricalWordEvent
+
+        giant = render_lyrical_word_layer(
+            LyricalWordEvent(word="MOON", start_sec=1.7, end_sec=2.9, kind="hero_giant"),
+            font_path=font_p,
+        )
+        assert giant.shape == (1920, 1080, 4)
+        assert int(giant[:, :, 3].max()) >= 150
+
+    sample = np.full((120, 80, 3), 120, dtype=np.uint8)
+    teal = grade_teal_cinema(sample)
+    assert teal.shape == sample.shape
+    # Teal grade boosts blue/green relative to red in mid-dark shadows!
+    assert float(teal[:, :, 0].mean()) > float(teal[:, :, 2].mean())
+
+    seq = _build_style_choreography(
+        style="lyrical_car_edit",
+        num_plates=5,
+        num_macros=5,
+        cutout_indices=[0, 2, 4],
+        rng=random.Random(5),
+    )
+    assert all(k == "lyrical_word" for _, k, _ in seq)
     assert {int(p["plate"]) for _, _, p in seq} == set(range(5))

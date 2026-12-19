@@ -46,6 +46,7 @@ ViralEditStyle = Literal[
     "cinema_strip_hype",
     "soft_cinema_slowmo",
     "part_flash_glow",
+    "lyrical_car_edit",
 ]
 
 VIRAL_STYLE_CHOICES: list[tuple[ViralEditStyle, str]] = [
@@ -56,6 +57,7 @@ VIRAL_STYLE_CHOICES: list[tuple[ViralEditStyle, str]] = [
     ("cinema_strip_hype", "🎞️ Cinema Strip & X-Mask Hype (3-Bar Reveals + Wipes)"),
     ("soft_cinema_slowmo", "🌙 Smooth Cinema Slow-Mo (Silky Glides + Crisp Macro Cuts)"),
     ("part_flash_glow", "💡 Part-Flash Glow Edit (Headlight/Grille/Wheel/Glass Pulse)"),
+    ("lyrical_car_edit", "🎤 Lyrical Car Edit (Word-by-Word Lyrics + Fast Car Cuts)"),
 ]
 
 # Diverse high-impact beat-drop track pools by subject vibe (rotated so the agent NEVER repeats!)
@@ -113,6 +115,19 @@ VIRAL_SOFT_SLOWMO_MUSIC_POOL: tuple[str, ...] = (
     "Night We Met Lord Huron",
     "Midnight City M83",
     "Bloom Paper Kites",
+)
+
+VIRAL_LYRICAL_CAR_MUSIC_POOL: tuple[str, ...] = (
+    "After Dark Mr Kitty",
+    "Sweater Weather The Neighbourhood",
+    "Starboy The Weeknd",
+    "I Wanna Be Yours Arctic Monkeys",
+    "Night Changes One Direction",
+    "Daylight David Kushner",
+    "Die For You The Weeknd",
+    "Blinding Lights The Weeknd",
+    "Ilahi Mohit Chauhan",
+    "Khaabon Ke Parinday",
 )
 
 ViralGradeMode = Literal["aggressive_auto", "cinematic_travel", "clean_portrait"]
@@ -823,6 +838,24 @@ def grade_luxury_soft_cinema(bgr: np.ndarray) -> np.ndarray:
     out = np.clip(arr * 255.0, 0, 255).astype(np.uint8)
     # Whisper-soft anti-alias bloom (zero unsharp mask -> zero moire/shimmer during slow glides!)
     return cv2.GaussianBlur(out, (3, 3), 0.45)
+
+
+def grade_teal_cinema(bgr: np.ndarray) -> np.ndarray:
+    """Moody dark teal-cyan automotive cinema grade matching viral lyrical car edits."""
+    arr = bgr.astype(np.float32) / 255.0
+    # Deeper atmospheric exposure so white/crimson typography pops off the dark paint & sky
+    arr = np.power(np.clip(arr, 0.0, 1.0), 1.24)
+    arr = np.clip(arr * 0.80 + 0.010, 0.0, 1.0)
+    luma = (0.114 * arr[:, :, 0] + 0.587 * arr[:, :, 1] + 0.299 * arr[:, :, 2])[:, :, None]
+    sh = np.power(1.0 - luma, 1.65)
+    hi = np.power(luma, 1.9)
+    # Push deep shadows & mid-darks into rich moody teal-cyan (classic rain-drive aesthetic)
+    arr[:, :, 0] = np.clip(arr[:, :, 0] + sh[:, :, 0] * 0.095 - hi[:, :, 0] * 0.012, 0.0, 1.0)  # B
+    arr[:, :, 1] = np.clip(arr[:, :, 1] + sh[:, :, 0] * 0.072, 0.0, 1.0)                       # G
+    arr[:, :, 2] = np.clip(arr[:, :, 2] - sh[:, :, 0] * 0.032 + hi[:, :, 0] * 0.025, 0.0, 1.0)  # R
+    # Slight desaturation for filmic polish
+    arr = np.clip(luma + (arr - luma) * 0.88, 0.0, 1.0)
+    return np.clip(arr * 255.0, 0, 255).astype(np.uint8)
 
 
 def _apply_grade_mode(bgr: np.ndarray, grade_mode: ViralGradeMode) -> np.ndarray:
@@ -1778,6 +1811,122 @@ def apply_part_flash_pulse(
     return out_full
 
 
+@dataclass(frozen=True)
+class LyricalWordEvent:
+    """One word-locked kinetic lyric event for `lyrical_car_edit`."""
+
+    word: str
+    start_sec: float
+    end_sec: float
+    kind: Literal["normal", "accent", "hero_giant"] = "normal"
+
+
+_LYRICAL_POWER_WORDS: frozenset[str] = frozenset(
+    {
+        "love", "moon", "alive", "fire", "soul", "night", "heart", "die", "fly",
+        "sky", "feel", "dark", "forever", "burn", "fall", "fell", "dreams", "dream",
+        "stars", "eyes", "yours", "mine", "wild", "lost", "free", "always", "never",
+        "light", "shadow", "pain", "save", "stay", "run", "high", "low", "alone",
+        "dil", "pyaar", "pyar", "ishq", "raat", "zindagi", "yaad", "jaan", "sukoon",
+        "khwaab", "chaand", "chand", "saath", "tu", "tere", "meri", "junoon",
+    }
+)
+
+
+def build_lyrical_word_events(
+    cues: Sequence[object],
+    *,
+    duration_sec: float,
+) -> list[LyricalWordEvent]:
+    """Flatten word-synced `LyricCue`s into clean `normal` / `accent` (crimson) / `hero_giant` word events."""
+    raw_words: list[tuple[str, float, float]] = []
+    for cue in cues:
+        words = getattr(cue, "words", None) or []
+        for wt in words:
+            clean = "".join(ch for ch in str(getattr(wt, "word", "") or "").strip() if ch.isalnum() or ch in ("'", "-"))
+            if not clean:
+                continue
+            s_t = max(0.0, float(getattr(wt, "start_sec", 0.0)))
+            e_t = min(duration_sec, max(s_t + 0.14, float(getattr(wt, "end_sec", s_t + 0.30))))
+            raw_words.append((clean.upper(), s_t, e_t))
+    if not raw_words:
+        return []
+
+    events: list[LyricalWordEvent] = []
+    last_hero_t = -9.0
+    for idx, (w_txt, s_t, e_t) in enumerate(raw_words):
+        # Extend hold slightly up to next word start (max +0.35s gap fill so words never flicker blank awkwardly!)
+        if idx + 1 < len(raw_words):
+            nxt_s = raw_words[idx + 1][1]
+            e_hold = min(nxt_s, max(e_t, min(nxt_s, e_t + 0.25)))
+        else:
+            e_hold = min(duration_sec, max(e_t + 0.45, duration_sec - 0.10))
+        dur_w = e_hold - s_t
+        low = w_txt.lower().strip("'-")
+        is_last = idx == len(raw_words) - 1
+        if is_last:
+            kind: Literal["normal", "accent", "hero_giant"] = "accent"
+        elif (dur_w >= 0.68 or (low in _LYRICAL_POWER_WORDS and dur_w >= 0.48)) and len(w_txt) >= 3 and (s_t - last_hero_t) >= 2.2:
+            kind = "hero_giant"
+            last_hero_t = s_t
+        elif low in _LYRICAL_POWER_WORDS or (idx > 0 and idx % 5 == 0):
+            kind = "accent"
+        else:
+            kind = "normal"
+        events.append(LyricalWordEvent(word=w_txt, start_sec=round(s_t, 3), end_sec=round(e_hold, 3), kind=kind))
+    return events
+
+
+def render_lyrical_word_layer(
+    event: LyricalWordEvent,
+    *,
+    font_path: Path,
+) -> np.ndarray:
+    """Render one condensed viral lyric word layer (`normal`, crimson `accent`, or colossal stretched `hero_giant`)."""
+    clean_word = (event.word or "").strip().upper()
+    if not clean_word:
+        return np.zeros((REEL_H, REEL_W, 4), dtype=np.uint8)
+
+    if event.kind == "hero_giant":
+        # Colossal edge-to-edge vertically-stretched translucent poster word (like MOON / LOVE in lyricaledit.mp4!)
+        tmp_w, tmp_h = 1100, 620
+        tmp_im = Image.new("RGBA", (tmp_w, tmp_h), (0, 0, 0, 0))
+        dr = ImageDraw.Draw(tmp_im)
+        fs = 420
+        try:
+            fnt = ImageFont.truetype(str(font_path), fs)
+        except OSError:
+            fnt = ImageFont.load_default()
+        bb = dr.textbbox((0, 0), clean_word, font=fnt)
+        tw, th = max(1, bb[2] - bb[0]), max(1, bb[3] - bb[1])
+        # Scale tight crop horizontally to ~94% screen width and stretch vertically to ~64% height!
+        crop_im = Image.new("RGBA", (tw + 24, th + 24), (0, 0, 0, 0))
+        cdr = ImageDraw.Draw(crop_im)
+        cdr.text((-bb[0] + 12, -bb[1] + 12), clean_word, font=fnt, fill=(238, 240, 236, 178))
+        target_w = int(REEL_W * 0.94)
+        target_h = int(REEL_H * 0.62)
+        stretched = crop_im.resize((target_w, target_h), Image.Resampling.LANCZOS)
+        canvas = Image.new("RGBA", (REEL_W, REEL_H), (0, 0, 0, 0))
+        canvas.paste(stretched, ((REEL_W - target_w) // 2, (REEL_H - target_h) // 2), stretched)
+        rgba = np.array(canvas, dtype=np.uint8)
+        bgr = cv2.cvtColor(rgba[:, :, :3], cv2.COLOR_RGB2BGR)
+        return np.dstack([bgr, rgba[:, :, 3]])
+
+    # Crisp centered normal / crimson accent word (condensed tall poster style, dark edge keeps red sharp even on red cars!)
+    color_rgb = (228, 32, 36) if event.kind == "accent" else (240, 244, 242)
+    font_size = 186 if event.kind == "accent" else 156
+    return render_bold_title_layer(
+        clean_word,
+        font_path=font_path,
+        font_size=font_size,
+        color_rgb=color_rgb,
+        stroke_rgb=(0, 0, 0),
+        stroke_width=(4 if event.kind == "accent" else 2),
+        y_center_ratio=0.50,
+        letter_spacing=4,
+    )
+
+
 def _build_stomp_progression(title_main: str) -> list[str]:
     clean = (title_main or "BEAST").strip().upper()
     if len(clean) <= 3:
@@ -1925,6 +2074,13 @@ def _build_style_choreography(
             seq.append((4, "part_flash", {"plate": next_p()}))
         return seq
 
+    elif style == "lyrical_car_edit":
+        # Word-by-word synced lyric transformation sequence across every uploaded car angle
+        seq = []
+        for idx_p in range(max(n_p, 4)):
+            seq.append((2, "lyrical_word", {"plate": next_p()}))
+        return seq
+
     elif style == "cinema_strip_hype":
         pattern = [
             (2, "cinema_bars", {"a": next_p(), "b": next_p(), "c": next_p()}),
@@ -2024,6 +2180,8 @@ def render_viral_car_edit(
     fps: int = 60,
     seed: int | None = None,
     bass_flutter: bool = True,
+    song_title: str = "",
+    lyric_language: Literal["en", "hi"] = "en",
 ) -> dict[str, object]:
     """Render an ultra-crisp 60fps beat-locked viral edit with real sub-bass image flutter."""
     if not image_paths:
@@ -2064,6 +2222,7 @@ def render_viral_car_edit(
 
     is_soft_mode = style == "soft_cinema_slowmo"
     is_flash_mode = style == "part_flash_glow"
+    is_lyrical_mode = style == "lyrical_car_edit"
     # 2. Load & grade plates + macro crops + pre-blurred backgrounds (up to MAX_VIRAL_IMAGES = 15!)
     capped_imgs = imgs[:MAX_VIRAL_IMAGES]
     plates: list[np.ndarray] = []
@@ -2074,7 +2233,7 @@ def render_viral_car_edit(
     cutout_indices: list[int] = [0]
     cutouts: dict[int, np.ndarray] = {}
 
-    if not is_soft_mode and not is_flash_mode:
+    if not is_soft_mode and not is_flash_mode and not is_lyrical_mode:
         for p in capped_imgs:
             raw = load_cover_9_16(p, width=REEL_W, height=REEL_H, centering=(0.5, 0.52), zoom_margin=1.18)
             plates.append(_apply_grade_mode(raw, grade_mode))
@@ -2266,11 +2425,102 @@ def render_viral_car_edit(
     cutout_intro: np.ndarray | None = None
     cutout_drop_hero: np.ndarray | None = None
     drop_bg_blur: np.ndarray | None = None
-    if not is_soft_mode and not is_flash_mode:
+    if not is_soft_mode and not is_flash_mode and not is_lyrical_mode:
         intro_bg_dark = (cv2.GaussianBlur(base_1080[intro_plate_idx], (15, 15), 0).astype(np.float32) * 0.58).astype(np.uint8)
         cutout_intro = cutouts[intro_plate_idx]
         cutout_drop_hero = cutouts[cutout_indices[-1]]
         drop_bg_blur = dark_blur_1080[min(1, len(dark_blur_1080) - 1)]
+
+    lyrical_plates: list[np.ndarray] = []
+    lyrical_events: list[LyricalWordEvent] = []
+    lyrical_layers: list[np.ndarray] = []
+    lyrical_cut_times: list[tuple[float, float, int]] = []  # (t0, t1, plate_idx)
+
+    if is_lyrical_mode:
+        from insta_agent.lyrics_agents import run_lyrics_subagents
+        from insta_agent.models import AudioTrack
+
+        # Build moody dark teal-cyan graded full-stance + dedicated macro detail plates
+        for p in capped_imgs:
+            raw_l = load_cover_9_16(p, width=REEL_W, height=REEL_H, centering=(0.5, 0.52), zoom_margin=1.10)
+            lyrical_plates.append(grade_teal_cinema(raw_l))
+        for idx_i, box in _auto_macro_crops_for_images(capped_imgs):
+            m_l = load_macro_crop_9_16(capped_imgs[idx_i % len(capped_imgs)], box_norm=box, width=REEL_W, height=REEL_H, zoom_margin=1.10)
+            lyrical_plates.append(grade_teal_cinema(m_l))
+
+        # Run real multi-agent transcriber + word-by-word sync directly on the EXACT sliced audio!
+        a_track = AudioTrack(
+            audio_id="lyrical_car",
+            source="local",
+            title=(song_title or audio_path.stem or "Track"),
+            artist="",
+            local_path=str(analysis.sliced_audio_path),
+            duration_ms=int(round(dur * 1000)),
+        )
+        lyrics_plan = run_lyrics_subagents(
+            settings,
+            a_track,
+            start_sec=0.0,
+            duration_sec=dur,
+            language=lyric_language,
+            temp_dir=work_dir / "_lyrics_sub",
+            mood_category="travel",
+        )
+        lyrical_events = build_lyrical_word_events(lyrics_plan.cues, duration_sec=dur)
+        if not lyrical_events:
+            # Clean minimal beat-word fallback if instrumental track has zero vocals
+            fb_words = [title_main.upper(), *(title_sub.upper().split()), (outro_main or "DRIVE").upper()]
+            fb_words = [w for w in fb_words if w]
+            step_w = dur / max(1, len(fb_words))
+            lyrical_events = [
+                LyricalWordEvent(
+                    word=w,
+                    start_sec=round(i * step_w + 0.1, 3),
+                    end_sec=round((i + 1) * step_w, 3),
+                    kind=("hero_giant" if i == len(fb_words) - 1 else ("accent" if i % 2 == 1 else "normal")),
+                )
+                for i, w in enumerate(fb_words)
+            ]
+        lyrical_layers = [render_lyrical_word_layer(ev, font_path=bold_font) for ev in lyrical_events]
+
+        # Build fast word-locked car transformation cuts (AND dynamic intro/break cuts during vocal pauses!)
+        cut_pts: list[float] = [0.0]
+        first_word_t = lyrical_events[0].start_sec if lyrical_events else dur
+        # Keep intro alive with smooth ~1.15s beat-synced car angle transformations before the singer enters!
+        t_intro = 1.15
+        while t_intro < first_word_t - 0.35:
+            cut_pts.append(round(t_intro, 3))
+            t_intro += 1.15
+        for ev in lyrical_events:
+            # Fill any long instrumental break > 1.6s between sung words
+            while ev.start_sec - cut_pts[-1] > 1.65:
+                cut_pts.append(round(cut_pts[-1] + 1.15, 3))
+            if ev.kind == "hero_giant":
+                # Rapid transformation flash montage right behind colossal MOON / LOVE words!
+                t_c = ev.start_sec
+                while t_c < ev.end_sec - 0.18:
+                    if t_c - cut_pts[-1] >= 0.30:
+                        cut_pts.append(round(t_c, 3))
+                    t_c += 0.34
+            elif ev.start_sec - cut_pts[-1] >= 0.42:
+                cut_pts.append(round(ev.start_sec, 3))
+        cut_pts = [t for t in cut_pts if t < dur - 0.15]
+        cut_pts.append(dur)
+        lyrical_cut_times = [
+            (cut_pts[i], cut_pts[i + 1], i % max(1, len(lyrical_plates)))
+            for i in range(len(cut_pts) - 1)
+        ]
+        scenes = [
+            {"t0": t0_c, "t1": t1_c, "kind": "lyrical_word", "params": {"plate": pi}}
+            for t0_c, t1_c, pi in lyrical_cut_times
+        ]
+        logger.info(
+            "Lyrical Car Edit: %d synced words (%d hero_giant, %d accent) | %d fast car cuts",
+            len(lyrical_events),
+            sum(1 for e in lyrical_events if e.kind == "hero_giant"),
+            sum(1 for e in lyrical_events if e.kind == "accent"),
+            len(lyrical_cut_times),
+        )
 
     flash_bases: list[np.ndarray] = []
     flash_layers_per_plate: list[list[tuple[str, str, np.ndarray, np.ndarray]]] = []
@@ -2482,6 +2732,70 @@ def render_viral_car_edit(
                 if rem_frames < 57:
                     g_out = ease_in_out_cubic(max(0.0, rem_frames / 57.0))
                     frame = (frame.astype(np.float32) * g_out).astype(np.uint8)
+
+            elif is_lyrical_mode:
+                c_t0, c_t1, p_idx = lyrical_cut_times[-1]
+                for ct0, ct1, pi in lyrical_cut_times:
+                    if ct0 <= t_sec < ct1:
+                        c_t0, c_t1, p_idx = ct0, ct1, pi
+                        break
+                local_t = max(0.0, t_sec - c_t0)
+                local_dur = max(0.15, c_t1 - c_t0)
+                prog = min(1.0, local_t / local_dur)
+
+                # Smooth punch-in / drift on every fast car transformation cut
+                cut_zoom = _log_zoom(1.08, 1.01, prog)
+                frame = render_focal_ken_burns(
+                    lyrical_plates[p_idx],
+                    fx=0.50 + (0.015 if p_idx % 2 == 0 else -0.015) * prog,
+                    fy=0.50,
+                    zoom=cut_zoom,
+                    out_w=REEL_W,
+                    out_h=REEL_H,
+                    smooth_cubic=True,
+                )
+
+                # Find active word-locked lyric event
+                active_idx = -1
+                for wi, ev in enumerate(lyrical_events):
+                    if ev.start_sec <= t_sec <= ev.end_sec:
+                        active_idx = wi
+                        break
+
+                # Clean fade to dark black on the very last ~1.1s so the final crimson word lingers dramatically!
+                rem_sec = max(0.0, dur - t_sec)
+                if rem_sec < 1.15:
+                    bg_dim = max(0.0, (rem_sec - 0.35) / 0.80)
+                    frame = (frame.astype(np.float32) * bg_dim).astype(np.uint8)
+
+                if active_idx >= 0:
+                    ev = lyrical_events[active_idx]
+                    ev_t = max(0.0, t_sec - ev.start_sec)
+                    ev_dur = max(0.12, ev.end_sec - ev.start_sec)
+                    # Crisp pop-in scale right on vocal attack!
+                    if ev.kind == "hero_giant":
+                        w_sc = 1.05 - 0.05 * ease_out_expo(min(1.0, ev_t / 0.16))
+                        w_alpha = min(1.0, ev_t / 0.06) * min(1.0, (ev.end_sec - t_sec) / 0.08 if ev.end_sec - t_sec < 0.08 else 1.0)
+                    else:
+                        w_sc = 1.10 - 0.10 * ease_out_expo(min(1.0, ev_t / 0.12))
+                        w_alpha = min(1.0, ev_t / 0.04)
+                    # Subtle white exposure micro-flash on crimson accent cuts
+                    if ev.kind == "accent" and local_t < 0.07:
+                        frame = apply_flash(frame, 0.22 * (1.0 - local_t / 0.07))
+                    frame = composite_bgra_onto_bgr(
+                        frame,
+                        lyrical_layers[active_idx],
+                        scale=w_sc,
+                        opacity=w_alpha,
+                        shadow_alpha=0.0,
+                    )
+
+                # Smooth opening fade-in & closing fade-out
+                if f_idx < 14:
+                    frame = (frame.astype(np.float32) * ease_in_out_cubic(f_idx / 14.0)).astype(np.uint8)
+                rem_frames = total_frames - 1 - f_idx
+                if rem_frames < 24:
+                    frame = (frame.astype(np.float32) * max(0.0, rem_frames / 24.0)).astype(np.uint8)
 
             elif is_flash_mode:
                 # Find active car window
@@ -2696,7 +3010,7 @@ def render_viral_car_edit(
                 if rem_frames < 24:
                     frame = (frame.astype(np.float32) * max(0.0, rem_frames / 24.0)).astype(np.uint8)
 
-            frame = apply_vignette(frame, strength=(0.22 if is_soft_mode else (0.28 if is_flash_mode else 0.30)))
+            frame = apply_vignette(frame, strength=(0.22 if is_soft_mode else (0.34 if is_lyrical_mode else (0.28 if is_flash_mode else 0.30))))
             proc.stdin.write(frame.tobytes())
     finally:
         try:
