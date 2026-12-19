@@ -618,6 +618,72 @@ def extract_frames_from_videos(
     return extracted
 
 
+def _fit_landscape_full_subject_9_16(bgr_orig: np.ndarray, tw: int, th: int) -> np.ndarray:
+    """Fit a landscape/wide photo (e.g. 16:9) into 9:16 showing 100% of the full subject width.
+
+    Seamlessly extends the top sky/horizon and bottom road/foreground with soft-blurred
+    mirror extensions and cosine-feathered top/bottom blending (zero black bars, zero clipped car).
+    """
+    oh, ow = bgr_orig.shape[:2]
+    # Gentle 1.06x overscan trims only 3% empty outer edge while keeping 100% of the car large & bold
+    fg_w_full = int(round(tw * 1.06))
+    fg_h = max(64, min(th, int(round(fg_w_full * (oh / float(max(1, ow)))))))
+    resized = cv2.resize(bgr_orig, (fg_w_full, fg_h), interpolation=cv2.INTER_LANCZOS4)
+    x_crop = max(0, (fg_w_full - tw) // 2)
+    fg = resized[:, x_crop : x_crop + tw]
+
+    # Place crisp full-width car slightly below center (54%) to leave clean open sky headroom for titles
+    y0 = max(0, min(th - fg_h, int(round(th * 0.54 - fg_h * 0.5))))
+    y1 = y0 + fg_h
+
+    canvas = np.zeros((th, tw, 3), dtype=np.uint8)
+    overlap = max(24, int(round(fg_h * 0.14)))
+
+    # 1. Seamless Top Sky Extension (stretch only top 3% pure sky band + heavy blur -> zero upside-down trees/hills!)
+    if y0 > 0:
+        sky_band_h = max(6, int(round(fg_h * 0.03)))
+        sky_src = fg[:sky_band_h, :]
+        # Smooth horizontally first so any corner clouds/hills melt into pure atmospheric sky gradient
+        sky_src = cv2.GaussianBlur(sky_src, (max(41, (int(tw * 0.08) | 1)), 5), 0)
+        top_ext = cv2.resize(sky_src, (tw, y0 + overlap), interpolation=cv2.INTER_LINEAR)
+        k_top = max(51, (int(tw * 0.075) | 1))
+        top_ext = cv2.GaussianBlur(top_ext, (k_top, k_top), 0)
+        grad_top = np.linspace(0.74, 1.0, top_ext.shape[0], dtype=np.float32)[:, None, None]
+        top_ext = np.clip(top_ext.astype(np.float32) * grad_top, 0, 255).astype(np.uint8)
+        canvas[: y0 + overlap, :] = top_ext[: min(th, y0 + overlap), :]
+
+    # 2. Seamless Bottom Road/Asphalt Extension (stretch only bottom 5% ground band + heavy blur -> zero tire ghost!)
+    if y1 < th:
+        road_band_h = max(8, int(round(fg_h * 0.05)))
+        # Trim outer 6% right edge when sampling ground color so any corner icon never smears downward
+        road_src = fg[max(0, fg_h - road_band_h) :, : max(32, int(tw * 0.92))]
+        road_src = cv2.GaussianBlur(road_src, (max(41, (int(tw * 0.08) | 1)), 5), 0)
+        bot_need = (th - y1) + overlap
+        bot_ext = cv2.resize(road_src, (tw, bot_need), interpolation=cv2.INTER_LINEAR)
+        k_bot = max(51, (int(tw * 0.075) | 1))
+        bot_ext = cv2.GaussianBlur(bot_ext, (k_bot, k_bot), 0)
+        grad_bot = np.linspace(1.0, 0.56, bot_ext.shape[0], dtype=np.float32)[:, None, None]
+        bot_ext = np.clip(bot_ext.astype(np.float32) * grad_bot, 0, 255).astype(np.uint8)
+        start_y = max(0, y1 - overlap)
+        canvas[start_y:th, :] = bot_ext[: th - start_y, :]
+
+    # 3. Cosine-feathered vertical blend of the crisp full-width subject band onto the extended canvas
+    feather_top = max(22, min(fg_h // 5, int(round(fg_h * 0.14))))
+    feather_bot = max(28, min(fg_h // 4, int(round(fg_h * 0.21))))
+    alpha = np.ones((fg_h, 1, 1), dtype=np.float32)
+    if y0 > 0 and feather_top > 1:
+        ramp_t = 0.5 * (1.0 - np.cos(np.linspace(0.0, np.pi, feather_top, dtype=np.float32)))
+        alpha[:feather_top, 0, 0] = ramp_t
+    if y1 < th and feather_bot > 1:
+        ramp_b = 0.5 * (1.0 + np.cos(np.linspace(0.0, np.pi, feather_bot, dtype=np.float32)))
+        alpha[fg_h - feather_bot :, 0, 0] = ramp_b
+
+    roi = canvas[y0:y1, :].astype(np.float32)
+    blended = roi * (1.0 - alpha) + fg.astype(np.float32) * alpha
+    canvas[y0:y1, :] = np.clip(blended, 0, 255).astype(np.uint8)
+    return canvas
+
+
 def load_cover_9_16(
     path: Path,
     *,
@@ -626,11 +692,16 @@ def load_cover_9_16(
     centering: tuple[float, float] = (0.5, 0.5),
     zoom_margin: float = 1.0,
 ) -> np.ndarray:
-    """Load an image as BGR uint8 cleanly fitted to (width*margin, height*margin)."""
+    """Load an image as BGR uint8 fitted cleanly to 9:16 (auto full-subject framing for landscape photos)."""
     tw = int(round(width * zoom_margin))
     th = int(round(height * zoom_margin))
     with Image.open(path) as im:
         im = ImageOps.exif_transpose(im).convert("RGB")
+        ow, oh = im.size
+        # Landscape / wide photos (aspect > 0.90): preserve 100% of full car/subject width with seamless sky/road extend!
+        if oh > 0 and (ow / float(oh)) > 0.90:
+            bgr_orig = cv2.cvtColor(np.array(im, dtype=np.uint8), cv2.COLOR_RGB2BGR)
+            return _fit_landscape_full_subject_9_16(bgr_orig, tw, th)
         fitted = ImageOps.fit(im, (tw, th), method=Image.Resampling.LANCZOS, centering=centering)
     return cv2.cvtColor(np.array(fitted, dtype=np.uint8), cv2.COLOR_RGB2BGR)
 

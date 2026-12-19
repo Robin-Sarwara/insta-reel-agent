@@ -218,3 +218,25 @@ def test_all_15_images_covered_across_all_5_viral_styles() -> None:
                 if k in params and isinstance(params[k], int):
                     seen.add(int(params[k]))
         assert seen == set(range(15)), f"Style {style_key} missed plates: {set(range(15)) - seen}"
+
+
+def test_landscape_image_preserves_full_subject_width_in_9_16(tmp_path: Path) -> None:
+    from PIL import Image
+    from insta_agent.viral_vfx import load_cover_9_16
+
+    # Draw a 16:9 image with bright red markers near left (12%) and right (88%) edges (representing front/rear bumpers!)
+    im = Image.new("RGB", (1600, 900), color=(30, 35, 45))
+    px = im.load()
+    for y in range(360, 540):
+        for x in range(180, 260):
+            px[x, y] = (240, 20, 20)  # left bumper
+        for x in range(1340, 1420):
+            px[x, y] = (20, 240, 20)  # right rear tail
+    p = tmp_path / "car_16x9.png"
+    im.save(p)
+
+    out = load_cover_9_16(p, width=1080, height=1920, zoom_margin=1.0)
+    assert out.shape == (1920, 1080, 3)
+    # Both left red bumper and right green tail must still be present (not cropped off!)
+    assert int(out[:, :250, 2].max()) > 200  # BGR Red channel near left edge
+    assert int(out[:, 830:, 1].max()) > 200  # BGR Green channel near right edge
