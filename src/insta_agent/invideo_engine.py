@@ -780,20 +780,6 @@ class InvideoCli:
         ok = rc == 0 and "aren't signed in" not in low and "not signed in" not in low
         return ok, msg
 
-
-def is_invideo_ready(settings: Settings) -> tuple[bool, str]:
-    """Return (True, status_msg) when `invideo` CLI is installed and signed in on this machine."""
-    try:
-        exe = resolve_invideo_exe(settings)
-    except InvideoCliError as exc:
-        return False, str(exc)
-    try:
-        cli = InvideoCli(exe, agent_name=settings.invideo_agent_name)
-        ok, msg = cli.auth_status()
-        return ok, (msg or ("signed in" if ok else "not signed in"))
-    except Exception as exc:
-        return False, str(exc)
-
     def project_new(self, title: str) -> str:
         _, payload, _, _ = self._run(["project", "new", "--title", title], timeout_sec=60)
         url = _find_first_str(payload, ("url", "project_url"))
@@ -921,6 +907,20 @@ def is_invideo_ready(settings: Settings) -> tuple[bool, str]:
             timeout_sec=timeout_sec + 60,
         )
         return payload if isinstance(payload, dict) else {"raw": payload}
+
+
+def is_invideo_ready(settings: Settings) -> tuple[bool, str]:
+    """Return (True, status_msg) when `invideo` CLI is installed and signed in on this machine."""
+    try:
+        exe = resolve_invideo_exe(settings)
+    except InvideoCliError as exc:
+        return False, str(exc)
+    try:
+        cli = InvideoCli(exe, agent_name=settings.invideo_agent_name)
+        ok, msg = cli.auth_status()
+        return ok, (msg or ("signed in" if ok else "not signed in"))
+    except Exception as exc:
+        return False, str(exc)
 
 
 _INVIDEO_SDK_GUIDE = """
