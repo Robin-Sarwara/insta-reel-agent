@@ -95,8 +95,10 @@ from insta_agent.trends import build_daily_trend_brief
 from insta_agent.viral_vfx import (
     VIRAL_STYLE_CHOICES,
     ViralEditStyle,
+    _hex_to_rgb,
     analyze_music_drop_and_beats,
     fetch_fresh_viral_music,
+    plan_viral_vfx_creative_options,
     render_viral_car_edit,
 )
 from insta_agent.visuals import acquire_visual_asset
@@ -3098,8 +3100,8 @@ def _infer_viral_title_and_accent(
             return main_t, sub_t, accent
 
     # Fallback to user's explicit overlay text if short
-    if brief.explicit_overlay_text:
-        words = brief.explicit_overlay_text[0].strip().upper().split()
+    if brief.requested_overlays:
+        words = brief.requested_overlays[0].strip().upper().split()
         if 1 <= len(words) <= 3:
             return " ".join(words[:2]), (words[2] if len(words) > 2 else "VELOCITY"), accent
     return "UNLEASHED", "PURE ENERGY", accent
@@ -3230,31 +3232,152 @@ def run_editor_pipeline(
                     selected_viral_style = "viral_mashup"
 
         if selected_viral_style is not None:
-            # Resolve non-repeating high-energy drop music (user upload -> user requested song -> fresh pool track)
+            recent_audio_titles: list[str] = []
+            try:
+                for row in db.get_recent_reels(limit=10):
+                    aid = row.get("audio_id") if isinstance(row, dict) else getattr(row, "audio_id", None)
+                    if aid:
+                        recent_audio_titles.append(str(aid))
+            except Exception:
+                pass
+            # Universal AI Creative Planner: inspects ANY photos (cars, trips, portraits, gym, etc.)
+            creative_brief = plan_viral_vfx_creative_options(
+                settings,
+                image_paths=[p for _, p in media_files],
+                user_instructions=f"{brief.raw_transcript} {brief.normalized_instructions}".strip(),
+                scene_hint=composition.scene_summary,
+                exclude_songs=recent_audio_titles,
+                mock=mock,
+            )
+
+            # Q2: Ask Title & Subtitle (skipped if user already wrote explicit overlay text)
+            v_no_title = False
+            chosen_opt = creative_brief.title_options[0]
+            v_title = chosen_opt.title_main.strip().upper()
+            v_sub = chosen_opt.title_sub.strip().upper()
+            v_outro_main = (chosen_opt.outro_main or v_title).strip().upper()
+            v_outro_sub = (chosen_opt.outro_sub or "PURE VIBES").strip().upper()
+            v_accent = _hex_to_rgb(creative_brief.accent_hex)
+
+            if brief.requested_overlays:
+                raw_t = brief.requested_overlays[0].strip()
+                if "|" in raw_t:
+                    p1, p2 = [x.strip().upper() for x in raw_t.split("|", 1)]
+                    v_title, v_sub = p1 or v_title, p2 or v_sub
+                else:
+                    v_title = raw_t.upper()
+                    v_sub = ""
+                v_outro_main = v_title
+            elif is_interactive:
+                title_opts = [
+                    f"🏷️ {opt.title_main.upper()} · {opt.title_sub.upper()}"
+                    for opt in creative_brief.title_options[:3]
+                ] + ["🚫 No Title (Pure Visuals)"]
+                t_act, t_val = request_telegram_creative_choice(
+                    settings,
+                    question=(
+                        f"Scene detected ({creative_brief.detected_category.upper()}): "
+                        f"{creative_brief.scene_description or 'Your uploaded media'}\n"
+                        "Pick a Title for your 3D Depth Intro & Drop (or type your own like 'KASOL | VIBES'):"
+                    ),
+                    options=title_opts,
+                    default_index=0,
+                    timeout_sec=min(intake_timeout_sec, 120),
+                )
+                if t_act == "cancel":
+                    shutil.rmtree(edit_dir, ignore_errors=True)
+                    return {"status": "CANCELLED", "cancelled": True, "stage": "viral_title"}
+                if t_act in {"pick", "timeout"} and isinstance(t_val, int):
+                    if t_val == len(title_opts) - 1:
+                        v_no_title = True
+                    elif 0 <= t_val < len(creative_brief.title_options):
+                        chosen_opt = creative_brief.title_options[t_val]
+                        v_title = chosen_opt.title_main.strip().upper()
+                        v_sub = chosen_opt.title_sub.strip().upper()
+                        v_outro_main = (chosen_opt.outro_main or v_title).strip().upper()
+                        v_outro_sub = (chosen_opt.outro_sub or "PURE VIBES").strip().upper()
+                elif t_act == "custom" and isinstance(t_val, str) and t_val.strip():
+                    raw_custom = t_val.strip()
+                    if raw_custom.lower() in {"none", "no", "no title", "skip"}:
+                        v_no_title = True
+                    elif "|" in raw_custom:
+                        p1, p2 = [x.strip().upper() for x in raw_custom.split("|", 1)]
+                        v_title, v_sub = p1 or v_title, p2 or ""
+                        v_outro_main = v_title
+                    else:
+                        v_title = raw_custom.upper()[:20]
+                        v_sub = ""
+                        v_outro_main = v_title
+
+            # Q3: Ask Music Choice (skipped if user uploaded MP3 or named a song already)
             viral_audio_path: Path | None = music_files[0] if music_files else None
             viral_music_title = viral_audio_path.stem if viral_audio_path else ""
             viral_music_artist = ""
-            if viral_audio_path is None:
-                recent_audio_titles = [
-                    str(r.audio_id or "") for r in db.list_recent_reels(limit=10) if getattr(r, "audio_id", None)
+            chosen_song_query = (brief.requested_song_query or "").strip()
+
+            if viral_audio_path is None and not chosen_song_query and is_interactive:
+                song_opts = [f"🎵 {s}" for s in creative_brief.recommended_songs[:3]] + [
+                    "🎲 Auto-Pick Fresh Beat-Drop Track"
                 ]
+                m_act, m_val = request_telegram_creative_choice(
+                    settings,
+                    question="Pick a Music Vibe (auto-synced to its exact bass drop, or type ANY song name):",
+                    options=song_opts,
+                    default_index=0,
+                    timeout_sec=min(intake_timeout_sec, 120),
+                )
+                if m_act == "cancel":
+                    shutil.rmtree(edit_dir, ignore_errors=True)
+                    return {"status": "CANCELLED", "cancelled": True, "stage": "viral_music"}
+                if m_act in {"pick", "timeout"} and isinstance(m_val, int):
+                    if 0 <= m_val < len(creative_brief.recommended_songs):
+                        chosen_song_query = creative_brief.recommended_songs[m_val]
+                elif m_act == "custom" and isinstance(m_val, str) and m_val.strip():
+                    chosen_song_query = m_val.strip()
+
+            # Q4: Ask Reel Length (skipped if user already specified duration)
+            v_dur = float(brief.target_duration_sec or 0.0)
+            if v_dur <= 0.0 and is_interactive:
+                dur_choices = [
+                    (14.0, "⚡ 14s (Fast Punch)"),
+                    (17.0, "🔥 17s (Sweet Spot)"),
+                    (22.0, "🎬 22s (Full Showcase)"),
+                ]
+                d_act, d_val = request_telegram_creative_choice(
+                    settings,
+                    question="How long should the Reel be? (or reply with seconds like 15 or 20):",
+                    options=[lbl for _, lbl in dur_choices],
+                    default_index=1,
+                    timeout_sec=min(intake_timeout_sec, 90),
+                )
+                if d_act == "cancel":
+                    shutil.rmtree(edit_dir, ignore_errors=True)
+                    return {"status": "CANCELLED", "cancelled": True, "stage": "viral_duration"}
+                if d_act in {"pick", "timeout"} and isinstance(d_val, int) and 0 <= d_val < len(dur_choices):
+                    v_dur = dur_choices[d_val][0]
+                elif d_act == "custom" and isinstance(d_val, str):
+                    m_num = re.search(r"\d+(?:\.\d+)?", d_val)
+                    v_dur = float(m_num.group(0)) if m_num else 17.0
+            v_dur = max(10.0, min(26.0, v_dur if v_dur > 0 else 16.5))
+
+            if viral_audio_path is None:
                 fetched = fetch_fresh_viral_music(
                     tmp_dir / "_viral_music",
-                    requested_query=brief.requested_song_query,
+                    requested_query=chosen_song_query,
                     exclude_titles=recent_audio_titles,
                 )
                 if fetched is not None:
                     viral_audio_path, viral_music_title, viral_music_artist = fetched
+
             if viral_audio_path is not None and viral_audio_path.exists():
-                v_title, v_sub, v_accent = _infer_viral_title_and_accent(brief, composition)
-                v_dur = float(brief.target_duration_sec or 16.5)
-                v_dur = max(10.0, min(26.0, v_dur))
                 if settings.has_telegram and not mock:
+                    title_note = "No Title (Pure Visuals)" if v_no_title else f"{v_title}" + (f" · {v_sub}" if v_sub else "")
                     send_telegram_message(
                         settings,
-                        f"🔥 Rendering 60fps Viral Edit [{selected_viral_style}]...\n"
+                        f"🔥 Rendering 60fps Viral Edit [{selected_viral_style} · {creative_brief.detected_category}]...\n"
+                        f"• Title: {title_note}\n"
                         f"• Music: {viral_music_title}" + (f" — {viral_music_artist}" if viral_music_artist else "") + "\n"
-                        f"• Auto-syncing exact bass drop + pure bass-flutter + rembg 3D cutouts!",
+                        f"• Length: {v_dur:.0f}s · Grade: {creative_brief.recommended_grade} · Bass-flutter: {creative_brief.recommended_flutter}",
                     )
                 out_video = edit_dir / "edited_reel.mp4"
                 v_res = render_viral_car_edit(
@@ -3265,8 +3388,13 @@ def run_editor_pipeline(
                     work_dir=tmp_dir,
                     title_main=v_title,
                     title_sub=v_sub,
+                    outro_main=v_outro_main,
+                    outro_sub=v_outro_sub,
                     accent_rgb=v_accent,
                     style=selected_viral_style,
+                    grade_mode=creative_brief.recommended_grade,
+                    flutter_intensity=creative_brief.recommended_flutter,
+                    no_title=v_no_title,
                     target_duration_sec=v_dur,
                     buildup_sec=3.0,
                     fps=60,
@@ -3277,6 +3405,8 @@ def run_editor_pipeline(
                 v_res["mp4_info"] = mp4_info
                 v_res["music_title"] = viral_music_title
                 v_res["music_artist"] = viral_music_artist
+                v_res["detected_category"] = creative_brief.detected_category
+                v_res["title_used"] = "" if v_no_title else f"{v_title} {v_sub}".strip()
                 meta_path = edit_dir / "edit_metadata.json"
                 meta_path.write_text(json.dumps(v_res, indent=2), encoding="utf-8")
                 if settings.has_telegram and not mock:

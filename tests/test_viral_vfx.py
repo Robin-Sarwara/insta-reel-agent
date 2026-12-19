@@ -81,3 +81,115 @@ def test_stomp_progression_and_bass_flutter_shape() -> None:
     out = apply_bass_flutter(img, bass_level=0.95, beat_imp=0.85, frame_idx=12)
     assert out.shape == img.shape
     assert out.dtype == np.uint8
+    out_bal = apply_bass_flutter(img, bass_level=0.95, beat_imp=0.85, frame_idx=12, intensity="balanced")
+    assert out_bal.shape == img.shape
+
+
+def test_universal_creative_planner_adapts_to_travel_portrait_gym_and_cars(tmp_path: Path) -> None:
+    from insta_agent.config import Settings
+    from insta_agent.viral_vfx import (
+        _hex_to_rgb,
+        grade_cinematic_travel,
+        grade_clean_portrait,
+        plan_viral_vfx_creative_options,
+    )
+
+    s = Settings(gemini_api_key="", output_dir=tmp_path / "out", data_dir=tmp_path / "data")
+    trip = plan_viral_vfx_creative_options(s, image_paths=[], user_instructions="Kasol mountain trip photos", mock=True)
+    assert trip.detected_category == "travel"
+    assert trip.recommended_grade == "cinematic_travel"
+    assert trip.recommended_flutter == "balanced"
+    assert len(trip.title_options) == 3
+    assert len(trip.recommended_songs) == 3
+
+    port = plan_viral_vfx_creative_options(s, image_paths=[], user_instructions="my solo aesthetic portraits", mock=True)
+    assert port.detected_category == "portrait"
+    assert port.recommended_grade == "clean_portrait"
+
+    car = plan_viral_vfx_creative_options(s, image_paths=[], user_instructions="lamborghini night car edit", mock=True)
+    assert car.detected_category == "auto"
+    assert car.recommended_grade == "aggressive_auto"
+    assert car.recommended_flutter == "intense"
+
+    assert _hex_to_rgb("#84EB26") == (132, 235, 38)
+    sample = np.full((120, 80, 3), 120, dtype=np.uint8)
+    assert grade_cinematic_travel(sample).shape == sample.shape
+    assert grade_clean_portrait(sample).shape == sample.shape
+
+
+def test_interactive_telegram_viral_flow_asks_style_title_music_and_duration(tmp_path: Path, monkeypatch) -> None:
+    from PIL import Image
+    from unittest.mock import patch
+    from insta_agent import editor_agents
+    from insta_agent.config import Settings
+    from insta_agent.db import Database
+
+    img1 = tmp_path / "trip1.jpg"
+    Image.new("RGB", (1080, 1920), color=(40, 110, 90)).save(img1, format="JPEG")
+    fake_mp3 = tmp_path / "ilahi.m4a"
+    fake_mp3.write_bytes(b"FAKEAUDIO")
+    out_dir = tmp_path / "out"
+
+    s = Settings(
+        gemini_api_key="",
+        telegram_bot_token="123:tok",
+        telegram_chat_id="999",
+        output_dir=out_dir,
+        data_dir=tmp_path / "data",
+    )
+    db = Database(s.db_path)
+
+    # Simulate 4 Telegram interactive choices: Style #0 (viral_mashup), custom Title, Song #1, Duration #2 (22s)
+    responses = iter([
+        ("pick", 0),
+        ("custom", "KASOL | HILLS"),
+        ("pick", 1),
+        ("pick", 2),
+    ])
+    captured_render_kwargs: dict = {}
+
+    def _fake_choice(cfg, question, options, **kw):
+        return next(responses)
+
+    def _fake_render(cfg, **kw):
+        captured_render_kwargs.update(kw)
+        kw["output_mp4"].parent.mkdir(parents=True, exist_ok=True)
+        kw["output_mp4"].write_bytes(b"MP4")
+        return {
+            "status": "EDITED",
+            "engine": "viral_vfx_60fps",
+            "style": kw["style"],
+            "video_path": str(kw["output_mp4"]),
+            "duration_sec": kw["target_duration_sec"],
+            "music_window_start_sec": 5.0,
+            "music_drop_in_reel_sec": 3.0,
+            "bpm": 118.0,
+            "scenes_count": 14,
+        }
+
+    with (
+        patch.object(editor_agents, "telegram_polling_session"),
+        patch.object(editor_agents, "request_telegram_creative_choice", side_effect=_fake_choice),
+        patch.object(editor_agents, "fetch_fresh_viral_music", return_value=(fake_mp3, "Khaabon Ke Parinday", "Shankar")),
+        patch.object(editor_agents, "render_viral_car_edit", side_effect=_fake_render),
+        patch.object(editor_agents, "verify_mp4", return_value={"exists": True, "duration_sec": 22.0}),
+        patch.object(editor_agents, "send_telegram_message"),
+        patch.object(editor_agents, "send_telegram_video", return_value=True),
+    ):
+        res = editor_agents.run_editor_pipeline(
+            s,
+            db,
+            media_paths=[img1],
+            text_instructions=["Kasol mountain trip edit"],
+            interactive_telegram=True,
+            mock=False,
+        )
+
+    assert res["status"] == "EDITED"
+    assert captured_render_kwargs["style"] == "viral_mashup"
+    assert captured_render_kwargs["title_main"] == "KASOL"
+    assert captured_render_kwargs["title_sub"] == "HILLS"
+    assert captured_render_kwargs["grade_mode"] == "cinematic_travel"
+    assert captured_render_kwargs["flutter_intensity"] == "balanced"
+    assert captured_render_kwargs["target_duration_sec"] == 22.0
+    assert captured_render_kwargs["no_title"] is False

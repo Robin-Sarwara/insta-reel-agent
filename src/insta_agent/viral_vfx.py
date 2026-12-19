@@ -26,7 +26,11 @@ from typing import Literal, Sequence
 import cv2
 import httpx
 import numpy as np
+from google import genai
+from google.genai import types
+from io import BytesIO
 from PIL import Image, ImageDraw, ImageFont, ImageOps
+from pydantic import BaseModel, Field
 from scipy.signal import butter, filtfilt, find_peaks
 
 from insta_agent.audio import search_deezer_audio, search_itunes_audio
@@ -50,7 +54,7 @@ VIRAL_STYLE_CHOICES: list[tuple[ViralEditStyle, str]] = [
     ("cinema_strip_hype", "🎞️ Cinema Strip & X-Mask Hype (3-Bar Reveals + Wipes)"),
 ]
 
-# Diverse high-impact beat-drop track pool (rotated so the agent NEVER repeats the same song!)
+# Diverse high-impact beat-drop track pools by subject vibe (rotated so the agent NEVER repeats!)
 VIRAL_MUSIC_POOL: tuple[str, ...] = (
     "NEXT! NCTS",
     "FUNK NA MIRA Rezcaze",
@@ -67,6 +71,201 @@ VIRAL_MUSIC_POOL: tuple[str, ...] = (
     "Hensonn Sahara",
     "PlayaPhonk Phonky Town",
 )
+
+VIRAL_TRAVEL_MUSIC_POOL: tuple[str, ...] = (
+    "Ilahi Mohit Chauhan",
+    "Khaabon Ke Parinday",
+    "Safarnama Lucky Ali",
+    "Midnight City M83",
+    "Sooraj Dooba Hai Arijit",
+    "Memory Reboot VOJ",
+    "Riptide Vance Joy",
+    "Daylight David Kushner",
+    "Nadaan Parinde Mohit",
+    "Phir Se Ud Chala",
+)
+
+VIRAL_PORTRAIT_MUSIC_POOL: tuple[str, ...] = (
+    "Winning Speech Karan Aujla",
+    "Cheques Shubh",
+    "Elevated Shubh",
+    "Softly Karan Aujla",
+    "No Love Shubh",
+    "52 Bars Karan Aujla",
+    "King Shit Shubh",
+    "Memory Reboot VOJ",
+    "Still Rollin Shubh",
+    "Sweater Weather",
+)
+
+ViralGradeMode = Literal["aggressive_auto", "cinematic_travel", "clean_portrait"]
+ViralFlutterIntensity = Literal["intense", "balanced"]
+
+
+class ViralTitleOption(BaseModel):
+    """One scene-matched punchy uppercase title pair for the 60fps Viral VFX engine."""
+
+    title_main: str = Field(description="1-2 short uppercase words for giant 3D depth stomp & drop hero (max 14 chars).")
+    title_sub: str = Field(description="1-2 short uppercase words below main title (max 18 chars).")
+    outro_main: str = Field(default="", description="Optional 1-2 word outro punch (defaults to title_main).")
+    outro_sub: str = Field(default="PURE VIBES", description="Short uppercase outro tagline.")
+
+
+class ViralCreativeBrief(BaseModel):
+    """Gemini Vision creative plan adapting the 60fps Viral VFX engine to ANY subject/photos."""
+
+    detected_category: Literal["auto", "travel", "portrait", "fitness", "lifestyle", "nature", "event"] = "lifestyle"
+    scene_description: str = Field(default="", description="One crisp sentence describing what is in the uploaded images.")
+    title_options: list[ViralTitleOption] = Field(default_factory=list, description="Exactly 3 distinct punchy title pairs matching these images.")
+    recommended_songs: list[str] = Field(default_factory=list, description="Exactly 3 distinct high-energy beat-drop song queries matching the exact mood of these images.")
+    accent_hex: str = Field(default="#EB202A", description="Vibrant hex accent color harmonizing with the photos (e.g. #84EB26 lime, #FAC319 gold, #EB202A red, #37C3FF cyan).")
+    recommended_grade: ViralGradeMode = "cinematic_travel"
+    recommended_flutter: ViralFlutterIntensity = "intense"
+
+
+def _hex_to_rgb(hex_str: str, fallback: tuple[int, int, int] = (235, 32, 42)) -> tuple[int, int, int]:
+    cleaned = (hex_str or "").strip().lstrip("#")
+    if len(cleaned) == 6:
+        try:
+            return (int(cleaned[0:2], 16), int(cleaned[2:4], 16), int(cleaned[4:6], 16))
+        except ValueError:
+            pass
+    return fallback
+
+
+def plan_viral_vfx_creative_options(
+    settings: Settings,
+    *,
+    image_paths: Sequence[Path],
+    user_instructions: str = "",
+    scene_hint: str = "",
+    exclude_songs: Sequence[str] = (),
+    mock: bool = False,
+) -> ViralCreativeBrief:
+    """Inspect ANY uploaded images (cars, trips, portraits, gym, etc.) and propose 3 titles, 3 songs, accent color & grade."""
+    hay = f"{user_instructions} {scene_hint}".lower()
+    is_auto = any(w in hay for w in ("car", "lambo", "bmw", "porsche", "ferrari", "bike", "gt 650", "hunter", "supra", "supercar", "drift"))
+    is_travel = any(w in hay for w in ("trip", "kasol", "manali", "goa", "mountain", "hills", "travel", "beach", "roadtrip", "vacation", "sunset", "ladakh"))
+    is_gym = any(w in hay for w in ("gym", "workout", "fitness", "lift", "physique", "training"))
+
+    def _fallback() -> ViralCreativeBrief:
+        if is_auto:
+            return ViralCreativeBrief(
+                detected_category="auto",
+                scene_description=scene_hint or "High-impact automotive showcase",
+                title_options=[
+                    ViralTitleOption(title_main="UNLEASHED", title_sub="PURE POWER", outro_main="BEAST MODE", outro_sub="NO LIMITS"),
+                    ViralTitleOption(title_main="VELOCITY", title_sub="NIGHT RUN", outro_main="PURE SPEED", outro_sub="UNSTOPPABLE"),
+                    ViralTitleOption(title_main="BUILT DIFFERENT", title_sub="STREET KING", outro_main="DOMINANCE", outro_sub="FULL THROTTLE"),
+                ],
+                recommended_songs=list(VIRAL_MUSIC_POOL[:3]),
+                accent_hex="#EB202A",
+                recommended_grade="aggressive_auto",
+                recommended_flutter="intense",
+            )
+        if is_travel:
+            return ViralCreativeBrief(
+                detected_category="travel",
+                scene_description=scene_hint or "Scenic travel adventure photos",
+                title_options=[
+                    ViralTitleOption(title_main="WANDERLUST", title_sub="PURE ESCAPE", outro_main="MEMORIES", outro_sub="FOREVER WILD"),
+                    ViralTitleOption(title_main="INTO THE WILD", title_sub="NO REGRETS", outro_main="FREEDOM", outro_sub="SOUL TRIP"),
+                    ViralTitleOption(title_main="THE JOURNEY", title_sub="LIVE FREE", outro_main="UNFORGETTABLE", outro_sub="CHASING HORIZONS"),
+                ],
+                recommended_songs=list(VIRAL_TRAVEL_MUSIC_POOL[:3]),
+                accent_hex="#FAC319",
+                recommended_grade="cinematic_travel",
+                recommended_flutter="balanced",
+            )
+        if is_gym:
+            return ViralCreativeBrief(
+                detected_category="fitness",
+                scene_description=scene_hint or "High-energy fitness & gym photos",
+                title_options=[
+                    ViralTitleOption(title_main="NO EXCUSES", title_sub="BEAST MODE", outro_main="RELENTLESS", outro_sub="EARNED DAILY"),
+                    ViralTitleOption(title_main="DISCIPLINE", title_sub="BUILT DIFFERENT", outro_main="UNSTOPPABLE", outro_sub="PURE GRIT"),
+                    ViralTitleOption(title_main="LOCKED IN", title_sub="ZERO LIMITS", outro_main="STRONGER", outro_sub="EVERY REP"),
+                ],
+                recommended_songs=["Winning Speech Karan Aujla", "NEXT! NCTS", "Elevated Shubh"],
+                accent_hex="#EB202A",
+                recommended_grade="aggressive_auto",
+                recommended_flutter="intense",
+            )
+        return ViralCreativeBrief(
+            detected_category="portrait",
+            scene_description=scene_hint or "Personal lifestyle / portrait photos",
+            title_options=[
+                ViralTitleOption(title_main="MAIN CHARACTER", title_sub="PURE AURA", outro_main="UNSTOPPABLE", outro_sub="OWN THE MOMENT"),
+                ViralTitleOption(title_main="TIMELESS", title_sub="DIFFERENT VIBE", outro_main="ICONIC", outro_sub="NO LIMITS"),
+                ViralTitleOption(title_main="FEARLESS", title_sub="MY STORY", outro_main="UNMATCHED", outro_sub="STAY REAL"),
+            ],
+            recommended_songs=list(VIRAL_PORTRAIT_MUSIC_POOL[:3]),
+            accent_hex="#37C3FF",
+            recommended_grade="clean_portrait",
+            recommended_flutter="balanced",
+        )
+
+    if mock or not settings.has_gemini:
+        return _fallback()
+
+    img_exts = {".png", ".jpg", ".jpeg", ".webp"}
+    thumb_parts: list[object] = []
+    for p in [Path(x) for x in image_paths if Path(x).exists() and Path(x).suffix.lower() in img_exts][:4]:
+        try:
+            with Image.open(p) as im:
+                im = ImageOps.exif_transpose(im).convert("RGB")
+                im.thumbnail((512, 512), Image.Resampling.LANCZOS)
+                buf = BytesIO()
+                im.save(buf, format="JPEG", quality=82)
+            thumb_parts.append(types.Part.from_bytes(data=buf.getvalue(), mime_type="image/jpeg"))
+        except Exception:
+            continue
+
+    excluded_note = ", ".join(exclude_songs[:8]) if exclude_songs else "None"
+    prompt = f"""
+You are a viral Instagram Reels Creative Director preparing a 60fps beat-drop VFX edit for the attached photos!
+These photos could be ANYTHING: cars/bikes, mountain/beach trips, solo portraits, friends, gym, sneakers, weddings, or night street photography.
+
+User prompt / notes: {user_instructions or "(none — inspect the photos and choose the coolest vibe!)"}
+Scene hint: {scene_hint or "(none)"}
+Recently used songs to AVOID repeating: {excluded_note}
+
+Return JSON matching `ViralCreativeBrief`:
+1. `detected_category`: one of `auto`, `travel`, `portrait`, `fitness`, `lifestyle`, `nature`, `event`.
+2. `scene_description`: 1 crisp sentence naming the exact subject/place/color visible in the photos (e.g. "Verde Mantis Lamborghini Aventador SVJ on wet midnight asphalt" or "Solo traveler posing in misty green Kasol mountain valley").
+3. `title_options`: EXACTLY 3 distinct, super punchy, Instagram-viral uppercase title pairs (`title_main` 1-2 short words max 14 chars + `title_sub` 1-2 short words + `outro_main` + `outro_sub`) tailored SPECIFICALLY to what's in these photos (e.g. actual car model, trip location, or attitude vibe!).
+4. `recommended_songs`: EXACTLY 3 distinct, real, popular beat-drop songs searchable on Apple Music/iTunes that fit THIS exact category & mood (avoid recently used songs!).
+   - For cars/bikes/gym -> hard phonk / Brazilian funk / dark bass drops (e.g. "NEXT! NCTS", "Dxrk RAVE", "Hensonn Flare", "DVRST Close Eyes", "FUNK NA MIRA Rezcaze", "Kordhell Live Another Day").
+   - For travel/trips/mountains/beach -> uplifting Hindi/English travel drops (e.g. "Ilahi Mohit Chauhan", "Khaabon Ke Parinday", "Safarnama Lucky Ali", "Midnight City M83", "Sooraj Dooba Hai").
+   - For portraits/friends/attitude -> Punjabi hip-hop / aura bass drops (e.g. "Winning Speech Karan Aujla", "Cheques Shubh", "Elevated Shubh", "Softly Karan Aujla", "Memory Reboot VOJ").
+5. `accent_hex`: 1 vibrant hex color that pops beautifully against these photos (match the car paint, sunset gold, mountain emerald, ocean cyan, or warm ivory).
+6. `recommended_grade`:
+   - `aggressive_auto` for cars, bikes, night neon, gym.
+   - `cinematic_travel` for trips, mountains, beaches, nature, sunsets.
+   - `clean_portrait` for human portraits, friends, events (preserves natural skin tones!).
+7. `recommended_flutter`: `intense` for cars/bikes/gym/phonk; `balanced` for travel/portraits so faces stay crystal clean while still feeling every bass kick.
+"""
+    try:
+        client = genai.Client(api_key=settings.gemini_api_key)
+        model_name = settings.gemini_video_editor_model or "gemini-3.8-flash"
+        res = client.models.generate_content(
+            model=model_name,
+            contents=[*thumb_parts, prompt],
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_schema=ViralCreativeBrief,
+                temperature=0.55,
+            ),
+        )
+        brief = ViralCreativeBrief.model_validate_json(res.text)
+        if not brief.title_options:
+            brief.title_options = _fallback().title_options
+        if not brief.recommended_songs:
+            brief.recommended_songs = _fallback().recommended_songs
+        return brief
+    except Exception as exc:
+        logger.warning("Gemini ViralCreativeBrief failed (%s); using smart fallback.", exc)
+        return _fallback()
 
 REEL_W = 1080
 REEL_H = 1920
@@ -483,6 +682,40 @@ def grade_aggressive_auto(bgr: np.ndarray) -> np.ndarray:
     return cv2.addWeighted(out, 1.20, blur, -0.20, 0)
 
 
+def grade_cinematic_travel(bgr: np.ndarray) -> np.ndarray:
+    """Warm filmic travel grade: golden highlights, lifted teal shadows, vibrant skies & natural foliage."""
+    arr = bgr.astype(np.float32) / 255.0
+    arr = np.clip(arr + 0.16 * (arr * (1.0 - arr) * (2.0 * arr - 1.0)) * 2.0, 0.0, 1.0)
+    luma = (0.114 * arr[:, :, 0] + 0.587 * arr[:, :, 1] + 0.299 * arr[:, :, 2])[:, :, None]
+    sh = np.power(1.0 - luma, 1.8)
+    hi = np.power(luma, 1.8)
+    arr[:, :, 0] = np.clip(arr[:, :, 0] + sh[:, :, 0] * 0.022 - hi[:, :, 0] * 0.014, 0.0, 1.0)
+    arr[:, :, 2] = np.clip(arr[:, :, 2] + hi[:, :, 0] * 0.026, 0.0, 1.0)
+    arr = np.clip(luma + (arr - luma) * 1.10, 0.0, 1.0)
+    out = np.clip(arr * 255.0, 0, 255).astype(np.uint8)
+    blur = cv2.GaussianBlur(out, (0, 0), 1.2)
+    return cv2.addWeighted(out, 1.12, blur, -0.12, 0)
+
+
+def grade_clean_portrait(bgr: np.ndarray) -> np.ndarray:
+    """Natural portrait-safe cinema polish: preserves true skin tones with gentle contrast & crispness."""
+    arr = bgr.astype(np.float32) / 255.0
+    arr = np.clip(arr + 0.11 * (arr * (1.0 - arr) * (2.0 * arr - 1.0)) * 1.9, 0.0, 1.0)
+    luma = (0.114 * arr[:, :, 0] + 0.587 * arr[:, :, 1] + 0.299 * arr[:, :, 2])[:, :, None]
+    arr = np.clip(luma + (arr - luma) * 1.05, 0.0, 1.0)
+    out = np.clip(arr * 255.0, 0, 255).astype(np.uint8)
+    blur = cv2.GaussianBlur(out, (0, 0), 1.1)
+    return cv2.addWeighted(out, 1.08, blur, -0.08, 0)
+
+
+def _apply_grade_mode(bgr: np.ndarray, grade_mode: ViralGradeMode) -> np.ndarray:
+    if grade_mode == "cinematic_travel":
+        return grade_cinematic_travel(bgr)
+    if grade_mode == "clean_portrait":
+        return grade_clean_portrait(bgr)
+    return grade_aggressive_auto(bgr)
+
+
 _VIGNETTE_CACHE: dict[tuple[int, int, float], np.ndarray] = {}
 
 
@@ -568,25 +801,24 @@ def apply_bass_flutter(
     bass_level: float,
     beat_imp: float,
     frame_idx: int,
+    intensity: ViralFlutterIntensity = "intense",
 ) -> np.ndarray:
     """Pure image flutter 'feeling the bass': micro-vibration, elastic sub-bass breathe, & impact RGB pulse."""
     energy = max(0.0, min(1.3, 0.55 * bass_level + 0.75 * beat_imp))
     if energy < 0.22:
         return bgr
-    # High-frequency alternating camera flutter + elastic bass zoom pulse
+    scale_k = 0.65 if intensity == "balanced" else 1.0
     pulse = max(0.0, energy - 0.20)
-    zoom_bump = 1.0 + 0.048 * pulse + 0.022 * beat_imp
-    # Rapid alternating directional micro-flutter (changes sign every 2 frames @ 60fps = crisp 15Hz bass shake!)
+    zoom_bump = 1.0 + (0.048 * pulse + 0.022 * beat_imp) * scale_k
     osc_x = math.sin(frame_idx * 1.85) + 0.5 * math.cos(frame_idx * 3.1)
     osc_y = math.cos(frame_idx * 2.15)
-    dx = osc_x * 9.5 * pulse * (0.4 + 0.6 * beat_imp)
-    dy = osc_y * 7.5 * pulse * (0.4 + 0.6 * beat_imp)
-    ang = math.sin(frame_idx * 1.45) * 0.95 * pulse * beat_imp
+    dx = osc_x * 9.5 * scale_k * pulse * (0.4 + 0.6 * beat_imp)
+    dy = osc_y * 7.5 * scale_k * pulse * (0.4 + 0.6 * beat_imp)
+    ang = math.sin(frame_idx * 1.45) * 0.95 * scale_k * pulse * beat_imp
     out = transform_frame(bgr, zoom=zoom_bump, dx=dx, dy=dy, angle_deg=ang)
-    # Subtle brightness throb & RGB split on heavy bass peaks
     if beat_imp > 0.45:
-        out = apply_flash(out, 0.14 * (beat_imp - 0.40))
-    rgb_px = int(round(10.0 * max(0.0, pulse - 0.30) * (0.45 + 0.55 * beat_imp)))
+        out = apply_flash(out, 0.14 * scale_k * (beat_imp - 0.40))
+    rgb_px = int(round(10.0 * scale_k * max(0.0, pulse - 0.30) * (0.45 + 0.55 * beat_imp)))
     if rgb_px >= 2:
         out = apply_rgb_split(out, rgb_px)
     return out
@@ -1035,12 +1267,15 @@ def render_viral_car_edit(
     audio_path: Path,
     output_mp4: Path,
     work_dir: Path,
-    title_main: str = "SUPERCAR",
-    title_sub: str = "UNLEASHED",
+    title_main: str = "UNLEASHED",
+    title_sub: str = "PURE ENERGY",
     outro_main: str = "",
-    outro_sub: str = "PURE POWER",
+    outro_sub: str = "PURE VIBES",
     accent_rgb: tuple[int, int, int] = (235, 32, 42),
     style: ViralEditStyle = "viral_mashup",
+    grade_mode: ViralGradeMode = "aggressive_auto",
+    flutter_intensity: ViralFlutterIntensity = "intense",
+    no_title: bool = False,
     target_duration_sec: float = 16.5,
     buildup_sec: float = 3.0,
     fps: int = 60,
@@ -1087,13 +1322,13 @@ def render_viral_car_edit(
     # 2. Load & grade plates + macro crops + pre-blurred backgrounds (huge 60fps speedup!)
     plates: list[np.ndarray] = []
     for p in imgs[:10]:
-        raw = load_cover_9_16(p, width=REEL_W, height=REEL_H, centering=(0.5, 0.56), zoom_margin=1.18)
-        plates.append(grade_aggressive_auto(raw))
+        raw = load_cover_9_16(p, width=REEL_W, height=REEL_H, centering=(0.5, 0.52), zoom_margin=1.18)
+        plates.append(_apply_grade_mode(raw, grade_mode))
 
     macros: list[np.ndarray] = []
     for idx_i, box in _auto_macro_crops_for_images(imgs[:10]):
         m_img = load_macro_crop_9_16(imgs[idx_i % len(imgs[:10])], box_norm=box, width=REEL_W, height=REEL_H, zoom_margin=1.16)
-        macros.append(grade_aggressive_auto(m_img))
+        macros.append(_apply_grade_mode(m_img, grade_mode))
 
     base_1080 = [transform_frame(pl, zoom=1.0) for pl in plates]
     macro_1080 = [transform_frame(m, zoom=1.0) for m in macros]
@@ -1292,7 +1527,8 @@ def render_viral_car_edit(
                 local_step_p = (prog * len(stomp_steps)) - step_idx
                 stomp_scale = 1.12 - 0.12 * ease_out_expo(min(1.0, local_step_p * 2.4))
                 frame = transform_frame(intro_bg_dark, zoom=1.0 + 0.06 * prog)
-                frame = composite_bgra_onto_bgr(frame, stomp_layers[step_idx], scale=stomp_scale, shadow_alpha=0.0)
+                if not no_title:
+                    frame = composite_bgra_onto_bgr(frame, stomp_layers[step_idx], scale=stomp_scale, shadow_alpha=0.0)
                 frame = composite_bgra_onto_bgr(
                     frame, cutout_intro, scale=1.0 + 0.05 * prog, dy=12.0 * (1.0 - prog), shadow_offset=(0, 18), shadow_alpha=0.55
                 )
@@ -1342,10 +1578,10 @@ def render_viral_car_edit(
                     z = float(pr["zoom0"]) + (float(pr["zoom1"]) - float(pr["zoom0"])) * e
                     ang = float(pr.get("angle0", 0.0)) * (1.0 - e)
                     frame = transform_frame(pl, zoom=z, angle_deg=ang)
-                    if pr.get("title") == "hero" and prog < 0.92:
+                    if not no_title and pr.get("title") == "hero" and prog < 0.92:
                         t_sc = 1.12 - 0.12 * ease_out_expo(min(1.0, prog * 3.0))
                         frame = composite_bgra_onto_bgr(frame, hero_white_title, scale=t_sc, shadow_alpha=0.0)
-                    elif pr.get("title") == "outro":
+                    elif not no_title and pr.get("title") == "outro":
                         frame = composite_bgra_onto_bgr(frame, outro_word, scale=1.0, shadow_alpha=0.0)
 
                 elif kind == "macro_whip":
@@ -1408,18 +1644,22 @@ def render_viral_car_edit(
                     c_idx = int(pr["cutout_idx"])
                     bg_f = transform_frame(plates[c_idx % len(plates)], zoom=1.0 + 0.07 * prog)
                     bg_f = (bg_f.astype(np.float32) * 0.72).astype(np.uint8)
-                    frame = composite_bgra_onto_bgr(bg_f, stomp_layers[-1], scale=1.0 + 0.04 * prog, shadow_alpha=0.0)
+                    if not no_title:
+                        bg_f = composite_bgra_onto_bgr(bg_f, stomp_layers[-1], scale=1.0 + 0.04 * prog, shadow_alpha=0.0)
                     frame = composite_bgra_onto_bgr(
-                        frame, cutouts[c_idx], scale=1.0 + 0.06 * prog, shadow_offset=(0, 22), shadow_alpha=0.55
+                        bg_f, cutouts[c_idx], scale=1.0 + 0.06 * prog, shadow_offset=(0, 22), shadow_alpha=0.55
                     )
-                    frame = composite_bgra_onto_bgr(frame, outro_word, scale=1.0, shadow_alpha=0.0)
+                    if not no_title:
+                        frame = composite_bgra_onto_bgr(frame, outro_word, scale=1.0, shadow_alpha=0.0)
 
                 else:
                     frame = transform_frame(plates[0], zoom=1.0 + 0.06 * prog)
 
                 # PURE BASS FLUTTER ("feeling the bass" on every 808 kick & sustained sub-bass!)
                 if bass_flutter:
-                    frame = apply_bass_flutter(frame, bass_level=bass_lvl, beat_imp=imp, frame_idx=f_idx)
+                    frame = apply_bass_flutter(
+                        frame, bass_level=bass_lvl, beat_imp=imp, frame_idx=f_idx, intensity=flutter_intensity
+                    )
 
                 # Hard drop flash right on main drop_t or crisp cut flash on scene boundaries
                 if abs(t_sec - drop_t) < 0.11:
