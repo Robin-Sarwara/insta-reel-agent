@@ -56,7 +56,7 @@ def test_analyze_music_drop_skips_quiet_intro_and_locks_drop(tmp_path: Path) -> 
 
 
 def test_style_choreographies_are_distinct_and_non_repeating() -> None:
-    assert len(VIRAL_STYLE_CHOICES) == 5
+    assert len(VIRAL_STYLE_CHOICES) == 6
     assert len(VIRAL_MUSIC_POOL) >= 12
     c1 = _build_style_choreography(
         style="viral_mashup", num_plates=5, num_macros=6, cutout_indices=[0, 1, 2], rng=random.Random(1)
@@ -240,3 +240,29 @@ def test_landscape_image_preserves_full_subject_width_in_9_16(tmp_path: Path) ->
     # Both left red bumper and right green tail must still be present (not cropped off!)
     assert int(out[:, :250, 2].max()) > 200  # BGR Red channel near left edge
     assert int(out[:, 830:, 1].max()) > 200  # BGR Green channel near right edge
+
+
+def test_soft_cinema_slowmo_transitions_and_choreography() -> None:
+    from insta_agent.viral_vfx import (
+        VIRAL_SOFT_SLOWMO_MUSIC_POOL,
+        render_light_leak_sweep,
+        render_soft_focus_dissolve,
+        render_soft_zoom_dissolve,
+    )
+
+    assert len(VIRAL_SOFT_SLOWMO_MUSIC_POOL) >= 8
+    img_a = np.full((1920, 1080, 3), 40, dtype=np.uint8)
+    img_b = np.full((1920, 1080, 3), 180, dtype=np.uint8)
+    assert render_soft_focus_dissolve(img_a, img_b, 0.5).shape == img_a.shape
+    assert render_light_leak_sweep(img_a, img_b, 0.5).shape == img_a.shape
+    assert render_soft_zoom_dissolve(img_a, img_b, 0.5).shape == img_a.shape
+
+    seq = _build_style_choreography(
+        style="soft_cinema_slowmo",
+        num_plates=5,
+        num_macros=6,
+        cutout_indices=[0, 2, 4],
+        rng=random.Random(7),
+    )
+    assert all(kind == "soft_slowmo" for _, kind, _ in seq)
+    assert {int(p["plate"]) for _, _, p in seq} == set(range(5))

@@ -279,7 +279,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_edit.add_argument("--prompt", default="", help="Text edit instructions")
     p_edit.add_argument(
         "--viral-style",
-        choices=["viral_mashup", "car_cutout_funk", "split_panel_velocity", "stomp_title_strobe", "cinema_strip_hype"],
+        choices=["viral_mashup", "car_cutout_funk", "split_panel_velocity", "stomp_title_strobe", "cinema_strip_hype", "soft_cinema_slowmo"],
         default=None,
         help="Render directly with the 60fps Viral VFX Bass-Flutter Engine in the chosen category",
     )

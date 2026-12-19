@@ -44,6 +44,7 @@ ViralEditStyle = Literal[
     "split_panel_velocity",
     "stomp_title_strobe",
     "cinema_strip_hype",
+    "soft_cinema_slowmo",
 ]
 
 VIRAL_STYLE_CHOICES: list[tuple[ViralEditStyle, str]] = [
@@ -52,6 +53,7 @@ VIRAL_STYLE_CHOICES: list[tuple[ViralEditStyle, str]] = [
     ("split_panel_velocity", "⚡ Split-Panel Velocity (Vertical/Horizontal Splits + PiP)"),
     ("stomp_title_strobe", "🎬 3D Stomp Depth & RGB Strobe (Text Behind Subject)"),
     ("cinema_strip_hype", "🎞️ Cinema Strip & X-Mask Hype (3-Bar Reveals + Wipes)"),
+    ("soft_cinema_slowmo", "🌙 Soft Cinema Slow-Mo (Silky Dissolves + Light Leaks)"),
 ]
 
 # Diverse high-impact beat-drop track pools by subject vibe (rotated so the agent NEVER repeats!)
@@ -96,6 +98,19 @@ VIRAL_PORTRAIT_MUSIC_POOL: tuple[str, ...] = (
     "Memory Reboot VOJ",
     "Still Rollin Shubh",
     "Sweater Weather",
+)
+
+VIRAL_SOFT_SLOWMO_MUSIC_POOL: tuple[str, ...] = (
+    "Snowfall Oneheart",
+    "Memory Reboot Slowed VOJ",
+    "Sunsetz Cigarettes After Sex",
+    "Apocalypse Cigarettes After Sex",
+    "Resonance HOME",
+    "After Dark Mr Kitty",
+    "Sparks Coldplay",
+    "Night We Met Lord Huron",
+    "Midnight City M83",
+    "Bloom Paper Kites",
 )
 
 ViralGradeMode = Literal["aggressive_auto", "cinematic_travel", "clean_portrait"]
@@ -1167,6 +1182,70 @@ def render_x_mask_wipe(
     return np.clip(blended, 0, 255).astype(np.uint8)
 
 
+_LIGHT_LEAK_X: np.ndarray | None = None
+
+
+def render_soft_focus_dissolve(
+    img_a: np.ndarray,
+    img_b: np.ndarray,
+    progress: float,
+) -> np.ndarray:
+    """Silky cinema cross-dissolve where outgoing softens and incoming blooms cleanly into focus."""
+    p = ease_in_out_cubic(progress)
+    k_a = int(round(p * 26.0)) | 1
+    k_b = int(round((1.0 - p) * 26.0)) | 1
+    soft_a = cv2.GaussianBlur(img_a, (k_a, k_a), 0) if k_a >= 3 else img_a
+    soft_b = cv2.GaussianBlur(img_b, (k_b, k_b), 0) if k_b >= 3 else img_b
+    out = cv2.addWeighted(soft_a, 1.0 - p, soft_b, p, 0.0)
+    # Whisper warm exposure breath at midpoint
+    breath = math.sin(p * math.pi) * 0.14
+    if breath > 0.01:
+        out = apply_flash(out, breath)
+    return out
+
+
+def render_light_leak_sweep(
+    img_a: np.ndarray,
+    img_b: np.ndarray,
+    progress: float,
+) -> np.ndarray:
+    """Dreamy warm amber anamorphic light-leak sweep gliding across a silky cross-dissolve."""
+    global _LIGHT_LEAK_X
+    if _LIGHT_LEAK_X is None:
+        _LIGHT_LEAK_X = np.linspace(0.0, 1.0, REEL_W, dtype=np.float32)[None, :]
+
+    p = ease_in_out_cubic(progress)
+    base = cv2.addWeighted(img_a, 1.0 - p, img_b, p, 0.0).astype(np.float32)
+    # Sweeping vertical beam of golden-amber light across frame
+    center = -0.25 + p * 1.50
+    beam = np.exp(-((_LIGHT_LEAK_X - center) / 0.24) ** 2) * math.sin(p * math.pi)
+    flare = np.zeros((REEL_H, REEL_W, 3), dtype=np.float32)
+    flare[:, :, 0] = beam * 48.0    # B
+    flare[:, :, 1] = beam * 128.0   # G
+    flare[:, :, 2] = beam * 215.0   # R (warm golden amber)
+    # Screen-like soft additive blend
+    out = 255.0 - (255.0 - base) * (1.0 - np.clip(flare / 255.0, 0.0, 0.65))
+    return np.clip(out, 0, 255).astype(np.uint8)
+
+
+def render_soft_zoom_dissolve(
+    img_a: np.ndarray,
+    img_b: np.ndarray,
+    progress: float,
+) -> np.ndarray:
+    """Luxurious slow optical zoom-through dissolve between two car angles."""
+    p = ease_in_out_cubic(progress)
+    za = 1.02 + 0.10 * p
+    zb = 1.11 - 0.09 * p
+    fa = transform_frame(img_a, zoom=za)
+    fb = transform_frame(img_b, zoom=zb)
+    k = int(round(math.sin(p * math.pi) * 14.0)) | 1
+    if k >= 3:
+        fa = cv2.GaussianBlur(fa, (k, k), 0)
+        fb = cv2.GaussianBlur(fb, (k, k), 0)
+    return cv2.addWeighted(fa, 1.0 - p, fb, p, 0.0)
+
+
 # ---------------------------------------------------------------------------
 # Dynamic non-repeating choreography builder per style category
 # ---------------------------------------------------------------------------
@@ -1288,6 +1367,29 @@ def _build_style_choreography(
             (2, "x_wipe", {"a": next_p(), "b": next_p()}),
         ]
         seq.extend(pattern)
+
+    elif style == "soft_cinema_slowmo":
+        # Lush slow-mo grand-tourer sequence: zero strobe, silky optical dissolves & light leaks
+        trans_cycle = ("soft_focus", "light_leak", "soft_zoom")
+        seq = []
+        for idx_s in range(max(n_p, 6)):
+            p_cur = next_p()
+            trans_kind = trans_cycle[idx_s % len(trans_cycle)]
+            seq.append(
+                (
+                    4,
+                    "soft_slowmo",
+                    {
+                        "plate": p_cur,
+                        "zoom0": 1.00 if idx_s % 2 == 0 else 1.09,
+                        "zoom1": 1.09 if idx_s % 2 == 0 else 1.00,
+                        "pan_dir": -1 if idx_s % 2 == 0 else 1,
+                        "trans_in": trans_kind,
+                        "title": "hero" if idx_s == 0 else ("outro" if idx_s == max(n_p, 6) - 1 else ""),
+                    },
+                )
+            )
+        return seq
 
     elif style == "cinema_strip_hype":
         pattern = [
@@ -1621,6 +1723,33 @@ def render_viral_car_edit(
     cutout_intro = cutouts[intro_plate_idx]
     cutout_drop_hero = cutouts[cutout_indices[-1]]
     drop_bg_blur = dark_blur_1080[min(1, len(dark_blur_1080) - 1)]
+    is_soft_mode = style == "soft_cinema_slowmo"
+
+    if is_soft_mode:
+        # Build evenly spaced silky slow-mo scenes across the FULL reel duration (covering every photo!)
+        n_show = len(plates)
+        scene_len = dur / float(max(1, n_show))
+        trans_cycle = ("light_leak", "soft_focus", "soft_zoom")
+        scenes = []
+        for idx_s in range(n_show):
+            t0 = idx_s * scene_len
+            t1 = dur if idx_s == n_show - 1 else (idx_s + 1) * scene_len
+            scenes.append(
+                {
+                    "t0": t0,
+                    "t1": t1,
+                    "kind": "soft_slowmo",
+                    "params": {
+                        "plate": idx_s,
+                        "prev_plate": (idx_s - 1) if idx_s > 0 else -1,
+                        "zoom0": 1.00 if idx_s % 2 == 0 else 1.085,
+                        "zoom1": 1.085 if idx_s % 2 == 0 else 1.00,
+                        "pan_dir": -1.0 if idx_s % 2 == 0 else 1.0,
+                        "trans_in": trans_cycle[idx_s % len(trans_cycle)],
+                        "title": "hero" if idx_s == 0 else ("outro" if idx_s == n_show - 1 else ""),
+                    },
+                }
+            )
 
     try:
         for f_idx in range(total_frames):
@@ -1629,7 +1758,62 @@ def render_viral_car_edit(
             bass_lvl = _bass_at(t_sec)
             frame: np.ndarray
 
-            if t_sec < intro_split_t:
+            if is_soft_mode:
+                sc = scenes[-1]
+                for cand in scenes:
+                    if float(cand["t0"]) <= t_sec < float(cand["t1"]):
+                        sc = cand
+                        break
+                t0 = float(sc["t0"])
+                t1 = float(sc["t1"])
+                local_t = max(0.0, t_sec - t0)
+                local_dur = max(0.2, t1 - t0)
+                prog = min(1.0, local_t / local_dur)
+                pr = sc["params"]  # type: ignore[assignment]
+                p_cur = int(pr["plate"]) % len(plates)
+                p_prev = int(pr["prev_plate"])
+                e_slow = ease_in_out_cubic(prog)
+                z_cur = float(pr["zoom0"]) + (float(pr["zoom1"]) - float(pr["zoom0"])) * e_slow
+                dx_cur = float(pr["pan_dir"]) * 26.0 * (e_slow - 0.5)
+                # Whisper-soft breathing glow synced gently to sub-bass (zero harsh shake!)
+                cur_frame = transform_frame(plates[p_cur], zoom=z_cur + 0.012 * bass_lvl, dx=dx_cur)
+
+                trans_dur = min(0.88, local_dur * 0.34)
+                if p_prev >= 0 and local_t < trans_dur:
+                    tp = local_t / max(0.01, trans_dur)
+                    prev_z = 1.085 if (p_prev % 2 == 0) else 1.00
+                    prev_dx = (-1.0 if p_prev % 2 == 0 else 1.0) * 13.0
+                    prev_frame = transform_frame(plates[p_prev % len(plates)], zoom=prev_z, dx=prev_dx)
+                    t_kind = str(pr["trans_in"])
+                    if t_kind == "light_leak":
+                        frame = render_light_leak_sweep(prev_frame, cur_frame, tp)
+                    elif t_kind == "soft_zoom":
+                        frame = render_soft_zoom_dissolve(prev_frame, cur_frame, tp)
+                    else:
+                        frame = render_soft_focus_dissolve(prev_frame, cur_frame, tp)
+                else:
+                    frame = cur_frame
+
+                if not no_title and pr.get("title") == "hero" and prog < 0.88:
+                    # Silky title fade-in / drift / fade-out
+                    t_alpha = min(1.0, prog / 0.20) * min(1.0, (0.88 - prog) / 0.18)
+                    frame = composite_bgra_onto_bgr(
+                        frame, hero_white_title, scale=1.0 + 0.025 * prog, opacity=t_alpha, shadow_alpha=0.0
+                    )
+                elif not no_title and pr.get("title") == "outro" and prog > 0.16:
+                    t_alpha = min(1.0, (prog - 0.16) / 0.24)
+                    frame = composite_bgra_onto_bgr(
+                        frame, outro_word, scale=1.0 + 0.02 * prog, opacity=t_alpha, shadow_alpha=0.0
+                    )
+
+                # Gentle fade-in first 20 frames (0.33s) and silky fade-out last 36 frames (0.60s)
+                if f_idx < 20:
+                    frame = (frame.astype(np.float32) * (f_idx / 20.0)).astype(np.uint8)
+                rem_frames = total_frames - 1 - f_idx
+                if rem_frames < 36:
+                    frame = (frame.astype(np.float32) * max(0.0, rem_frames / 36.0)).astype(np.uint8)
+
+            elif t_sec < intro_split_t:
                 prog = t_sec / max(0.01, intro_split_t)
                 step_idx = min(len(stomp_steps) - 1, int(prog * len(stomp_steps)))
                 local_step_p = (prog * len(stomp_steps)) - step_idx
