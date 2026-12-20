@@ -11,13 +11,14 @@ from __future__ import annotations
 
 import json
 import logging
+import random
 import re
 import shutil
 import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Sequence
+from typing import Literal, Sequence
 
 import httpx
 
@@ -363,3 +364,190 @@ def download_drive_folder_media(
         if target.exists() and target.stat().st_size > 1000:
             downloaded.append(target)
     return downloaded
+
+
+# --- Autonomous Multi-Account Drive Scheduler Helpers ---
+
+MACHINES_CATEGORY_WEIGHTS: dict[str, float] = {
+    "cars": 3.0,
+    "bikes": 2.0,
+    "luxury suvs": 1.5,
+    "trucks": 1.5,
+    "fighter jets": 1.5,
+    "yachts": 1.0,
+}
+
+HEROES_CATEGORY_WEIGHTS: dict[str, float] = {
+    "superheroes": 1.0,
+}
+
+CRAZY_GROUND_STYLES: tuple[str, ...] = (
+    "part_flash_glow",
+    "portal_slide_reveal",
+    "car_cutout_funk",
+    "viral_mashup",
+    "stomp_title_strobe",
+    "split_panel_velocity",
+    "cinema_strip_hype",
+    "lyrical_car_edit",
+)
+
+CRAZY_GENERAL_STYLES: tuple[str, ...] = (
+    "portal_slide_reveal",
+    "stomp_title_strobe",
+    "car_cutout_funk",
+    "viral_mashup",
+    "split_panel_velocity",
+    "cinema_strip_hype",
+    "lyrical_car_edit",
+)
+
+
+@dataclass(frozen=True)
+class AutoDriveJob:
+    category_id: str
+    category_name: str
+    folder_id: str
+    folder_name: str
+    is_ground_vehicle: bool
+    viral_style: str
+
+
+def allowed_categories_for_destination(
+    categories: Sequence[DriveItem],
+    account_dest: Literal["machines", "heroes"],
+) -> list[DriveItem]:
+    """Filter Drive categories strictly to the target Instagram account's niche."""
+    weights = MACHINES_CATEGORY_WEIGHTS if account_dest == "machines" else HEROES_CATEGORY_WEIGHTS
+    out: list[DriveItem] = []
+    for cat in categories:
+        low = cat.name.strip().lower()
+        if any(k in low for k in ARCHIVE_FOLDER_KEYWORDS):
+            continue
+        if any(k in low for k in COMIC_STORY_KEYWORDS):
+            continue
+        if account_dest == "machines" and "hero" in low:
+            continue
+        if low in weights or (
+            account_dest == "machines"
+            and any(tok in low for tok in ("car", "bike", "suv", "truck", "jet", "yacht", "supercar"))
+        ) or (
+            account_dest == "heroes" and "hero" in low
+        ):
+            out.append(cat)
+    return out
+
+
+def pick_crazy_edit_style(
+    *,
+    is_ground_vehicle: bool,
+    recent_styles: Sequence[str] = (),
+    rng: random.Random | None = None,
+) -> str:
+    """Pick a high-energy crazy edit style, avoiding back-to-back repeats (last 3 runs)."""
+    pool = list(CRAZY_GROUND_STYLES if is_ground_vehicle else CRAZY_GENERAL_STYLES)
+    gen = rng or random.Random()
+    avoid_count = min(3, max(0, len(pool) - 1))
+    recent_avoid = {str(s).strip() for s in list(recent_styles)[:avoid_count] if str(s).strip()}
+    fresh = [s for s in pool if s not in recent_avoid]
+    if not fresh:
+        last_one = str(recent_styles[0]).strip() if recent_styles else ""
+        fresh = [s for s in pool if s != last_one] or pool
+    return gen.choice(fresh)
+
+
+def choose_next_auto_drive_job(
+    settings: Settings,
+    db: object,
+    *,
+    account_dest: Literal["machines", "heroes"] = "machines",
+    category_override: str = "",
+    folder_id_override: str = "",
+    style_override: str = "",
+    rng: random.Random | None = None,
+) -> AutoDriveJob | None:
+    """Select the next Drive category, unedited subject folder, and non-repeating crazy edit style."""
+    gen = rng or random.Random()
+    edited_ids: set[str] = set(db.get_edited_drive_folder_ids())  # type: ignore[attr-defined]
+    recent_styles: list[str] = list(db.get_recent_edit_styles(limit=5))  # type: ignore[attr-defined]
+    recent_cats: list[str] = (
+        list(db.get_recent_drive_categories(limit=4))  # type: ignore[attr-defined]
+        if hasattr(db, "get_recent_drive_categories")
+        else []
+    )
+
+    all_cats = list_drive_categories(settings, include_stories=False)
+    cats = allowed_categories_for_destination(all_cats, account_dest)
+    if not cats:
+        return None
+
+    weights_map = MACHINES_CATEGORY_WEIGHTS if account_dest == "machines" else HEROES_CATEGORY_WEIGHTS
+
+    if category_override.strip():
+        low_ov = category_override.strip().lower()
+        chosen_cats = [c for c in cats if low_ov in c.name.lower() or c.name.lower() in low_ov]
+        if not chosen_cats:
+            return None
+        candidates = chosen_cats
+    else:
+        candidates = list(cats)
+
+    # Probe subfolders for candidate categories so we never stall on an empty folder
+    avail_with_unedited: list[tuple[DriveItem, DriveItem, float]] = []
+    avail_any: list[tuple[DriveItem, DriveItem, float]] = []
+    for cat in candidates:
+        try:
+            subs = list_drive_subfolders(settings, cat.id)
+        except Exception as exc:
+            logger.warning("Skipping Drive category '%s' (%s)", cat.name, exc)
+            continue
+        if not subs:
+            continue
+        if folder_id_override.strip():
+            match = next((s for s in subs if s.id == folder_id_override.strip()), None)
+            if match is not None:
+                is_gv = is_ground_vehicle_category(cat.name)
+                style = style_override.strip() or pick_crazy_edit_style(
+                    is_ground_vehicle=is_gv, recent_styles=recent_styles, rng=gen,
+                )
+                return AutoDriveJob(
+                    category_id=cat.id,
+                    category_name=cat.name,
+                    folder_id=match.id,
+                    folder_name=match.name,
+                    is_ground_vehicle=is_gv,
+                    viral_style=style,
+                )
+            continue
+        next_sf = pick_next_unedited_folder(subs, edited_ids)
+        w = float(weights_map.get(cat.name.strip().lower(), 1.0))
+        if next_sf is not None:
+            avail_with_unedited.append((cat, next_sf, w))
+        avail_any.append((cat, next_sf or subs[0], w))
+
+    pool = avail_with_unedited or avail_any
+    if not pool:
+        return None
+
+    # Avoid repeating the very last category when another category is ready
+    last_cat_low = recent_cats[0].strip().lower() if recent_cats else ""
+    if len(pool) > 1 and last_cat_low:
+        varied = [entry for entry in pool if entry[0].name.strip().lower() != last_cat_low]
+        if varied:
+            pool = varied
+
+    cat_pick, sf_pick, _ = gen.choices(pool, weights=[e[2] for e in pool], k=1)[0]
+    is_gv = is_ground_vehicle_category(cat_pick.name)
+    style_pick = style_override.strip() or pick_crazy_edit_style(
+        is_ground_vehicle=is_gv,
+        recent_styles=recent_styles,
+        rng=gen,
+    )
+    return AutoDriveJob(
+        category_id=cat_pick.id,
+        category_name=cat_pick.name,
+        folder_id=sf_pick.id,
+        folder_name=sf_pick.name,
+        is_ground_vehicle=is_gv,
+        viral_style=style_pick,
+    )

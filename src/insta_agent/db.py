@@ -919,3 +919,12 @@ class Database:
                 (max(1, int(limit)),),
             ).fetchall()
         return [str(r["edit_style"]).strip() for r in rows if str(r["edit_style"]).strip()]
+
+    def get_recent_drive_categories(self, limit: int = 6) -> list[str]:
+        """Return most recently used Drive category names (newest first)."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT category_name FROM drive_edit_history ORDER BY id DESC LIMIT ?",
+                (max(1, int(limit)),),
+            ).fetchall()
+        return [str(r["category_name"]).strip() for r in rows if str(r["category_name"]).strip()]

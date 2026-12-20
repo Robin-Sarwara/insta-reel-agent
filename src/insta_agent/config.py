@@ -390,6 +390,10 @@ class Settings(BaseSettings):
     def has_machines_meta(self) -> bool:
         return bool(self.machines_meta_access_token.strip() and self.machines_ig_user_id.strip())
 
+    def destination_db_path(self, dest: Literal["heroes", "machines"]) -> Path:
+        """Return isolated SQLite state DB path for dedicated edit accounts."""
+        return self.data_dir / f"agent_{dest}.db"
+
     @property
     def has_drive_api(self) -> bool:
         has_sa = bool(self.google_drive_service_account_json.strip())

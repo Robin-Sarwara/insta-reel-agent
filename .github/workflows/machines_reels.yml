@@ -1,0 +1,126 @@
+name: Apex Editss Auto Reels (2x Daily, 12h Gap)
+
+# Publishes 2 crazy beat-synced 60fps Reels per day to `apex.editss3151`,
+# rotating Drive categories (Cars, Bikes, Luxury SUVs, Trucks, Fighter Jets, Yachts)
+# and non-repeating crazy VFX edit styles every single run.
+#
+# Exact IST schedule (12-hour gap, off the top of the hour, zero overlap with `hi`):
+#   - 04:17 UTC -> 09:47 IST (Morning crazy edit)
+#   - 16:17 UTC -> 21:47 IST (Night crazy edit)
+on:
+  schedule:
+    - cron: '17 4 * * *'
+    - cron: '17 16 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Render only (do not publish to Instagram)'
+        required: false
+        default: false
+        type: boolean
+      category:
+        description: 'Optional Drive category override (Cars, Bikes, Luxury SUVs, Trucks, Fighter Jets, Yachts)'
+        required: false
+        default: ''
+        type: string
+      style:
+        description: 'Optional viral edit style override (e.g. part_flash_glow, portal_slide_reveal)'
+        required: false
+        default: ''
+        type: string
+
+concurrency:
+  group: insta-reel-agent-machines
+  cancel-in-progress: false
+
+jobs:
+  publish-machines-reel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+
+    env:
+      PYTHONIOENCODING: utf-8
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GEMINI_TEXT_MODEL: gemini-3.5-flash-lite
+      GEMINI_UTILITY_MODEL: gemini-3.5-flash-lite
+      META_AUTH_MODE: ${{ secrets.META_AUTH_MODE || 'facebook_login' }}
+      META_ACCESS_TOKEN: ${{ secrets.META_ACCESS_TOKEN }}
+      META_APP_ID: ${{ secrets.META_APP_ID }}
+      META_APP_SECRET: ${{ secrets.META_APP_SECRET }}
+      IG_USER_ID: ${{ secrets.IG_USER_ID }}
+      MACHINES_IG_USER_ID: ${{ secrets.MACHINES_IG_USER_ID }}
+      MACHINES_META_ACCESS_TOKEN: ${{ secrets.MACHINES_META_ACCESS_TOKEN }}
+      ENABLE_TRIAL_REELS: "false"
+      R2_ENDPOINT_URL: ${{ secrets.R2_ENDPOINT_URL }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME }}
+      R2_PUBLIC_BASE_URL: ${{ secrets.R2_PUBLIC_BASE_URL }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      REQUIRE_TELEGRAM_APPROVAL: "false"
+      TIMEZONE: Asia/Kolkata
+      DRIVE_ROOT_FOLDER_ID: ${{ secrets.DRIVE_ROOT_FOLDER_ID || '170B7SvELQWyOPqIO0Wwqc3ZNbxfRbj6S' }}
+      GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON }}
+      GOOGLE_DRIVE_REFRESH_TOKEN: ${{ secrets.GOOGLE_DRIVE_REFRESH_TOKEN }}
+      GOOGLE_DRIVE_CLIENT_ID: ${{ secrets.GOOGLE_DRIVE_CLIENT_ID }}
+      GOOGLE_DRIVE_CLIENT_SECRET: ${{ secrets.GOOGLE_DRIVE_CLIENT_SECRET }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Cache rembg ONNX models
+        uses: actions/cache@v4
+        with:
+          path: ~/.rembg
+          key: rembg-models-v1
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .
+
+      - name: Pull persistent SQLite DB for Machines from Cloudflare R2
+        id: pull_state
+        run: |
+          python -m insta_agent sync-state --account machines --direction pull
+
+      - name: Pick fresh Drive vehicle + non-repeating crazy edit & publish to Apex Editss
+        env:
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_CATEGORY: ${{ inputs.category }}
+          INPUT_STYLE: ${{ inputs.style }}
+        run: |
+          ARGS=(--account machines)
+          if [ "$INPUT_DRY_RUN" = "true" ]; then
+            ARGS+=(--dry-run)
+          fi
+          if [ -n "$INPUT_CATEGORY" ]; then
+            ARGS+=(--category "$INPUT_CATEGORY")
+          fi
+          if [ -n "$INPUT_STYLE" ]; then
+            ARGS+=(--style "$INPUT_STYLE")
+          fi
+          python -m insta_agent auto-edit-publish "${ARGS[@]}"
+
+      - name: Push updated SQLite DB for Machines to Cloudflare R2
+        if: always() && steps.pull_state.outcome == 'success'
+        run: |
+          python -m insta_agent sync-state --account machines --direction push
+
+      - name: Send Telegram failure alert
+        if: failure()
+        run: |
+          if [ -n "$TELEGRAM_BOT_TOKEN" ] && [ -n "$TELEGRAM_CHAT_ID" ]; then
+            MSG="[FAILED] Apex Editss Auto Reel run failed: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            curl -sS -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+              -d "chat_id=${TELEGRAM_CHAT_ID}" \
+              --data-urlencode "text=${MSG}" >/dev/null || true
+          fi

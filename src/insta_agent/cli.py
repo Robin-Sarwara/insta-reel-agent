@@ -13,6 +13,7 @@ from rich.table import Table
 
 from insta_agent.config import STYLE_PRESETS, get_settings, resolve_ffmpeg_exe
 from insta_agent.db import Database
+from insta_agent.drive_queue import choose_next_auto_drive_job
 from insta_agent.editor_agents import VoiceInstructionAgent, run_editor_pipeline
 from insta_agent.invideo_engine import is_invideo_ready, run_invideo_editor_pipeline, run_invideo_post_edit
 from insta_agent.insights import run_insights_sync
@@ -235,7 +236,7 @@ def _build_parser() -> argparse.ArgumentParser:
     _add_telegram_pick_args(p_slot)
 
     p_sync = sub.add_parser("sync-state", help="Pull or push account SQLite state DB with Cloudflare R2")
-    p_sync.add_argument("--account", choices=["en", "hi"], default="hi")
+    p_sync.add_argument("--account", choices=["en", "hi", "machines", "heroes"], default="hi")
     p_sync.add_argument("--direction", choices=["pull", "push"], required=True)
 
     p_tg = sub.add_parser("test-telegram", help="Send a test Telegram alert using configured BotFather credentials")
@@ -317,6 +318,18 @@ def _build_parser() -> argparse.ArgumentParser:
     p_up.add_argument("--mock", action="store_true", help="Use offline mock caption analyzer")
     p_up.add_argument("--no-telegram", action="store_true", help="Disable Telegram intake/approval")
     p_up.add_argument("--timeout", type=int, default=600, help="Telegram upload timeout in seconds")
+
+    p_auto = sub.add_parser(
+        "auto-edit-publish",
+        help="Autonomously pick an unedited Drive folder + non-repeating crazy edit style and publish to Machines/Heroes IG",
+    )
+    p_auto.add_argument("--account", choices=["machines", "heroes"], default="machines")
+    p_auto.add_argument("--category", default="", help="Optional Drive category override (e.g. Cars, Bikes)")
+    p_auto.add_argument("--folder-id", default="", help="Optional Drive subject subfolder ID override")
+    p_auto.add_argument("--style", default="", help="Optional viral edit style override")
+    p_auto.add_argument("--dry-run", action="store_true", help="Render locally and skip Instagram upload")
+    p_auto.add_argument("--mock", action="store_true", help="Run offline with mock analysis")
+    p_auto.add_argument("--no-telegram", action="store_true", help="Disable Telegram alerts")
 
     return parser
 
@@ -415,6 +428,68 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "daemon":
         accounts = ("en", "hi") if args.account == "both" else (args.account,)
         start_daemon(base_settings, accounts=accounts, dry_run=bool(args.dry_run))
+        return 0
+
+    if args.command == "sync-state":
+        storage = R2Storage(base_settings)
+        acct = str(args.account)
+        if acct in {"machines", "heroes"}:
+            local_db = base_settings.destination_db_path(acct)  # type: ignore[arg-type]
+        else:
+            local_db = base_settings.for_account(acct).db_path  # type: ignore[arg-type]
+        if args.direction == "pull":
+            found = storage.download_state_db(acct, local_db)
+            if found:
+                console.print(f"[bold green]Pulled R2 state -> {local_db}[/bold green]")
+            else:
+                console.print(f"[yellow]No existing R2 state for '{acct}'; starting fresh DB.[/yellow]")
+        else:
+            key = storage.upload_state_db(acct, local_db)
+            console.print(f"[bold green]Pushed {local_db} -> R2 ({key})[/bold green]")
+        return 0
+
+    if args.command == "auto-edit-publish":
+        dest = str(args.account)
+        dest_db_path = base_settings.destination_db_path(dest)  # type: ignore[arg-type]
+        dest_db = Database(dest_db_path)
+        job = choose_next_auto_drive_job(
+            base_settings,
+            dest_db,
+            account_dest=dest,  # type: ignore[arg-type]
+            category_override=str(args.category or "").strip(),
+            folder_id_override=str(args.folder_id or "").strip(),
+            style_override=str(args.style or "").strip(),
+        )
+        if job is None:
+            console.print(f"[bold red]No ready Drive subject folders found for '{dest}'.[/bold red]")
+            return 1
+        console.print(
+            f"[bold cyan]Auto-selected for {dest.upper()}:[/bold cyan] "
+            f"{job.category_name} / {job.folder_name} · style=[bold]{job.viral_style}[/bold]"
+        )
+        run_cfg = base_settings.model_copy(
+            update={"telegram_bot_token": "", "telegram_chat_id": ""}
+            if args.no_telegram
+            else {}
+        )
+        result = run_editor_pipeline(
+            run_cfg,
+            dest_db,
+            source_mode="drive",
+            drive_category=job.category_name,
+            drive_folder_id=job.folder_id,
+            viral_style=job.viral_style,  # type: ignore[arg-type]
+            destination=("telegram" if args.dry_run else dest),  # type: ignore[arg-type]
+            interactive_telegram=False,
+            mock=bool(args.mock),
+        )
+        console.print(result)
+        if not args.dry_run and not args.mock:
+            up_res = result.get("ig_upload_result") if isinstance(result, dict) else None
+            if not isinstance(up_res, dict) or up_res.get("status") not in {"PUBLISHED", "UPLOADED"}:
+                console.print(f"[bold red]Live IG publish did not complete for '{dest}'![/bold red]")
+                return 1
+        console.print(f"[bold green]auto-edit-publish finished for {dest.upper()}![/bold green]")
         return 0
 
     settings = base_settings.for_account(args.account)
@@ -575,19 +650,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         label = "Dry-run" if args.dry_run else "Published"
         console.print(f"[bold green]Slot '{args.slot}' ({chosen_pillar}) -> {label}![/bold green]")
         console.print(result)
-        return 0
-
-    if args.command == "sync-state":
-        storage = R2Storage(settings)
-        if args.direction == "pull":
-            found = storage.download_state_db(settings.account_key, settings.db_path)
-            if found:
-                console.print(f"[bold green]Pulled R2 state -> {settings.db_path}[/bold green]")
-            else:
-                console.print(f"[yellow]No existing R2 state for '{settings.account_key}'; starting fresh DB.[/yellow]")
-        else:
-            key = storage.upload_state_db(settings.account_key, settings.db_path)
-            console.print(f"[bold green]Pushed {settings.db_path} -> R2 ({key})[/bold green]")
         return 0
 
     if args.command == "test-telegram":
