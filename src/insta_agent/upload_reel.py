@@ -186,9 +186,21 @@ _EDIT_NICHE_KEYWORDS = (
 )
 
 
+_STORY_NICHE_KEYWORDS = (
+    "katha noir", "kathanoir", "comic stor", "motion comic", "comic_story", "the last signal",
+    "midnight station", "part 1", "part 2", "part 3", "hindi story", "kahani", "noir story",
+    "thriller story", "sci-fi story",
+)
+
+
+def _is_story_niche_note(text: str) -> bool:
+    low = (text or "").lower()
+    return any(k in low for k in _STORY_NICHE_KEYWORDS)
+
+
 def _is_edit_niche_note(text: str) -> bool:
     low = (text or "").lower()
-    return any(k in low for k in _EDIT_NICHE_KEYWORDS)
+    return any(k in low for k in _EDIT_NICHE_KEYWORDS) or _is_story_niche_note(low)
 
 
 def _clean_niche_hashtags(raw_tags: Sequence[str], user_note: str = "") -> list[str]:
@@ -204,6 +216,8 @@ def _clean_niche_hashtags(raw_tags: Sequence[str], user_note: str = "") -> list[
     if cleaned:
         return cleaned
     low = (user_note or "").lower()
+    if _is_story_niche_note(low):
+        return ["kathanoir", "hindistories", "motioncomic", "storytelling", "reels"]
     if any(k in low for k in ("bike", "kawasaki", "ducati", "yamaha", "superbike")):
         return ["superbikes", "bikeedit", "bikelife", "apexeditss", "viralreels"]
     if any(k in low for k in ("jet", "fighter", "f22", "f35", "rafale", "su57")):
@@ -256,18 +270,25 @@ class ReelCaptionAnalyzerAgent:
             ]
         if _is_edit_niche_note(user_note):
             subject = re.split(r"[|\n]", user_note.strip())[0].strip() or "Pure machine energy"
-            chosen_cap = (
-                f"{subject}.\n"
-                "Turn the volume up and feel every frame.\n\n"
-                "Follow for daily insane edits."
-            )
+            if _is_story_niche_note(user_note):
+                chosen_cap = (
+                    f"{subject}\n"
+                    "Wait till the final frame…\n\n"
+                    "Follow @katha.noir79 for the next part."
+                )
+            else:
+                chosen_cap = (
+                    f"{subject}.\n"
+                    "Turn the volume up and feel every frame.\n\n"
+                    "Follow for daily insane edits."
+                )
             return UploadedReelMetadata(
                 detected_language="en",
                 detected_pillar="motivational",
                 hook_summary=subject[:80],
                 caption=chosen_cap,
                 hashtags=_clean_niche_hashtags([], user_note),
-                visual_summary="High-energy 60fps vehicle edit.",
+                visual_summary=("Motion comic story Reel." if _is_story_niche_note(user_note) else "High-energy 60fps vehicle edit."),
             )
         chosen_cap = captions[variant % len(captions)]
         if user_note.strip():

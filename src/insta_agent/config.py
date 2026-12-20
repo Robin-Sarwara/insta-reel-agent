@@ -289,11 +289,13 @@ class Settings(BaseSettings):
     hi_niche_hashtags: str = "hindiquotes,shayari,bachpan,yaadein,dilkibaat,motivationhindi"
     account_key: AccountKey = "en"
 
-    # Optional dedicated Edit accounts (Superheroes & Vehicles/Machines)
+    # Optional dedicated Edit & Story accounts (Superheroes, Vehicles/Machines, Comic Stories)
     heroes_ig_user_id: str = ""
     heroes_meta_access_token: str = ""
     machines_ig_user_id: str = ""
     machines_meta_access_token: str = ""
+    stories_ig_user_id: str = ""
+    stories_meta_access_token: str = ""
 
     # Google Drive Queue (AI Reel Agent Content)
     drive_root_folder_id: str = "170B7SvELQWyOPqIO0Wwqc3ZNbxfRbj6S"
@@ -366,13 +368,20 @@ class Settings(BaseSettings):
     def has_meta(self) -> bool:
         return bool(self.meta_access_token.strip() and self.ig_user_id.strip())
 
-    def for_edit_destination(self, dest: Literal["heroes", "machines"]) -> "Settings":
-        """Return a Settings copy scoped to the Heroes or Machines IG account credentials."""
+    def for_edit_destination(self, dest: Literal["heroes", "machines", "stories"]) -> "Settings":
+        """Return a Settings copy scoped to the Heroes, Machines, or Comic Stories IG account credentials."""
         if dest == "heroes":
             return self.model_copy(
                 update={
                     "ig_user_id": self.heroes_ig_user_id,
                     "meta_access_token": self.heroes_meta_access_token,
+                }
+            )
+        if dest == "stories":
+            return self.model_copy(
+                update={
+                    "ig_user_id": self.stories_ig_user_id,
+                    "meta_access_token": self.stories_meta_access_token,
                 }
             )
         return self.model_copy(
@@ -390,8 +399,12 @@ class Settings(BaseSettings):
     def has_machines_meta(self) -> bool:
         return bool(self.machines_meta_access_token.strip() and self.machines_ig_user_id.strip())
 
-    def destination_db_path(self, dest: Literal["heroes", "machines"]) -> Path:
-        """Return isolated SQLite state DB path for dedicated edit accounts."""
+    @property
+    def has_stories_meta(self) -> bool:
+        return bool(self.stories_meta_access_token.strip() and self.stories_ig_user_id.strip())
+
+    def destination_db_path(self, dest: Literal["heroes", "machines", "stories"]) -> Path:
+        """Return isolated SQLite state DB path for dedicated edit/story accounts."""
         return self.data_dir / f"agent_{dest}.db"
 
     @property

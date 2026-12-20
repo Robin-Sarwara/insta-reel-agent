@@ -551,3 +551,125 @@ def choose_next_auto_drive_job(
         is_ground_vehicle=is_gv,
         viral_style=style_pick,
     )
+
+
+# --- Autonomous Comic Story Queue (Strict Multi-Part Sequence Ordering) ---
+
+
+@dataclass(frozen=True)
+class StoryQueueItem:
+    bucket_name: str
+    story_title: str
+    part_label: str
+    part_folder_id: str
+    is_series: bool
+    part_index: int
+    total_parts: int
+
+
+def _extract_part_number(name: str) -> tuple[int, str]:
+    m = re.search(r"(\d+)", name or "")
+    return (int(m.group(1)) if m else 999, (name or "").lower())
+
+
+def choose_next_comic_story_item(
+    settings: Settings,
+    db: object,
+    *,
+    part_folder_id_override: str = "",
+) -> StoryQueueItem | None:
+    """Pick the next unpublished Comic Story part in strict sequence order.
+
+    Rule:
+    1. If a multi-part series is already in progress (some parts recorded, next unedited),
+       ALWAYS return the next sequential part (Part 2 -> Part 3) before starting anything else.
+    2. Otherwise pick the next unstarted series (Part 1), then next unedited Standalone story.
+    """
+    edited_ids: set[str] = set(db.get_edited_drive_folder_ids())  # type: ignore[attr-defined]
+    buckets = list_comic_story_buckets(settings)
+    if not buckets:
+        return None
+
+    in_progress_series: list[StoryQueueItem] = []
+    unstarted_series: list[StoryQueueItem] = []
+    standalones: list[StoryQueueItem] = []
+
+    for bucket in buckets:
+        b_low = bucket.name.strip().lower()
+        is_series_bucket = "series" in b_low or "multi" in b_low
+        stories = sorted(
+            [c for c in list_drive_children(settings, bucket.id) if c.is_folder],
+            key=lambda x: x.name.lower(),
+        )
+        for st in stories:
+            if any(k in st.name.lower() for k in ARCHIVE_FOLDER_KEYWORDS):
+                continue
+            children = list_drive_children(settings, st.id)
+            part_folders = sorted(
+                [c for c in children if c.is_folder and not any(k in c.name.lower() for k in ARCHIVE_FOLDER_KEYWORDS)],
+                key=lambda x: _extract_part_number(x.name),
+            )
+            if part_folders:
+                total = len(part_folders)
+                if part_folder_id_override.strip():
+                    for idx, pf in enumerate(part_folders, start=1):
+                        if pf.id == part_folder_id_override.strip():
+                            return StoryQueueItem(
+                                bucket_name=bucket.name,
+                                story_title=st.name,
+                                part_label=pf.name,
+                                part_folder_id=pf.id,
+                                is_series=True,
+                                part_index=idx,
+                                total_parts=total,
+                            )
+                done_count = sum(1 for pf in part_folders if pf.id in edited_ids)
+                next_pf = next((pf for pf in part_folders if pf.id not in edited_ids), None)
+                if next_pf is not None:
+                    idx = part_folders.index(next_pf) + 1
+                    item = StoryQueueItem(
+                        bucket_name=bucket.name,
+                        story_title=st.name,
+                        part_label=next_pf.name,
+                        part_folder_id=next_pf.id,
+                        is_series=True,
+                        part_index=idx,
+                        total_parts=total,
+                    )
+                    if done_count > 0:
+                        in_progress_series.append(item)
+                    else:
+                        unstarted_series.append(item)
+            else:
+                if part_folder_id_override.strip() and st.id == part_folder_id_override.strip():
+                    return StoryQueueItem(
+                        bucket_name=bucket.name,
+                        story_title=st.name,
+                        part_label="Full Story",
+                        part_folder_id=st.id,
+                        is_series=is_series_bucket,
+                        part_index=1,
+                        total_parts=1,
+                    )
+                if st.id not in edited_ids:
+                    standalones.append(
+                        StoryQueueItem(
+                            bucket_name=bucket.name,
+                            story_title=st.name,
+                            part_label="Full Story",
+                            part_folder_id=st.id,
+                            is_series=False,
+                            part_index=1,
+                            total_parts=1,
+                        )
+                    )
+
+    if part_folder_id_override.strip():
+        return None
+    if in_progress_series:
+        return in_progress_series[0]
+    if unstarted_series:
+        return unstarted_series[0]
+    if standalones:
+        return standalones[0]
+    return None

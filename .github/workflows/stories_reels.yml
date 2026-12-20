@@ -1,0 +1,117 @@
+name: Katha Noir Auto Stories (2x Daily, 12h Gap)
+
+# Publishes 2 synced Hinglish Motion Comic Story Reels per day to `katha.noir79`.
+# Strictly finishes multi-part series in order (Part 1 -> Part 2 -> Part 3)
+# before starting the next story or standalone Reel.
+#
+# Exact IST schedule (12-hour gap, zero overlap with `hi` 12:37/20:37 or `machines` 09:47/21:47):
+#   - 05:47 UTC -> 11:17 IST (Midday story drop)
+#   - 17:47 UTC -> 23:17 IST (Late-night noir story drop)
+on:
+  schedule:
+    - cron: '47 5 * * *'
+    - cron: '47 17 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Render only (do not publish to Instagram)'
+        required: false
+        default: false
+        type: boolean
+      part_id:
+        description: 'Optional Drive part folder ID override'
+        required: false
+        default: ''
+        type: string
+
+concurrency:
+  group: insta-reel-agent-stories
+  cancel-in-progress: false
+
+jobs:
+  publish-story-reel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    env:
+      PYTHONIOENCODING: utf-8
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GEMINI_TEXT_MODEL: gemini-3.5-flash-lite
+      GEMINI_UTILITY_MODEL: gemini-3.5-flash-lite
+      META_AUTH_MODE: ${{ secrets.META_AUTH_MODE || 'facebook_login' }}
+      META_ACCESS_TOKEN: ${{ secrets.META_ACCESS_TOKEN }}
+      META_APP_ID: ${{ secrets.META_APP_ID }}
+      META_APP_SECRET: ${{ secrets.META_APP_SECRET }}
+      IG_USER_ID: ${{ secrets.IG_USER_ID }}
+      STORIES_IG_USER_ID: ${{ secrets.STORIES_IG_USER_ID }}
+      STORIES_META_ACCESS_TOKEN: ${{ secrets.STORIES_META_ACCESS_TOKEN }}
+      ENABLE_TRIAL_REELS: "false"
+      R2_ENDPOINT_URL: ${{ secrets.R2_ENDPOINT_URL }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME }}
+      R2_PUBLIC_BASE_URL: ${{ secrets.R2_PUBLIC_BASE_URL }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      REQUIRE_TELEGRAM_APPROVAL: "false"
+      TIMEZONE: Asia/Kolkata
+      DRIVE_ROOT_FOLDER_ID: ${{ secrets.DRIVE_ROOT_FOLDER_ID || '170B7SvELQWyOPqIO0Wwqc3ZNbxfRbj6S' }}
+      GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON }}
+      GOOGLE_DRIVE_REFRESH_TOKEN: ${{ secrets.GOOGLE_DRIVE_REFRESH_TOKEN }}
+      GOOGLE_DRIVE_CLIENT_ID: ${{ secrets.GOOGLE_DRIVE_CLIENT_ID }}
+      GOOGLE_DRIVE_CLIENT_SECRET: ${{ secrets.GOOGLE_DRIVE_CLIENT_SECRET }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Cache HuggingFace MMS-300M alignment model
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-mms-align-v1
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .
+
+      - name: Pull persistent SQLite DB for Katha Noir from Cloudflare R2
+        id: pull_state
+        run: |
+          python -m insta_agent sync-state --account stories --direction pull
+
+      - name: Render next ordered Comic Story part & publish to Katha Noir
+        env:
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_PART_ID: ${{ inputs.part_id }}
+        run: |
+          ARGS=()
+          if [ "$INPUT_DRY_RUN" = "true" ]; then
+            ARGS+=(--dry-run)
+          fi
+          if [ -n "$INPUT_PART_ID" ]; then
+            ARGS+=(--part-id "$INPUT_PART_ID")
+          fi
+          python -m insta_agent auto-story-publish "${ARGS[@]}"
+
+      - name: Push updated SQLite DB for Katha Noir to Cloudflare R2
+        if: always() && steps.pull_state.outcome == 'success'
+        run: |
+          python -m insta_agent sync-state --account stories --direction push
+
+      - name: Send Telegram failure alert
+        if: failure()
+        run: |
+          if [ -n "$TELEGRAM_BOT_TOKEN" ] && [ -n "$TELEGRAM_CHAT_ID" ]; then
+            MSG="[FAILED] Katha Noir Auto Story run failed: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            curl -sS -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+              -d "chat_id=${TELEGRAM_CHAT_ID}" \
+              --data-urlencode "text=${MSG}" >/dev/null || true
+          fi

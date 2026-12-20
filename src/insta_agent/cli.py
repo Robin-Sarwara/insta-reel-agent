@@ -13,7 +13,11 @@ from rich.table import Table
 
 from insta_agent.config import STYLE_PRESETS, get_settings, resolve_ffmpeg_exe
 from insta_agent.db import Database
-from insta_agent.drive_queue import choose_next_auto_drive_job
+from insta_agent.drive_queue import (
+    choose_next_auto_drive_job,
+    choose_next_comic_story_item,
+    download_comic_story_part_dir,
+)
 from insta_agent.editor_agents import VoiceInstructionAgent, run_editor_pipeline
 from insta_agent.invideo_engine import is_invideo_ready, run_invideo_editor_pipeline, run_invideo_post_edit
 from insta_agent.insights import run_insights_sync
@@ -236,7 +240,7 @@ def _build_parser() -> argparse.ArgumentParser:
     _add_telegram_pick_args(p_slot)
 
     p_sync = sub.add_parser("sync-state", help="Pull or push account SQLite state DB with Cloudflare R2")
-    p_sync.add_argument("--account", choices=["en", "hi", "machines", "heroes"], default="hi")
+    p_sync.add_argument("--account", choices=["en", "hi", "machines", "heroes", "stories"], default="hi")
     p_sync.add_argument("--direction", choices=["pull", "push"], required=True)
 
     p_tg = sub.add_parser("test-telegram", help="Send a test Telegram alert using configured BotFather credentials")
@@ -330,6 +334,15 @@ def _build_parser() -> argparse.ArgumentParser:
     p_auto.add_argument("--dry-run", action="store_true", help="Render locally and skip Instagram upload")
     p_auto.add_argument("--mock", action="store_true", help="Run offline with mock analysis")
     p_auto.add_argument("--no-telegram", action="store_true", help="Disable Telegram alerts")
+
+    p_story = sub.add_parser(
+        "auto-story-publish",
+        help="Pick the next ordered Comic Story part from Drive, render synced motion comic, and publish to Katha Noir IG",
+    )
+    p_story.add_argument("--part-id", default="", help="Optional Drive part folder ID override")
+    p_story.add_argument("--dry-run", action="store_true", help="Render locally and skip Instagram upload")
+    p_story.add_argument("--no-sync", action="store_true", help="Skip MMS-300M forced alignment subtitle sync")
+    p_story.add_argument("--no-telegram", action="store_true", help="Disable Telegram alerts")
 
     return parser
 
@@ -433,7 +446,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "sync-state":
         storage = R2Storage(base_settings)
         acct = str(args.account)
-        if acct in {"machines", "heroes"}:
+        if acct in {"machines", "heroes", "stories"}:
             local_db = base_settings.destination_db_path(acct)  # type: ignore[arg-type]
         else:
             local_db = base_settings.for_account(acct).db_path  # type: ignore[arg-type]
@@ -490,6 +503,81 @@ def main(argv: Sequence[str] | None = None) -> int:
                 console.print(f"[bold red]Live IG publish did not complete for '{dest}'![/bold red]")
                 return 1
         console.print(f"[bold green]auto-edit-publish finished for {dest.upper()}![/bold green]")
+        return 0
+
+    if args.command == "auto-story-publish":
+        import shutil
+        from datetime import datetime, timezone
+        from insta_agent.comic_story import render_comic_story_part
+
+        stories_db = Database(base_settings.destination_db_path("stories"))
+        item = choose_next_comic_story_item(
+            base_settings,
+            stories_db,
+            part_folder_id_override=str(args.part_id or "").strip(),
+        )
+        if item is None:
+            console.print("[bold yellow]No unedited Comic Story parts left in Drive.[/bold yellow]")
+            return 0
+
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+        job_dir = base_settings.output_dir / f"story_auto_{stamp}"
+        part_dir = job_dir / "part_data"
+        work_dir = job_dir / "_work"
+        out_mp4 = job_dir / "comic_story_reel.mp4"
+        console.print(
+            f"[bold cyan]Auto-selected Comic Story:[/bold cyan] "
+            f"{item.story_title} · {item.part_label} ({item.part_index}/{item.total_parts})"
+        )
+        run_cfg = base_settings.model_copy(
+            update={"telegram_bot_token": "", "telegram_chat_id": ""}
+            if args.no_telegram
+            else {}
+        )
+        download_comic_story_part_dir(run_cfg, item.part_folder_id, part_dir)
+        render_res = render_comic_story_part(
+            run_cfg,
+            part_dir=part_dir,
+            output_mp4=out_mp4,
+            work_dir=work_dir,
+            sync_subtitles=not bool(args.no_sync),
+        )
+        shutil.rmtree(work_dir, ignore_errors=True)
+        stories_db.record_drive_edit(
+            folder_id=item.part_folder_id,
+            folder_name=f"{item.story_title} - {item.part_label}",
+            category_name="Comic Stories",
+            edit_style="comic_story",
+            destination="telegram" if args.dry_run else "stories",
+            music_title=item.story_title,
+            video_path=str(out_mp4),
+        )
+        if args.dry_run:
+            console.print(f"[bold green]Comic Story dry-run finished -> {out_mp4}[/bold green]")
+            console.print(render_res)
+            return 0
+
+        target_cfg = run_cfg.for_edit_destination("stories")
+        part_hint = (
+            f"Part {item.part_index}/{item.total_parts} — Follow @katha.noir79 for Part {item.part_index + 1}!"
+            if item.is_series and item.part_index < item.total_parts
+            else ("Finale — What a twist!" if item.is_series and item.total_parts > 1 else "Complete story in one Reel.")
+        )
+        up_res = run_upload_reel_pipeline(
+            target_cfg,
+            stories_db,
+            video_path=out_mp4,
+            user_note=f"Katha Noir | {item.story_title} ({item.part_label}) | {part_hint} | Hindi motion comic story",
+            interactive_telegram=False,
+            is_trial=False,
+            dry_run=False,
+            mock=False,
+        )
+        console.print(up_res)
+        if up_res.get("status") not in {"PUBLISHED", "UPLOADED"}:
+            console.print("[bold red]Live IG publish did not complete for Katha Noir![/bold red]")
+            return 1
+        console.print("[bold green]auto-story-publish finished for KATHA NOIR![/bold green]")
         return 0
 
     settings = base_settings.for_account(args.account)
