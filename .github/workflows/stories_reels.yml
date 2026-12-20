@@ -1,15 +1,17 @@
-name: Katha Noir Auto Stories (2x Daily, 12h Gap)
+name: Katha Noir Auto Stories (3x Daily, 8h Gap)
 
-# Publishes 2 synced Hinglish Motion Comic Story Reels per day to `katha.noir79`.
+# Publishes 3 synced Hinglish Motion Comic Story Reels per day to `katha.noir79`.
 # Strictly finishes multi-part series in order (Part 1 -> Part 2 -> Part 3)
 # before starting the next story or standalone Reel.
 #
-# Exact IST schedule (12-hour gap, zero overlap with `hi` 12:37/20:37 or `machines` 09:47/21:47):
-#   - 05:47 UTC -> 11:17 IST (Midday story drop)
+# Exact IST schedule (8-hour gap, zero overlap with `hi` 12:37/20:37 or `machines` 09:47/21:47):
+#   - 01:47 UTC -> 07:17 IST (Morning story drop)
+#   - 09:47 UTC -> 15:17 IST (Afternoon story drop)
 #   - 17:47 UTC -> 23:17 IST (Late-night noir story drop)
 on:
   schedule:
-    - cron: '47 5 * * *'
+    - cron: '47 1 * * *'
+    - cron: '47 9 * * *'
     - cron: '47 17 * * *'
   workflow_dispatch:
     inputs:
