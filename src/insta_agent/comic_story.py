@@ -528,10 +528,15 @@ def build_story_audio_mix(
             vol_db = float(cue.get("volume_db", -8.0))
             gain = min(0.95, 10.0 ** (vol_db / 20.0)) * 0.68
             if "rain" in cue_name.lower():
-                # Loop subtle rain across first 2 scenes
+                # Loop subtle rain gently across the opening atmospheric scene (up to 18s!)
                 rain_clip = _synth_sfx(cue_name, rng)
-                _mix_into(sfx_buf, rain_clip, cue_t, gain)
-                _mix_into(sfx_buf, rain_clip, cue_t + 4.8, gain * 0.7)
+                sc_end = float(sc.get("end_sec", cue_t + 10.0))
+                t_r = cue_t
+                rep_i = 0
+                while t_r < min(sc_end + 4.0, cue_t + 22.0):
+                    _mix_into(sfx_buf, rain_clip, t_r, gain * (1.0 if rep_i == 0 else 0.78))
+                    t_r += 4.6
+                    rep_i += 1
             else:
                 _mix_into(sfx_buf, _synth_sfx(cue_name, rng), cue_t, gain)
 
@@ -736,7 +741,7 @@ def render_comic_story_part(
             continue
         span_t = max(0.4, t1 - t0 - 0.14)
         w_dur = span_t / len(words)
-        chunk_sz = 8
+        chunk_sz = 7
         entries: list[tuple[float, float, list[str], int]] = []
         for wi, _w in enumerate(words):
             c_idx = wi // chunk_sz
@@ -758,6 +763,12 @@ def render_comic_story_part(
         return _render_camera_frame(scene_hi[s_idx], scale=scale, pan_x_norm=px, pan_y_norm=py, shake_x_px=sx, shake_y_px=sy)
 
     # 4. Stream raw 30fps BGR frames straight into FFmpeg H.264 encoder
+    # Keep long 1-2 min Reels crisp yet guaranteed under Telegram's 50 MB upload cap!
+    vid_rate_args = (
+        ["-crf", "23", "-maxrate", "3100k", "-bufsize", "6200k"]
+        if total_dur > 45.0
+        else ["-crf", "18"]
+    )
     ff_cmd = [
         ffmpeg_exe,
         "-y",
@@ -785,14 +796,13 @@ def render_comic_story_part(
         "libx264",
         "-preset",
         "fast",
-        "-crf",
-        "18",
+        *vid_rate_args,
         "-pix_fmt",
         "yuv420p",
         "-c:a",
         "aac",
         "-b:a",
-        "192k",
+        "160k",
         "-shortest",
         "-movflags",
         "+faststart",
