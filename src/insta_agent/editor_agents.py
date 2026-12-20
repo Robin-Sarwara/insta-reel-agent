@@ -92,16 +92,26 @@ from insta_agent.renderer import (
     verify_mp4,
 )
 from insta_agent.trends import build_daily_trend_brief
+from insta_agent.drive_queue import (
+    download_drive_folder_media,
+    is_drive_available,
+    is_ground_vehicle_category,
+    list_drive_categories,
+    list_drive_subfolders,
+    pick_next_unedited_folder,
+)
 from insta_agent.viral_vfx import (
     VIRAL_LYRICAL_CAR_MUSIC_POOL,
     VIRAL_SOFT_SLOWMO_MUSIC_POOL,
     VIRAL_STYLE_CHOICES,
     ViralEditStyle,
     _hex_to_rgb,
+    allowed_viral_styles_for_category,
     analyze_music_drop_and_beats,
     fetch_fresh_viral_music,
     plan_viral_vfx_creative_options,
     render_viral_car_edit,
+    select_best_viral_style_ai,
 )
 from insta_agent.visuals import acquire_visual_asset
 
@@ -3118,11 +3128,16 @@ def run_editor_pipeline(
     custom_music_paths: Sequence[Path] | None = None,
     text_instructions: Sequence[str] | None = None,
     viral_style: ViralEditStyle | None = None,
+    source_mode: Literal["auto", "drive", "manual"] = "auto",
+    drive_category: str = "",
+    drive_folder_id: str = "",
+    drive_folder_name: str = "",
+    destination: Literal["auto", "telegram", "heroes", "machines", "quotes"] = "auto",
     interactive_telegram: bool | None = None,
     intake_timeout_sec: int = 600,
     mock: bool = False,
 ) -> dict[str, object]:
-    """Run the 6-subagent AI Video/Reel Editor workflow end-to-end and deliver to Telegram."""
+    """Run the 6-subagent AI Video/Reel Editor workflow (Google Drive or Manual upload) end-to-end."""
     is_interactive = (settings.has_telegram if interactive_telegram is None else interactive_telegram) and not mock
     use_intake = is_interactive and not media_paths
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
@@ -3137,6 +3152,13 @@ def run_editor_pipeline(
     music_files: list[Path] = [Path(p) for p in (custom_music_paths or []) if Path(p).exists()]
     notes: list[str] = [t.strip() for t in (text_instructions or []) if t and t.strip()]
 
+    active_drive_category = (drive_category or "").strip()
+    active_drive_folder_id = (drive_folder_id or "").strip()
+    active_drive_folder_name = (drive_folder_name or "").strip()
+    active_is_ground_vehicle: bool | None = (
+        is_ground_vehicle_category(active_drive_category) if active_drive_category else None
+    )
+
     for p in media_paths or []:
         path_obj = Path(p)
         if not path_obj.exists():
@@ -3150,7 +3172,147 @@ def run_editor_pipeline(
         if is_interactive:
             poll_stack.enter_context(telegram_polling_session(settings))
 
-        if use_intake:
+        # Step 0: Source Picker (Google Drive Queue vs Manual Upload) when no local media was passed
+        chosen_source: Literal["drive", "manual"] = "manual"
+        if not media_files:
+            drive_ok, _drive_mode = is_drive_available(settings)
+            if source_mode == "drive" or active_drive_folder_id or (active_drive_category and not is_interactive):
+                chosen_source = "drive"
+            elif source_mode == "manual":
+                chosen_source = "manual"
+            elif is_interactive and drive_ok:
+                src_act, src_val = request_telegram_creative_choice(
+                    settings,
+                    question="Where should I get the photos/videos for this Edit?",
+                    options=[
+                        "☁️ From Google Drive (AI Reel Agent Content)",
+                        "📤 Upload Manually (Photos / Videos + Voice)",
+                    ],
+                    default_index=0,
+                    timeout_sec=min(intake_timeout_sec, 120),
+                )
+                if src_act == "cancel":
+                    shutil.rmtree(edit_dir, ignore_errors=True)
+                    return {"status": "CANCELLED", "cancelled": True, "stage": "source_picker"}
+                if src_act in {"pick", "timeout"} and src_val == 0:
+                    chosen_source = "drive"
+                elif src_act == "custom" and isinstance(src_val, str) and "drive" in src_val.lower():
+                    chosen_source = "drive"
+                else:
+                    chosen_source = "manual"
+
+        if not media_files and chosen_source == "drive":
+            drive_ok, drive_err = is_drive_available(settings)
+            if not drive_ok:
+                if settings.has_telegram and not mock:
+                    send_telegram_message(settings, f"⚠️ Google Drive is unavailable ({drive_err}). Please upload manually instead.")
+                chosen_source = "manual"
+            else:
+                edited_ids = db.get_edited_drive_folder_ids()
+                selected_cat_id = ""
+
+                # Pick Category folder if not explicitly passed
+                cats = list_drive_categories(settings)
+                if active_drive_category:
+                    match_c = next((c for c in cats if c.name.lower() == active_drive_category.lower()), None)
+                    if match_c is not None:
+                        selected_cat_id = match_c.id
+                        active_drive_category = match_c.name
+                        active_is_ground_vehicle = is_ground_vehicle_category(match_c.name)
+                elif is_interactive and cats:
+                    cat_opts = [f"📁 {c.name}" for c in cats]
+                    c_act, c_val = request_telegram_creative_choice(
+                        settings,
+                        question="Pick a Google Drive Category folder:",
+                        options=cat_opts,
+                        default_index=0,
+                        timeout_sec=min(intake_timeout_sec, 120),
+                    )
+                    if c_act == "cancel":
+                        shutil.rmtree(edit_dir, ignore_errors=True)
+                        return {"status": "CANCELLED", "cancelled": True, "stage": "drive_category"}
+                    if c_act in {"pick", "timeout"} and isinstance(c_val, int) and 0 <= c_val < len(cats):
+                        pick_c = cats[c_val]
+                    elif c_act == "custom" and isinstance(c_val, str):
+                        pick_c = next((c for c in cats if c.name.lower() in c_val.lower() or c_val.lower() in c.name.lower()), cats[0])
+                    else:
+                        pick_c = cats[0]
+                    selected_cat_id = pick_c.id
+                    active_drive_category = pick_c.name
+                    active_is_ground_vehicle = is_ground_vehicle_category(pick_c.name)
+                elif cats:
+                    pick_c = cats[0]
+                    selected_cat_id = pick_c.id
+                    active_drive_category = pick_c.name
+                    active_is_ground_vehicle = is_ground_vehicle_category(pick_c.name)
+
+                # Pick Subject subfolder inside Category if not explicitly passed
+                if not active_drive_folder_id and selected_cat_id:
+                    subfolders = list_drive_subfolders(settings, selected_cat_id)
+                    if not subfolders:
+                        msg_empty = f"📂 No subject folders found inside '{active_drive_category}' yet."
+                        if settings.has_telegram and not mock:
+                            send_telegram_message(settings, msg_empty)
+                        shutil.rmtree(edit_dir, ignore_errors=True)
+                        return {"status": "NO_MEDIA", "cancelled": False, "error": msg_empty}
+
+                    next_auto = pick_next_unedited_folder(subfolders, edited_ids) or subfolders[0]
+                    if is_interactive:
+                        shown_subs = subfolders[:14]
+                        sub_opts = [f"🎲 Next Unedited: {next_auto.name}"] + [
+                            (f"✅ {sf.name}" if sf.id in edited_ids else f"📁 {sf.name}")
+                            for sf in shown_subs
+                        ]
+                        sf_act, sf_val = request_telegram_creative_choice(
+                            settings,
+                            question=f"Pick a subject inside '{active_drive_category}' (✅ = already edited):",
+                            options=sub_opts,
+                            default_index=0,
+                            timeout_sec=min(intake_timeout_sec, 120),
+                        )
+                        if sf_act == "cancel":
+                            shutil.rmtree(edit_dir, ignore_errors=True)
+                            return {"status": "CANCELLED", "cancelled": True, "stage": "drive_subfolder"}
+                        if sf_act in {"pick", "timeout"} and isinstance(sf_val, int):
+                            if sf_val == 0:
+                                chosen_sf = next_auto
+                            elif 1 <= sf_val <= len(shown_subs):
+                                chosen_sf = shown_subs[sf_val - 1]
+                            else:
+                                chosen_sf = next_auto
+                        elif sf_act == "custom" and isinstance(sf_val, str):
+                            chosen_sf = next(
+                                (sf for sf in subfolders if sf_val.strip().lower() in sf.name.lower()),
+                                next_auto,
+                            )
+                        else:
+                            chosen_sf = next_auto
+                    else:
+                        chosen_sf = next_auto
+                    active_drive_folder_id = chosen_sf.id
+                    active_drive_folder_name = chosen_sf.name
+
+                if active_drive_folder_id:
+                    if settings.has_telegram and not mock:
+                        send_telegram_message(
+                            settings,
+                            f"☁️ Downloading media from Drive: {active_drive_category} / {active_drive_folder_name}...",
+                        )
+                    dl_paths = download_drive_folder_media(
+                        settings,
+                        active_drive_folder_id,
+                        intake_dir / "drive_media",
+                        max_files=15,
+                    )
+                    for dp in dl_paths:
+                        k_dp: Literal["video", "image"] = (
+                            "image" if dp.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"} else "video"
+                        )
+                        media_files.append((k_dp, dp))
+                    if active_drive_folder_name and not notes:
+                        notes.append(f"{active_drive_category}: {active_drive_folder_name}".strip(": "))
+
+        if not media_files and use_intake and chosen_source == "manual":
             act, bundle = request_telegram_editor_intake(
                 settings,
                 work_dir=intake_dir,
@@ -3198,40 +3360,67 @@ def run_editor_pipeline(
             mock=mock,
         )
 
-        # Viral Edit Style Category Picker (60fps Bass-Flutter Cutout / Splits / Stomp / Cinema Strips vs Standard Edit)
+        # Viral Edit Style Category Picker (`auto_best` AI smart mix + compatible categories!)
         selected_viral_style: ViralEditStyle | None = viral_style
+        compatible_styles = allowed_viral_styles_for_category(
+            active_drive_category,
+            is_ground_vehicle=active_is_ground_vehicle,
+            include_auto=True,
+        )
         if selected_viral_style is None and is_interactive:
-            prompt_lower = f"{brief.raw_transcript} {brief.normalized_instructions}".lower()
-            wants_viral_default = (
-                all(m.kind == "image" for m in probed_assets)
-                or any(
-                    k in prompt_lower
-                    for k in ("viral", "crazy", "insane", "bass", "phonk", "flutter", "cutout", "car edit", "bike edit", "split", "stomp")
-                )
-            )
-            style_options = [label for _, label in VIRAL_STYLE_CHOICES] + [
+            style_options = [label for _, label in compatible_styles] + [
                 "✨ Standard Cinematic Edit (Timeline + Slow-Mo + Quotes)"
             ]
             st_act, st_val = request_telegram_creative_choice(
                 settings,
-                question="Choose your Edit Style Category (each run generates fresh non-repeating cuts & bass-synced music!):",
+                question="Choose your Edit Style Category (🤖 Auto-Best lets AI pick the best style for your media!):",
                 options=style_options,
-                default_index=(0 if wants_viral_default else len(VIRAL_STYLE_CHOICES)),
+                default_index=0,
                 timeout_sec=min(intake_timeout_sec, 120),
             )
             if st_act == "cancel":
                 shutil.rmtree(edit_dir, ignore_errors=True)
                 return {"status": "CANCELLED", "cancelled": True, "stage": "style_category"}
-            if st_act in {"pick", "timeout"} and isinstance(st_val, int) and 0 <= st_val < len(VIRAL_STYLE_CHOICES):
-                selected_viral_style = VIRAL_STYLE_CHOICES[st_val][0]
+            if st_act in {"pick", "timeout"} and isinstance(st_val, int) and 0 <= st_val < len(compatible_styles):
+                selected_viral_style = compatible_styles[st_val][0]
             elif st_act == "custom" and isinstance(st_val, str):
                 custom_low = st_val.lower()
-                for s_key, _ in VIRAL_STYLE_CHOICES:
-                    if s_key.replace("_", " ") in custom_low or s_key in custom_low:
-                        selected_viral_style = s_key
-                        break
+                if any(k in custom_low for k in ("auto", "best", "mix", "smart")):
+                    selected_viral_style = "auto_best"
+                else:
+                    for s_key, _ in compatible_styles:
+                        if s_key.replace("_", " ") in custom_low or s_key in custom_low:
+                            selected_viral_style = s_key
+                            break
                 if selected_viral_style is None and any(k in custom_low for k in ("viral", "crazy", "bass", "phonk", "cutout", "split")):
                     selected_viral_style = "viral_mashup"
+
+        # Resolve `auto_best` via AI Vision before choosing music pool & rendering!
+        auto_style_reason = ""
+        auto_style_grade: str | None = None
+        auto_style_flutter: str | None = None
+        requested_style_label: str = str(selected_viral_style or "")
+        if selected_viral_style == "auto_best":
+            recent_ed_styles = db.get_recent_edit_styles(limit=6)
+            decision = select_best_viral_style_ai(
+                settings,
+                image_paths=[p for _, p in media_files],
+                category_name=active_drive_category,
+                subject_name=active_drive_folder_name,
+                user_instructions=f"{brief.raw_transcript} {brief.normalized_instructions}".strip(),
+                recent_styles=recent_ed_styles,
+                is_ground_vehicle=active_is_ground_vehicle,
+                mock=mock,
+            )
+            selected_viral_style = decision.selected_style
+            auto_style_reason = decision.reason
+            auto_style_grade = decision.recommended_grade
+            auto_style_flutter = decision.recommended_flutter
+            if settings.has_telegram and not mock:
+                send_telegram_message(
+                    settings,
+                    f"🤖 Auto-Best AI selected: **{selected_viral_style}**\n• Reason: {auto_style_reason}",
+                )
 
         if selected_viral_style is not None:
             recent_audio_titles: list[str] = []
@@ -3372,6 +3561,39 @@ def run_editor_pipeline(
                     v_dur = float(m_num.group(0)) if m_num else 17.0
             v_dur = max(10.0, min(26.0, v_dur if v_dur > 0 else 16.5))
 
+            # Q5: Ask Destination (Telegram Chat Only vs Instagram Account)
+            chosen_dest: Literal["telegram", "heroes", "machines", "quotes"] = (
+                "telegram" if destination == "auto" else destination
+            )
+            if destination == "auto" and is_interactive:
+                h_lbl = "🦸 Upload to Heroes IG" + ("" if settings.has_heroes_meta else " (not connected)")
+                m_lbl = "🏎️ Upload to Machines IG" + ("" if settings.has_machines_meta else " (not connected)")
+                q_lbl = "📤 Upload to Quotes IG" + ("" if settings.has_meta else " (not connected)")
+                dest_keys: list[Literal["telegram", "heroes", "machines", "quotes"]] = [
+                    "telegram", "heroes", "machines", "quotes",
+                ]
+                dest_opts = [
+                    "💬 Send in Telegram Chat Only",
+                    h_lbl,
+                    m_lbl,
+                    q_lbl,
+                ]
+                dp_act, dp_val = request_telegram_creative_choice(
+                    settings,
+                    question="Where should I send this finished Edit?",
+                    options=dest_opts,
+                    default_index=0,
+                    timeout_sec=min(intake_timeout_sec, 90),
+                )
+                if dp_act == "cancel":
+                    shutil.rmtree(edit_dir, ignore_errors=True)
+                    return {"status": "CANCELLED", "cancelled": True, "stage": "destination"}
+                if dp_act in {"pick", "timeout"} and isinstance(dp_val, int) and 0 <= dp_val < len(dest_keys):
+                    chosen_dest = dest_keys[dp_val]
+
+            eff_grade = auto_style_grade or creative_brief.recommended_grade
+            eff_flutter = auto_style_flutter or creative_brief.recommended_flutter
+
             if viral_audio_path is None:
                 fetched = fetch_fresh_viral_music(
                     tmp_dir / "_viral_music",
@@ -3389,7 +3611,7 @@ def run_editor_pipeline(
                         f"🔥 Rendering 60fps Viral Edit [{selected_viral_style} · {creative_brief.detected_category}]...\n"
                         f"• Title: {title_note}\n"
                         f"• Music: {viral_music_title}" + (f" — {viral_music_artist}" if viral_music_artist else "") + "\n"
-                        f"• Length: {v_dur:.0f}s · Grade: {creative_brief.recommended_grade} · Bass-flutter: {creative_brief.recommended_flutter}",
+                        f"• Length: {v_dur:.0f}s · Grade: {eff_grade} · Destination: {chosen_dest}",
                     )
                 out_video = edit_dir / "edited_reel.mp4"
                 v_res = render_viral_car_edit(
@@ -3404,8 +3626,8 @@ def run_editor_pipeline(
                     outro_sub=v_outro_sub,
                     accent_rgb=v_accent,
                     style=selected_viral_style,
-                    grade_mode=creative_brief.recommended_grade,
-                    flutter_intensity=creative_brief.recommended_flutter,
+                    grade_mode=eff_grade,  # type: ignore[arg-type]
+                    flutter_intensity=eff_flutter,  # type: ignore[arg-type]
                     no_title=v_no_title,
                     target_duration_sec=v_dur,
                     buildup_sec=3.0,
@@ -3420,14 +3642,65 @@ def run_editor_pipeline(
                 v_res["music_artist"] = viral_music_artist
                 v_res["detected_category"] = creative_brief.detected_category
                 v_res["title_used"] = "" if v_no_title else f"{v_title} {v_sub}".strip()
+                v_res["requested_style"] = requested_style_label
+                v_res["auto_style_reason"] = auto_style_reason
+                v_res["drive_category"] = active_drive_category
+                v_res["drive_folder_id"] = active_drive_folder_id
+                v_res["drive_folder_name"] = active_drive_folder_name
+                v_res["destination"] = chosen_dest
+                if active_drive_folder_id:
+                    try:
+                        db.record_drive_edit(
+                            folder_id=active_drive_folder_id,
+                            folder_name=active_drive_folder_name,
+                            category_name=active_drive_category,
+                            edit_style=str(v_res.get("style") or selected_viral_style),
+                            destination=chosen_dest,
+                            music_title=viral_music_title,
+                            video_path=str(out_video),
+                        )
+                    except Exception as exc_db:
+                        logger.warning("Failed to record Drive edit history: %s", exc_db)
                 meta_path = edit_dir / "edit_metadata.json"
                 meta_path.write_text(json.dumps(v_res, indent=2), encoding="utf-8")
-                if settings.has_telegram and not mock:
+
+                # Optionally hand off to Instagram upload pipeline if destination IG account is connected!
+                ig_uploaded = False
+                if chosen_dest in {"heroes", "machines", "quotes"} and not mock:
+                    target_cfg = (
+                        settings.for_edit_destination(chosen_dest)
+                        if chosen_dest in {"heroes", "machines"}
+                        else settings
+                    )
+                    if target_cfg.has_meta and target_cfg.has_r2:
+                        from insta_agent.upload_reel import run_upload_reel_pipeline
+
+                        up_res = run_upload_reel_pipeline(
+                            target_cfg,
+                            db,
+                            video_path=out_video,
+                            user_note=f"{active_drive_category} {active_drive_folder_name} {v_title}".strip(),
+                            interactive_telegram=is_interactive,
+                            is_trial=False,
+                            dry_run=False,
+                            mock=False,
+                        )
+                        v_res["ig_upload_result"] = up_res
+                        ig_uploaded = up_res.get("status") in {"PUBLISHED", "UPLOADED"}
+                    elif settings.has_telegram:
+                        send_telegram_message(
+                            settings,
+                            f"ℹ️ '{chosen_dest.upper()}' Instagram account isn't connected yet (add credentials in .env / GitHub Secrets). Sending your edited Reel here instead!",
+                        )
+
+                if settings.has_telegram and not mock and not ig_uploaded:
                     tg_cap = (
-                        f"🔥 [60fps Viral VFX · {selected_viral_style}]\n"
-                        f"Music: {viral_music_title}" + (f" — {viral_music_artist}" if viral_music_artist else "")
+                        f"🔥 [60fps Viral VFX · {selected_viral_style}]"
+                        + (f" ({active_drive_folder_name})" if active_drive_folder_name else "")
+                        + "\n"
+                        + f"Music: {viral_music_title}" + (f" — {viral_music_artist}" if viral_music_artist else "")
                         + f" (auto-sliced @{v_res['music_window_start_sec']}s, drop @{v_res['music_drop_in_reel_sec']}s · {v_res['bpm']} BPM)\n"
-                        f"Bass-flutter · {v_res['scenes_count']} dynamic cuts · {v_res['duration_sec']}s 60fps"
+                        + f"{v_res['scenes_count']} dynamic cuts · {v_res['duration_sec']}s 60fps"
                     )
                     v_res["telegram_delivered"] = send_telegram_video(settings, out_video, caption=tg_cap)
                 return v_res

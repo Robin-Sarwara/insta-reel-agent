@@ -152,6 +152,18 @@ class Database:
                     search_query TEXT NOT NULL DEFAULT '',
                     liked INTEGER NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS drive_edit_history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    created_at TEXT NOT NULL,
+                    folder_id TEXT NOT NULL,
+                    folder_name TEXT NOT NULL,
+                    category_name TEXT NOT NULL,
+                    edit_style TEXT NOT NULL,
+                    destination TEXT NOT NULL DEFAULT 'telegram',
+                    music_title TEXT NOT NULL DEFAULT '',
+                    video_path TEXT NOT NULL DEFAULT ''
+                );
                 """
             )
             # Idempotent column migrations for existing DBs
@@ -857,3 +869,53 @@ class Database:
             "disliked": [_fmt(r) for r in disliked_rows[:disliked_limit]],
             "favorite_queries": favorite_queries,
         }
+
+    # --- Google Drive Edit Queue History ---
+
+    def record_drive_edit(
+        self,
+        *,
+        folder_id: str,
+        folder_name: str,
+        category_name: str,
+        edit_style: str,
+        destination: str = "telegram",
+        music_title: str = "",
+        video_path: str = "",
+    ) -> int:
+        """Record a rendered Drive subject folder edit to prevent unintended duplicates."""
+        with self._connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO drive_edit_history (
+                    created_at, folder_id, folder_name, category_name,
+                    edit_style, destination, music_title, video_path
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    utc_now_iso(),
+                    folder_id.strip(),
+                    folder_name.strip(),
+                    category_name.strip(),
+                    edit_style.strip(),
+                    destination.strip() or "telegram",
+                    music_title.strip(),
+                    video_path.strip(),
+                ),
+            )
+            return int(cur.lastrowid)
+
+    def get_edited_drive_folder_ids(self) -> set[str]:
+        """Return all Drive subject folder IDs that have already been rendered."""
+        with self._connect() as conn:
+            rows = conn.execute("SELECT DISTINCT folder_id FROM drive_edit_history").fetchall()
+        return {str(r["folder_id"]).strip() for r in rows if str(r["folder_id"]).strip()}
+
+    def get_recent_edit_styles(self, limit: int = 8) -> list[str]:
+        """Return most recently used viral edit style keys (newest first)."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT edit_style FROM drive_edit_history ORDER BY id DESC LIMIT ?",
+                (max(1, int(limit)),),
+            ).fetchall()
+        return [str(r["edit_style"]).strip() for r in rows if str(r["edit_style"]).strip()]

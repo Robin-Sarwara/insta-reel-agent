@@ -56,7 +56,8 @@ def test_analyze_music_drop_skips_quiet_intro_and_locks_drop(tmp_path: Path) -> 
 
 
 def test_style_choreographies_are_distinct_and_non_repeating() -> None:
-    assert len(VIRAL_STYLE_CHOICES) == 9
+    assert len(VIRAL_STYLE_CHOICES) == 10
+    assert VIRAL_STYLE_CHOICES[0][0] == "auto_best"
     assert any(k == "part_flash_glow" for k, _ in VIRAL_STYLE_CHOICES)
     assert any(k == "lyrical_car_edit" for k, _ in VIRAL_STYLE_CHOICES)
     assert any(k == "portal_slide_reveal" for k, _ in VIRAL_STYLE_CHOICES)
@@ -143,12 +144,13 @@ def test_interactive_telegram_viral_flow_asks_style_title_music_and_duration(tmp
     )
     db = Database(s.db_path)
 
-    # Simulate 4 Telegram interactive choices: Style #0 (viral_mashup), custom Title, Song #1, Duration #2 (22s)
+    # Simulate 5 Telegram interactive choices: Style #1 (viral_mashup, after #0 auto_best), custom Title, Song #1, Duration #2 (22s), Destination #0 (telegram)
     responses = iter([
-        ("pick", 0),
+        ("pick", 1),
         ("custom", "KASOL | HILLS"),
         ("pick", 1),
         ("pick", 2),
+        ("pick", 0),
     ])
     captured_render_kwargs: dict = {}
 
@@ -209,6 +211,8 @@ def test_all_15_images_covered_across_all_5_viral_styles() -> None:
     assert {idx for idx, _ in macros} == set(range(15))
 
     for style_key, _ in VIRAL_STYLE_CHOICES:
+        if style_key == "auto_best":
+            continue
         seq = _build_style_choreography(
             style=style_key,
             num_plates=15,
@@ -462,3 +466,106 @@ def test_portal_slide_reveal_ghost_flow_and_diagonal_mirror_mask() -> None:
     )
     kinds = [k for _, k, _ in seq]
     assert "ghost_slide" in kinds and "portal_reveal" in kinds
+
+
+def test_drive_queue_and_auto_best_interactive_flow(tmp_path: Path) -> None:
+    from unittest.mock import patch
+    from PIL import Image
+    from insta_agent import editor_agents
+    from insta_agent.config import Settings
+    from insta_agent.db import Database
+    from insta_agent.drive_queue import (
+        DriveItem,
+        _parse_gdrive_ls_output,
+        is_ground_vehicle_category,
+        pick_next_unedited_folder,
+    )
+    from insta_agent.viral_vfx import allowed_viral_styles_for_category, select_best_viral_style_ai
+
+    # 1. Ground vehicle classification & style filtering
+    assert is_ground_vehicle_category("Cars") is True
+    assert is_ground_vehicle_category("Bikes") is True
+    assert is_ground_vehicle_category("Luxury SUVs") is True
+    assert is_ground_vehicle_category("Trucks") is True
+    assert is_ground_vehicle_category("Superheroes") is False
+    assert is_ground_vehicle_category("Fighter Jets") is False
+    assert is_ground_vehicle_category("Yachts") is False
+
+    hero_styles = [k for k, _ in allowed_viral_styles_for_category("Superheroes")]
+    car_styles = [k for k, _ in allowed_viral_styles_for_category("Cars")]
+    assert "auto_best" in hero_styles and "part_flash_glow" not in hero_styles
+    assert "auto_best" in car_styles and "part_flash_glow" in car_styles
+
+    # 2. gdrive ls parser & next-unedited selection (skips archives & already-edited folders)
+    sample_out = (
+        "ID                                 Name                   Type    Size\n"
+        "---------------------------------  ---------------------  ------  ----\n"
+        "id_arch                            Archive - Landscape    folder  0 B\n"
+        "id_1                               Aston Martin DB12      folder  0 B\n"
+        "id_2                               Bugatti Chiron         folder  0 B\n"
+    )
+    parsed = _parse_gdrive_ls_output(sample_out)
+    assert len(parsed) == 3
+    nxt = pick_next_unedited_folder(parsed, {"id_1"})
+    assert nxt is not None and nxt.id == "id_2"
+
+    # 3. auto_best AI decision fallback never picks part_flash_glow on Superheroes & rotates away from recent
+    s = Settings(gemini_api_key="", telegram_bot_token="123:tok", telegram_chat_id="999", output_dir=tmp_path / "out", data_dir=tmp_path / "data")
+    dec1 = select_best_viral_style_ai(s, image_paths=[], category_name="Superheroes", subject_name="Spider-Man", mock=True)
+    assert dec1.selected_style == "portal_slide_reveal"
+    dec2 = select_best_viral_style_ai(s, image_paths=[], category_name="Superheroes", subject_name="Spider-Man", recent_styles=["portal_slide_reveal"], mock=True)
+    assert dec2.selected_style != "portal_slide_reveal"
+    assert dec2.selected_style != "part_flash_glow"
+
+    # 4. Full interactive Drive -> Category -> Subfolder -> auto_best -> Destination=telegram -> DB history
+    db = Database(s.db_path)
+    dl_img = tmp_path / "spidey_01.png"
+    Image.new("RGB", (756, 1344), color=(180, 20, 30)).save(dl_img)
+    fake_mp3 = tmp_path / "neon.m4a"
+    fake_mp3.write_bytes(b"FAKEAUDIO")
+
+    # Source=Drive(0), Category=Superheroes(0), Subfolder=Next Unedited(0), Style=auto_best(0), Title(0), Song(0), Duration(1), Destination=telegram(0)
+    picks = iter([
+        ("pick", 0), ("pick", 0), ("pick", 0), ("pick", 0),
+        ("pick", 0), ("pick", 0), ("pick", 1), ("pick", 0),
+    ])
+    captured: dict = {}
+
+    def _fake_render(cfg, **kw):
+        captured.update(kw)
+        kw["output_mp4"].parent.mkdir(parents=True, exist_ok=True)
+        kw["output_mp4"].write_bytes(b"MP4")
+        return {
+            "status": "EDITED",
+            "engine": "viral_vfx_60fps",
+            "style": kw["style"],
+            "video_path": str(kw["output_mp4"]),
+            "duration_sec": kw["target_duration_sec"],
+            "music_window_start_sec": 3.0,
+            "music_drop_in_reel_sec": 2.0,
+            "bpm": 140.0,
+            "scenes_count": 6,
+        }
+
+    with (
+        patch.object(editor_agents, "telegram_polling_session"),
+        patch.object(editor_agents, "is_drive_available", return_value=(True, "cli")),
+        patch.object(editor_agents, "list_drive_categories", return_value=[DriveItem(id="cat_h", name="Superheroes", is_folder=True)]),
+        patch.object(editor_agents, "list_drive_subfolders", return_value=[DriveItem(id="sf_spidey", name="Spider-Man", is_folder=True)]),
+        patch.object(editor_agents, "download_drive_folder_media", return_value=[dl_img]),
+        patch.object(editor_agents, "request_telegram_creative_choice", side_effect=lambda *a, **k: next(picks)),
+        patch.object(editor_agents, "fetch_fresh_viral_music", return_value=(fake_mp3, "Neon Blade", "MoonDeity")),
+        patch.object(editor_agents, "render_viral_car_edit", side_effect=_fake_render),
+        patch.object(editor_agents, "verify_mp4", return_value={"exists": True, "duration_sec": 17.0}),
+        patch.object(editor_agents, "send_telegram_message"),
+        patch.object(editor_agents, "send_telegram_video", return_value=True),
+    ):
+        res = editor_agents.run_editor_pipeline(s, db, interactive_telegram=True, mock=False)
+
+    assert res["status"] == "EDITED"
+    assert res["drive_category"] == "Superheroes"
+    assert res["drive_folder_id"] == "sf_spidey"
+    assert res["requested_style"] == "auto_best"
+    assert captured["style"] == "portal_slide_reveal"
+    assert "sf_spidey" in db.get_edited_drive_folder_ids()
+    assert db.get_recent_edit_styles(limit=1) == ["portal_slide_reveal"]

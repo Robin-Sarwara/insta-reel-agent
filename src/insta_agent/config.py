@@ -289,6 +289,19 @@ class Settings(BaseSettings):
     hi_niche_hashtags: str = "hindiquotes,shayari,bachpan,yaadein,dilkibaat,motivationhindi"
     account_key: AccountKey = "en"
 
+    # Optional dedicated Edit accounts (Superheroes & Vehicles/Machines)
+    heroes_ig_user_id: str = ""
+    heroes_meta_access_token: str = ""
+    machines_ig_user_id: str = ""
+    machines_meta_access_token: str = ""
+
+    # Google Drive Queue (AI Reel Agent Content)
+    drive_root_folder_id: str = "170B7SvELQWyOPqIO0Wwqc3ZNbxfRbj6S"
+    google_drive_service_account_json: str = ""
+    google_drive_refresh_token: str = ""
+    google_drive_client_id: str = ""
+    google_drive_client_secret: str = ""
+
     # Ephemeral Cloud Storage (Cloudflare R2 / S3-compatible)
     r2_endpoint_url: str = ""
     r2_access_key_id: str = ""
@@ -352,6 +365,40 @@ class Settings(BaseSettings):
     @property
     def has_meta(self) -> bool:
         return bool(self.meta_access_token.strip() and self.ig_user_id.strip())
+
+    def for_edit_destination(self, dest: Literal["heroes", "machines"]) -> "Settings":
+        """Return a Settings copy scoped to the Heroes or Machines IG account credentials."""
+        if dest == "heroes":
+            return self.model_copy(
+                update={
+                    "ig_user_id": self.heroes_ig_user_id,
+                    "meta_access_token": self.heroes_meta_access_token,
+                }
+            )
+        return self.model_copy(
+            update={
+                "ig_user_id": self.machines_ig_user_id,
+                "meta_access_token": self.machines_meta_access_token,
+            }
+        )
+
+    @property
+    def has_heroes_meta(self) -> bool:
+        return bool(self.heroes_meta_access_token.strip() and self.heroes_ig_user_id.strip())
+
+    @property
+    def has_machines_meta(self) -> bool:
+        return bool(self.machines_meta_access_token.strip() and self.machines_ig_user_id.strip())
+
+    @property
+    def has_drive_api(self) -> bool:
+        has_sa = bool(self.google_drive_service_account_json.strip())
+        has_oauth = bool(
+            self.google_drive_refresh_token.strip()
+            and self.google_drive_client_id.strip()
+            and self.google_drive_client_secret.strip()
+        )
+        return has_sa or has_oauth
 
     @property
     def has_r2(self) -> bool:

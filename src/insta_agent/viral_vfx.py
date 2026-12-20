@@ -39,6 +39,7 @@ from insta_agent.config import Settings, resolve_ffmpeg_exe
 logger = logging.getLogger(__name__)
 
 ViralEditStyle = Literal[
+    "auto_best",
     "viral_mashup",
     "car_cutout_funk",
     "split_panel_velocity",
@@ -51,6 +52,7 @@ ViralEditStyle = Literal[
 ]
 
 VIRAL_STYLE_CHOICES: list[tuple[ViralEditStyle, str]] = [
+    ("auto_best", "🤖 Auto-Best Smart Mix (AI Picks Best Style)"),
     ("viral_mashup", "💥 Viral Mashup (60fps Cutout + Splits + Bass Flutter)"),
     ("car_cutout_funk", "🔥 3D Cutout Funk Drop (rembg Drop-In + Macro Flashes)"),
     ("split_panel_velocity", "⚡ Split-Panel Velocity (Vertical/Horizontal Splits + PiP)"),
@@ -58,9 +60,173 @@ VIRAL_STYLE_CHOICES: list[tuple[ViralEditStyle, str]] = [
     ("cinema_strip_hype", "🎞️ Cinema Strip & X-Mask Hype (3-Bar Reveals + Wipes)"),
     ("soft_cinema_slowmo", "🌙 Smooth Cinema Slow-Mo (Silky Glides + Crisp Macro Cuts)"),
     ("part_flash_glow", "💡 Part-Flash Glow Edit (Headlight/Grille/Wheel/Glass Pulse)"),
-    ("lyrical_car_edit", "🎤 Lyrical Car Edit (Word-by-Word Lyrics + Fast Car Cuts)"),
+    ("lyrical_car_edit", "🎤 Lyrical Car Edit (Word-by-Word Lyrics + Fast Cuts)"),
     ("portal_slide_reveal", "🌀 Portal Cutout & Ghost-Slide (Diagonal Mask + Flow)"),
 ]
+
+_GROUND_VEHICLE_KEYWORDS = ("car", "bike", "superbike", "suv", "truck", "auto", "motor", "lambo", "ferrari", "bmw", "porsche", "audi", "mustang", "bugatti", "mclaren", "supra", "gtr", "aston", "nissan", "toyota")
+
+
+def allowed_viral_styles_for_category(
+    category_name: str = "",
+    *,
+    is_ground_vehicle: bool | None = None,
+    include_auto: bool = True,
+) -> list[tuple[ViralEditStyle, str]]:
+    """Return edit styles compatible with `category_name` (hides car-only `part_flash_glow` on non-vehicles)."""
+    cat_low = (category_name or "").strip().lower()
+    if is_ground_vehicle is None:
+        allow_part_flash = (not cat_low) or any(tok in cat_low for tok in _GROUND_VEHICLE_KEYWORDS)
+    else:
+        allow_part_flash = bool(is_ground_vehicle)
+    out: list[tuple[ViralEditStyle, str]] = []
+    for k, lbl in VIRAL_STYLE_CHOICES:
+        if k == "auto_best" and not include_auto:
+            continue
+        if k == "part_flash_glow" and not allow_part_flash:
+            continue
+        out.append((k, lbl))
+    return out
+
+
+class AutoStyleDecision(BaseModel):
+    """AI Vision decision choosing the single highest-impact edit style for uploaded media."""
+
+    selected_style: Literal[
+        "viral_mashup",
+        "car_cutout_funk",
+        "split_panel_velocity",
+        "stomp_title_strobe",
+        "cinema_strip_hype",
+        "soft_cinema_slowmo",
+        "part_flash_glow",
+        "lyrical_car_edit",
+        "portal_slide_reveal",
+    ] = "viral_mashup"
+    reason: str = Field(default="Balanced high-impact 60fps mix for this media.")
+    recommended_grade: ViralGradeMode = "aggressive_auto"
+    recommended_flutter: ViralFlutterIntensity = "intense"
+
+
+def select_best_viral_style_ai(
+    settings: Settings,
+    *,
+    image_paths: Sequence[Path],
+    category_name: str = "",
+    subject_name: str = "",
+    user_instructions: str = "",
+    recent_styles: Sequence[str] = (),
+    is_ground_vehicle: bool | None = None,
+    mock: bool = False,
+) -> AutoStyleDecision:
+    """Inspect uploaded media & metadata to pick the single BEST edit style (never repeats back-to-back!)."""
+    allowed = [k for k, _ in allowed_viral_styles_for_category(category_name, is_ground_vehicle=is_ground_vehicle, include_auto=False)]
+    hay = f"{category_name} {subject_name} {user_instructions}".lower()
+    is_hero = any(w in hay for w in ("hero", "spider", "batman", "iron", "aveng", "super", "anime", "goku", "gojo", "thor", "joker"))
+    is_luxury_calm = any(w in hay for w in ("yacht", "aston", "rolls", "bentley", "soft", "smooth", "slow", "sunset", "peace", "luxury", "manor"))
+    is_jet = any(w in hay for w in ("jet", "fighter", "aircraft", "plane", "f-22", "f22", "f-35", "su-57", "rafale"))
+    is_travel_or_portrait = any(w in hay for w in ("trip", "mountain", "kasol", "manali", "beach", "travel", "portrait", "wedding", "selfie"))
+
+    def _fallback() -> AutoStyleDecision:
+        if is_hero:
+            prefs: list[str] = ["portal_slide_reveal", "stomp_title_strobe", "car_cutout_funk", "viral_mashup", "split_panel_velocity"]
+            grade: ViralGradeMode = "aggressive_auto"
+            flutter: ViralFlutterIntensity = "intense"
+            why = "Hero/action subject shines with 3D cutout portal reveal & dramatic depth strobe."
+        elif is_luxury_calm:
+            prefs = ["soft_cinema_slowmo", "lyrical_car_edit", "portal_slide_reveal", "cinema_strip_hype"]
+            grade = "cinematic_travel"
+            flutter = "balanced"
+            why = "Refined luxury/scenic mood fits silky smooth glides & moody cinema transitions."
+        elif is_jet:
+            prefs = ["portal_slide_reveal", "stomp_title_strobe", "split_panel_velocity", "cinema_strip_hype", "viral_mashup"]
+            grade = "aggressive_auto"
+            flutter = "intense"
+            why = "Fighter jet energy pops with diagonal cutout reveal, stomp titles & speed splits."
+        elif is_travel_or_portrait:
+            prefs = ["lyrical_car_edit", "soft_cinema_slowmo", "viral_mashup", "split_panel_velocity"]
+            grade = "cinematic_travel"
+            flutter = "balanced"
+            why = "Travel/portrait set looks best with lyrical pacing, silky fades & balanced motion."
+        else:
+            prefs = ["part_flash_glow", "viral_mashup", "portal_slide_reveal", "car_cutout_funk", "soft_cinema_slowmo", "split_panel_velocity", "lyrical_car_edit"]
+            grade = "aggressive_auto"
+            flutter = "intense"
+            why = "Ground vehicle set rotates across part-flash glow, cutouts, splits & smooth cinema."
+
+        filtered = [p for p in prefs if p in allowed] or allowed
+        recent_set = {str(r).strip() for r in list(recent_styles)[:2]}
+        pick = next((p for p in filtered if p not in recent_set), filtered[0])
+        return AutoStyleDecision(
+            selected_style=pick,  # type: ignore[arg-type]
+            reason=why,
+            recommended_grade=grade,
+            recommended_flutter=flutter,
+        )
+
+    if mock or not settings.has_gemini or not image_paths:
+        return _fallback()
+
+    img_exts = {".png", ".jpg", ".jpeg", ".webp"}
+    valid_imgs = [Path(x) for x in image_paths if Path(x).exists() and Path(x).suffix.lower() in img_exts][:MAX_VIRAL_IMAGES]
+    sampled = valid_imgs if len(valid_imgs) <= 4 else [valid_imgs[i] for i in sorted({0, len(valid_imgs) // 3, (2 * len(valid_imgs)) // 3, len(valid_imgs) - 1})]
+    thumb_parts: list[object] = []
+    for p in sampled:
+        try:
+            with Image.open(p) as im:
+                im = ImageOps.exif_transpose(im).convert("RGB")
+                im.thumbnail((448, 448), Image.Resampling.LANCZOS)
+                buf = BytesIO()
+                im.save(buf, format="JPEG", quality=80)
+            thumb_parts.append(types.Part.from_bytes(data=buf.getvalue(), mime_type="image/jpeg"))
+        except Exception:
+            continue
+
+    recent_str = ", ".join(list(recent_styles)[:4]) or "none"
+    allowed_str = ", ".join(allowed)
+    has_videos = any(Path(x).suffix.lower() not in img_exts for x in image_paths)
+    prompt = f"""
+You are an elite viral Instagram Reels Creative Director choosing the SINGLE BEST edit style for the attached media!
+Context:
+- Category: {category_name or "(auto-detect from images)"}
+- Subject / Folder: {subject_name or "(unknown)"}
+- User note: {user_instructions or "(none)"}
+- Media count: {len(image_paths)} ({'includes video clips' if has_videos else 'photos only'})
+- Recently used styles to AVOID repeating: {recent_str}
+
+Allowed `selected_style` choices (pick EXACTLY ONE from this list ONLY): {allowed_str}
+
+Quick style guide:
+- `portal_slide_reveal`: #1 for iconic superheroes, anime, fighter jets, bold centered hero silhouettes, and dramatic car cutouts!
+- `part_flash_glow`: #1 ONLY for clear crisp cars/bikes/SUVs/trucks with visible headlights, grille, windshield, wheels!
+- `soft_cinema_slowmo`: #1 for luxury grand tourers (Aston/Rolls/Bentley), yachts, calm scenic travel, golden hour, elegant moody sets!
+- `lyrical_car_edit`: #1 for emotional moody night scenes, rain shots, aesthetic road trips, or storytelling sets!
+- `car_cutout_funk`: #1 for aggressive street supercars/superbikes with dramatic dark backgrounds & bass drops!
+- `stomp_title_strobe`: #1 for explosive hype reveals, muscle cars, fighter jets, athletes, badass stances!
+- `split_panel_velocity`: #1 for 6+ diverse multi-angle action shots (looks crazy when cycling angles)!
+- `cinema_strip_hype`: #1 for sleek editorial 3-bar film strips & geometric transitions!
+- `viral_mashup`: #1 versatile mixed-style high-energy edit when you want ALL effects blended!
+
+Return JSON matching `AutoStyleDecision` with a crisp 1-sentence `reason`.
+"""
+    try:
+        client = genai.Client(api_key=settings.gemini_api_key)
+        res = client.models.generate_content(
+            model=settings.gemini_video_editor_model or "gemini-3.8-flash",
+            contents=[*thumb_parts, prompt],
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_schema=AutoStyleDecision,
+                temperature=0.35,
+            ),
+        )
+        decision = AutoStyleDecision.model_validate_json(res.text)
+        if decision.selected_style not in allowed:
+            return _fallback()
+        return decision
+    except Exception as exc:
+        logger.warning("AutoStyleDecision failed (%s); using smart heuristic.", exc)
+        return _fallback()
 
 # Diverse high-impact beat-drop track pools by subject vibe (rotated so the agent NEVER repeats!)
 VIRAL_MUSIC_POOL: tuple[str, ...] = (
@@ -2349,6 +2515,19 @@ def render_viral_car_edit(
         imgs.extend(extract_frames_from_videos(ffmpeg_exe, vids, work_dir, frames_per_video=max(2, 6 // len(vids))))
     if not imgs:
         raise ValueError("No readable images/frames found for viral VFX edit.")
+
+    requested_style = style
+    if style == "auto_best":
+        decision = select_best_viral_style_ai(
+            settings,
+            image_paths=imgs,
+            user_instructions=f"{title_main} {title_sub}".strip(),
+        )
+        style = decision.selected_style
+        grade_mode = decision.recommended_grade
+        flutter_intensity = decision.recommended_flutter
+        bass_flutter = style not in {"soft_cinema_slowmo", "part_flash_glow", "lyrical_car_edit", "portal_slide_reveal"}
+        logger.info("Auto-Best resolved style=%s (%s)", style, decision.reason)
 
     # 1. Exact music drop, continuous bass curve, & beat grid analysis
     analysis = analyze_music_drop_and_beats(

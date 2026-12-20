@@ -279,10 +279,25 @@ def _build_parser() -> argparse.ArgumentParser:
     p_edit.add_argument("--prompt", default="", help="Text edit instructions")
     p_edit.add_argument(
         "--viral-style",
-        choices=["viral_mashup", "car_cutout_funk", "split_panel_velocity", "stomp_title_strobe", "cinema_strip_hype", "soft_cinema_slowmo"],
+        choices=[
+            "auto_best",
+            "viral_mashup",
+            "car_cutout_funk",
+            "split_panel_velocity",
+            "stomp_title_strobe",
+            "cinema_strip_hype",
+            "soft_cinema_slowmo",
+            "part_flash_glow",
+            "lyrical_car_edit",
+            "portal_slide_reveal",
+        ],
         default=None,
-        help="Render directly with the 60fps Viral VFX Bass-Flutter Engine in the chosen category",
+        help="Render directly with the 60fps Viral VFX Engine (or auto_best to let AI pick the best style!)",
     )
+    p_edit.add_argument("--source", choices=["auto", "drive", "manual"], default="auto", help="Media source: Google Drive Queue, manual upload, or ask via Telegram")
+    p_edit.add_argument("--drive-category", default="", help="Drive category folder name (e.g. Cars, Superheroes, Bikes)")
+    p_edit.add_argument("--drive-folder", default="", help="Drive subject subfolder ID to render directly")
+    p_edit.add_argument("--destination", choices=["auto", "telegram", "heroes", "machines", "quotes"], default="auto", help="Destination for finished edit")
     p_edit.add_argument("--engine", choices=["auto", "ffmpeg", "invideo"], default=None, help="Editor backend engine (defaults to EDITOR_ENGINE / invideo with automatic ffmpeg fallback)")
     p_edit.add_argument("--target-duration", type=float, default=20.0, help="Target Reel length in seconds for invideo mode")
     p_edit.add_argument("--title", default="", help="Project title for invideo mode")
@@ -635,13 +650,22 @@ def main(argv: Sequence[str] | None = None) -> int:
         requested_engine = (args.engine or settings.editor_engine or "invideo").lower()
         has_edit_url = bool(str(args.edit_url or "").strip())
         explicit_invideo = (args.engine or "").lower() == "invideo" or has_edit_url
-        if args.viral_style:
+        has_drive_or_viral = (
+            bool(args.viral_style)
+            or args.source == "drive"
+            or bool(str(args.drive_category or "").strip())
+            or bool(str(args.drive_folder or "").strip())
+        )
+        if has_drive_or_viral:
             engine = "ffmpeg"
         elif args.mock and not explicit_invideo:
             engine = "ffmpeg"
         elif requested_engine in {"invideo", "auto"}:
             if explicit_invideo:
                 engine = "invideo"
+            elif not args.media and settings.has_telegram and not args.no_telegram:
+                # Route interactive Telegram `edit` through the Drive / Manual Studio picker!
+                engine = "ffmpeg"
             else:
                 ready, reason = is_invideo_ready(settings)
                 if ready:
@@ -731,6 +755,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             custom_music_paths=[Path(p) for p in args.music_file] if args.music_file else None,
             text_instructions=([args.prompt] if str(args.prompt or "").strip() else None),
             viral_style=args.viral_style,
+            source_mode=args.source,
+            drive_category=str(args.drive_category or "").strip(),
+            drive_folder_id=str(args.drive_folder or "").strip(),
+            destination=args.destination,
             interactive_telegram=(False if args.no_telegram else None),
             intake_timeout_sec=int(args.timeout or 600),
             mock=bool(args.mock),
