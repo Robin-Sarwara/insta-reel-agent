@@ -26,7 +26,7 @@ from insta_agent.config import Settings
 logger = logging.getLogger(__name__)
 
 DRIVE_ROOT_FOLDER_ID = "170B7SvELQWyOPqIO0Wwqc3ZNbxfRbj6S"
-ARCHIVE_FOLDER_KEYWORDS = ("archive", "landscape archive")
+ARCHIVE_FOLDER_KEYWORDS = ("archive", "landscape archive", "ready to delete", "to delete", "trash")
 
 # (display_name, known_folder_id, is_ground_vehicle)
 KNOWN_DRIVE_CATEGORIES: tuple[tuple[str, str, bool], ...] = (
