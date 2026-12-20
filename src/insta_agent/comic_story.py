@@ -1,0 +1,871 @@
+"""Schema-driven Motion Comic Story Engine (`integration_edit_script.json` -> 1080x1920 MP4).
+
+Reads any Comic Story folder containing:
+- `integration_edit_script.json` (timeline, camera motions, transitions, SFX cues, Hinglish/Hindi subtitles)
+- Scene PNG/JPG images (`01_scene_..._9x16.png`, etc.)
+- Narration voiceover WAV/MP3 (`part_X_voiceover_hi.wav`, etc.)
+
+Generates:
+- Supersampled `INTER_CUBIC` smooth camera moves (zoom, pan, dolly, micro-shake, beat impact shake)
+- Cinematic transitions (fade, glitch cut, glitch slam, whip pan, impact flash, iris zoom reveal, dissolve)
+- Procedural dark synth-noir suspense BGM bed + exact millisecond-synced SFX cues (₹0 cost)
+- Bold word-by-word highlighted Hinglish subtitles inside the IG Reels bottom safe zone
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import math
+import subprocess
+import wave
+from pathlib import Path
+from typing import Any, Sequence
+
+import cv2
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont, ImageOps
+from scipy.signal import butter, filtfilt
+
+from insta_agent.config import Settings, resolve_ffmpeg_exe
+
+logger = logging.getLogger(__name__)
+
+STORY_W = 1080
+STORY_H = 1920
+SR = 44100
+
+
+# ---------------------------------------------------------------------------
+# Easing & Camera Transform Helpers
+# ---------------------------------------------------------------------------
+
+
+def _apply_easing(t: float, name: str) -> float:
+    t = max(0.0, min(1.0, float(t)))
+    low = (name or "ease_in_out").lower()
+    if "linear" in low:
+        return t
+    if "ease_in_out" in low:
+        return 4.0 * t * t * t if t < 0.5 else 1.0 - ((-2.0 * t + 2.0) ** 3) / 2.0
+    if "ease_in" in low:
+        return t * t * 0.85 + (t ** 3) * 0.15
+    if "ease_out" in low:
+        return 1.0 - (1.0 - t) ** 2.6
+    if "pulse" in low:
+        return t + 0.08 * math.sin(t * math.pi * 2.0)
+    return 0.5 - 0.5 * math.cos(t * math.pi)
+
+
+def _load_supersampled_bgr(img_path: Path, *, mult: float = 1.30) -> np.ndarray:
+    """Load and fit a 9:16 scene image onto a supersampled BGR canvas for jitter-free cubic moves."""
+    tw = int(round(STORY_W * mult))
+    th = int(round(STORY_H * mult))
+    with Image.open(img_path) as im:
+        im = ImageOps.exif_transpose(im).convert("RGB")
+        fitted = ImageOps.fit(im, (tw, th), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))
+    return cv2.cvtColor(np.array(fitted, dtype=np.uint8), cv2.COLOR_RGB2BGR)
+
+
+def _render_camera_frame(
+    src_hi: np.ndarray,
+    *,
+    scale: float,
+    pan_x_norm: float = 0.0,
+    pan_y_norm: float = 0.0,
+    shake_x_px: float = 0.0,
+    shake_y_px: float = 0.0,
+    angle_deg: float = 0.0,
+) -> np.ndarray:
+    """Sub-pixel float64 `INTER_CUBIC` camera transform clamped cleanly inside borders."""
+    sh, sw = src_hi.shape[:2]
+    z = max(1.0, float(scale))
+    base_scale = max(STORY_W / float(sw), STORY_H / float(sh)) * z
+    half_w = (STORY_W * 0.5) / base_scale
+    half_h = (STORY_H * 0.5) / base_scale
+    cx = sw * 0.5 + pan_x_norm * sw * 0.06 - shake_x_px / base_scale
+    cy = sh * 0.5 + pan_y_norm * sh * 0.05 - shake_y_px / base_scale
+    cx = max(half_w, min(sw - half_w, cx))
+    cy = max(half_h, min(sh - half_h, cy))
+
+    if abs(angle_deg) < 0.02:
+        mat = np.array(
+            [
+                [base_scale, 0.0, STORY_W * 0.5 - cx * base_scale],
+                [0.0, base_scale, STORY_H * 0.5 - cy * base_scale],
+            ],
+            dtype=np.float64,
+        )
+    else:
+        mat = cv2.getRotationMatrix2D((cx, cy), angle_deg, base_scale)
+        mat[0, 2] += STORY_W * 0.5 - cx
+        mat[1, 2] += STORY_H * 0.5 - cy
+    return cv2.warpAffine(
+        src_hi,
+        mat,
+        (STORY_W, STORY_H),
+        flags=cv2.INTER_CUBIC,
+        borderMode=cv2.BORDER_REFLECT_101,
+    )
+
+
+def _compute_camera_pose(
+    cam_spec: dict[str, Any],
+    prog: float,
+    t_sec: float,
+    sfx_times_in_scene: Sequence[float],
+) -> tuple[float, float, float, float, float]:
+    """Return `(scale, pan_x_norm, pan_y_norm, shake_x_px, shake_y_px)` for the current frame."""
+    c_type = str(cam_spec.get("type") or "slow_zoom_in").lower()
+    s0 = float(cam_spec.get("scale_start", 1.0))
+    s1 = float(cam_spec.get("scale_end", 1.10))
+    easing = str(cam_spec.get("easing") or "ease_in_out")
+    e = _apply_easing(prog, easing)
+    scale = s0 + (s1 - s0) * e
+    px = 0.0
+    py = 0.0
+    sx = 0.0
+    sy = 0.0
+
+    if "pan_right" in c_type:
+        px = -0.35 + 0.70 * e
+    elif "pan_left" in c_type:
+        px = 0.35 - 0.70 * e
+    elif "pan_up" in c_type or "tilt_up" in c_type:
+        py = 0.30 - 0.60 * e
+    elif "pan_down" in c_type or "tilt_down" in c_type:
+        py = -0.30 + 0.60 * e
+    elif "face" in c_type:
+        py = -0.18 * e
+    elif "peephole" in c_type:
+        py = -0.05 * e
+
+    if "micro_shake" in c_type:
+        sx += math.sin(t_sec * 29.0) * 3.8 + math.cos(t_sec * 43.0) * 2.1
+        sy += math.cos(t_sec * 33.0) * 3.2
+    elif "pulse" in c_type:
+        scale += 0.012 * math.sin(prog * math.pi * 2.0)
+
+    # Damped cinema impact shake triggered right on knocks / booms / blasts / slams!
+    if "shake" in c_type or "impact" in c_type:
+        for st in sfx_times_in_scene:
+            dt = t_sec - st
+            if 0.0 <= dt <= 0.42:
+                amp = 22.0 * math.exp(-dt / 0.11)
+                sx += math.sin(dt * 95.0) * amp
+                sy += math.cos(dt * 112.0) * amp * 0.75
+                scale += 0.032 * math.exp(-dt / 0.09)
+    return scale, px, py, sx, sy
+
+
+# ---------------------------------------------------------------------------
+# Cinematic Transitions
+# ---------------------------------------------------------------------------
+
+
+def _apply_glitch_effect(bgr: np.ndarray, strength: float, seed_val: int) -> np.ndarray:
+    """Horizontal scan-slice displacement + RGB chromatic split."""
+    s = max(0.0, min(1.0, float(strength)))
+    if s < 0.04:
+        return bgr
+    out = bgr.copy()
+    shift_rgb = int(round(18.0 * s))
+    if shift_rgb >= 2:
+        out[:, shift_rgb:, 2] = bgr[:, :-shift_rgb, 2]
+        out[:, :-shift_rgb, 0] = bgr[:, shift_rgb:, 0]
+    rng = np.random.default_rng(seed_val)
+    n_bands = 5 + int(s * 6)
+    for _ in range(n_bands):
+        by = int(rng.integers(0, STORY_H - 90))
+        bh = int(rng.integers(18, 86))
+        dx = int(rng.integers(-int(68 * s), int(68 * s) + 1))
+        if dx != 0:
+            out[by : by + bh, :] = np.roll(out[by : by + bh, :], dx, axis=1)
+    # Subtle scanline flicker
+    if s > 0.35:
+        out[::4, :, :] = np.clip(out[::4, :, :].astype(np.float32) * (1.0 - 0.18 * s), 0, 255).astype(np.uint8)
+    return out
+
+
+_IRIS_RADIUS_NORM: np.ndarray | None = None
+
+
+def _render_transition(
+    prev_frame: np.ndarray,
+    cur_frame: np.ndarray,
+    kind: str,
+    tp: float,
+    frame_idx: int,
+) -> np.ndarray:
+    """Blend `prev_frame` -> `cur_frame` according to named transition `kind` in `tp in [0,1]`."""
+    global _IRIS_RADIUS_NORM
+    k = (kind or "hard_cut").lower()
+    p = max(0.0, min(1.0, float(tp)))
+
+    if "hard_cut" in k:
+        return cur_frame
+
+    if "fade_from_black" in k:
+        e = _apply_easing(p, "ease_out")
+        return np.clip(cur_frame.astype(np.float32) * e, 0, 255).astype(np.uint8)
+
+    if "fade_to_black" in k:
+        e = _apply_easing(p, "ease_in")
+        return np.clip(prev_frame.astype(np.float32) * (1.0 - e), 0, 255).astype(np.uint8)
+
+    if "glitch_slam" in k or "glitch" in k:
+        base = prev_frame if p < 0.45 else cur_frame
+        g_amt = math.sin(p * math.pi)
+        out = _apply_glitch_effect(base, g_amt, frame_idx * 17 + 3)
+        if "slam" in k and 0.32 <= p <= 0.65:
+            fl = (1.0 - abs(p - 0.48) / 0.18) * 0.45
+            out = np.clip(out.astype(np.float32) * (1.0 - fl) + 255.0 * fl, 0, 255).astype(np.uint8)
+        return out
+
+    if "impact_flash" in k or "flash" in k:
+        if p < 0.25:
+            fl = p / 0.25
+            return np.clip(prev_frame.astype(np.float32) * (1.0 - fl) + 255.0 * fl, 0, 255).astype(np.uint8)
+        fl = max(0.0, 1.0 - (p - 0.25) / 0.75) ** 1.4
+        return np.clip(cur_frame.astype(np.float32) * (1.0 - fl * 0.85) + 255.0 * (fl * 0.85), 0, 255).astype(np.uint8)
+
+    if "whip_tilt" in k:
+        e = _apply_easing(p, "ease_in_out")
+        shift_y = int(round(STORY_H * e))
+        canvas = np.zeros_like(cur_frame)
+        if "up" in k:
+            if shift_y < STORY_H:
+                canvas[: STORY_H - shift_y, :] = prev_frame[shift_y:, :]
+            if shift_y > 0:
+                canvas[STORY_H - shift_y :, :] = cur_frame[:shift_y, :]
+        else:
+            if shift_y < STORY_H:
+                canvas[shift_y:, :] = prev_frame[: STORY_H - shift_y, :]
+            if shift_y > 0:
+                canvas[:shift_y, :] = cur_frame[STORY_H - shift_y :, :]
+        blur_k = (int(round(math.sin(p * math.pi) * 29.0)) | 1)
+        if blur_k >= 5:
+            kern = np.zeros((blur_k, 1), dtype=np.float32)
+            kern[:, 0] = 1.0 / blur_k
+            canvas = cv2.filter2D(canvas, -1, kern)
+        return canvas
+
+    if "whip_pan" in k:
+        e = _apply_easing(p, "ease_in_out")
+        dir_s = -1 if "left" in k else 1
+        shift = int(round(STORY_W * e))
+        canvas = np.zeros_like(cur_frame)
+        if dir_s < 0:
+            if shift < STORY_W:
+                canvas[:, : STORY_W - shift] = prev_frame[:, shift:]
+            if shift > 0:
+                canvas[:, STORY_W - shift :] = cur_frame[:, :shift]
+        else:
+            if shift < STORY_W:
+                canvas[:, shift:] = prev_frame[:, : STORY_W - shift]
+            if shift > 0:
+                canvas[:, :shift] = cur_frame[:, STORY_W - shift :]
+        blur_k = (int(round(math.sin(p * math.pi) * 29.0)) | 1)
+        if blur_k >= 5:
+            kern = np.zeros((1, blur_k), dtype=np.float32)
+            kern[0, :] = 1.0 / blur_k
+            canvas = cv2.filter2D(canvas, -1, kern)
+        return canvas
+
+    if "iris" in k:
+        if _IRIS_RADIUS_NORM is None:
+            yy, xx = np.ogrid[0:STORY_H, 0:STORY_W]
+            nx = (xx - STORY_W * 0.5) / (STORY_W * 0.5)
+            ny = (yy - STORY_H * 0.5) / (STORY_H * 0.5)
+            _IRIS_RADIUS_NORM = np.sqrt(nx * nx + ny * ny).astype(np.float32)
+        e = _apply_easing(p, "ease_in_out")
+        rad = e * 1.48
+        m = np.clip((rad - _IRIS_RADIUS_NORM) / 0.08, 0.0, 1.0)[:, :, None]
+        out = prev_frame.astype(np.float32) * (1.0 - m) + cur_frame.astype(np.float32) * m
+        return np.clip(out, 0, 255).astype(np.uint8)
+
+    # Smooth cross-dissolve fallback
+    e = _apply_easing(p, "ease_in_out")
+    return cv2.addWeighted(prev_frame, 1.0 - e, cur_frame, e, 0.0)
+
+
+# ---------------------------------------------------------------------------
+# Procedural Dark Synth-Noir BGM & Millisecond-Synced SFX Engine (₹0 cost)
+# ---------------------------------------------------------------------------
+
+
+def _lowpass(sig: np.ndarray, cutoff_hz: float, sr: int = SR, order: int = 3) -> np.ndarray:
+    wn = max(0.002, min(0.95, cutoff_hz / (sr * 0.5)))
+    b, a = butter(order, wn, btype="low")
+    return filtfilt(b, a, sig).astype(np.float32)
+
+
+def _bandpass(sig: np.ndarray, lo_hz: float, hi_hz: float, sr: int = SR, order: int = 3) -> np.ndarray:
+    lo = max(0.002, min(0.90, lo_hz / (sr * 0.5)))
+    hi = max(lo + 0.01, min(0.98, hi_hz / (sr * 0.5)))
+    b, a = butter(order, [lo, hi], btype="band")
+    return filtfilt(b, a, sig).astype(np.float32)
+
+
+def _mix_into(buf: np.ndarray, clip: np.ndarray, start_sec: float, gain: float) -> None:
+    i0 = int(round(start_sec * SR))
+    if i0 >= len(buf) or i0 + len(clip) <= 0:
+        return
+    src_s = max(0, -i0)
+    dst_s = max(0, i0)
+    n = min(len(clip) - src_s, len(buf) - dst_s)
+    if n > 0:
+        buf[dst_s : dst_s + n] += clip[src_s : src_s + n] * float(gain)
+
+
+def _synth_sfx(name: str, rng: np.random.Generator) -> np.ndarray:
+    """Synthesize a crisp cinematic procedural SFX waveform matched to `integration_edit_script.json` cue names."""
+    low = (name or "").lower()
+
+    if "rain" in low:
+        dur = 5.5
+        noise = rng.normal(0.0, 0.35, int(SR * dur)).astype(np.float32)
+        rain = _bandpass(noise, 450.0, 5200.0)
+        env = np.minimum(1.0, np.arange(len(rain)) / (SR * 0.4)) * np.minimum(1.0, np.arange(len(rain))[::-1] / (SR * 0.6))
+        return rain * env * 0.45
+
+    if "knock" in low or "thud" in low:
+        dur = 0.65
+        t = np.linspace(0.0, dur, int(SR * dur), endpoint=False, dtype=np.float32)
+        # Heavy steel door thud: fast punchy low drop + metallic ring
+        f_inst = 135.0 * np.exp(-t * 18.0) + 48.0
+        body = np.sin(2.0 * np.pi * np.cumsum(f_inst) / SR) * np.exp(-t * 9.5)
+        metal = (np.sin(2.0 * np.pi * 240.0 * t) * 0.30 + np.sin(2.0 * np.pi * 412.0 * t) * 0.16) * np.exp(-t * 14.0)
+        hit = _lowpass(rng.normal(0.0, 0.8, len(t)).astype(np.float32), 1100.0) * np.exp(-t * 36.0)
+        return np.tanh((body * 0.95 + metal * 0.55 + hit * 0.55) * 1.4).astype(np.float32)
+
+    if "braam" in low or "horror" in low or "slam" in low:
+        dur = 2.6
+        t = np.linspace(0.0, dur, int(SR * dur), endpoint=False, dtype=np.float32)
+        env = np.minimum(1.0, t / 0.03) * np.exp(-t * 0.95)
+        # Classic dark cinematic brassy detuned BRAAM chord (D1 / A1 / F2)
+        s = (
+            np.sin(2.0 * np.pi * 36.7 * t) * 0.70
+            + np.sin(2.0 * np.pi * 55.0 * t) * 0.45
+            + np.sin(2.0 * np.pi * 73.4 * t) * 0.40
+            + np.sin(2.0 * np.pi * 74.1 * t) * 0.38
+            + np.sin(2.0 * np.pi * 110.2 * t) * 0.25
+        )
+        return np.tanh(_lowpass(s * env, 480.0) * 2.1).astype(np.float32) * 0.85
+
+    if "sub_bass" in low or "boom" in low or "drop" in low or "impact" in low or "hit" in low or "shockwave" in low:
+        dur = 1.65
+        t = np.linspace(0.0, dur, int(SR * dur), endpoint=False, dtype=np.float32)
+        freq = 128.0 * np.exp(-t * 9.0) + 33.0
+        sig = np.sin(2.0 * np.pi * np.cumsum(freq) / SR) * np.exp(-t * 2.4)
+        atk = _lowpass(rng.normal(0.0, 0.5, len(t)).astype(np.float32), 600.0) * np.exp(-t * 28.0)
+        return np.tanh((sig * 1.1 + atk * 0.35) * 1.3).astype(np.float32) * 0.82
+
+    if "static" in low or "crackle" in low or "spark" in low or "electric" in low or "glitch" in low:
+        dur = 0.75 if "burst" in low else 0.55
+        noise = rng.normal(0.0, 0.45, int(SR * dur)).astype(np.float32)
+        cr = _bandpass(noise, 900.0, 6200.0)
+        pulses = (rng.random(len(cr)) > 0.996).astype(np.float32)
+        env = np.exp(-np.linspace(0.0, 2.2, len(cr)))
+        return np.clip((cr * 0.65 + pulses * 0.8) * env, -1.0, 1.0).astype(np.float32)
+
+    if "click" in low or "power" in low:
+        dur = 1.3
+        t = np.linspace(0.0, dur, int(SR * dur), endpoint=False, dtype=np.float32)
+        click = _bandpass(rng.normal(0.0, 1.0, len(t)).astype(np.float32), 1400.0, 4800.0) * np.exp(-t * 95.0)
+        hum = np.sin(2.0 * np.pi * 60.0 * t) * 0.25 + np.sin(2.0 * np.pi * 120.0 * t) * 0.14
+        hum_env = np.minimum(1.0, np.maximum(0.0, (t - 0.08) / 0.35)) * np.exp(-np.maximum(0.0, t - 0.5) * 1.8)
+        return np.clip(click * 0.75 + hum * hum_env, -1.0, 1.0).astype(np.float32)
+
+    if "laser" in low or "plasma" in low:
+        dur = 0.85
+        t = np.linspace(0.0, dur, int(SR * dur), endpoint=False, dtype=np.float32)
+        f = 1650.0 * np.exp(-t * 8.5) + 180.0
+        zap = np.sin(2.0 * np.pi * np.cumsum(f) / SR) * np.exp(-t * 6.5)
+        cr = _bandpass(rng.normal(0.0, 0.45, len(t)).astype(np.float32), 1400.0, 5800.0) * np.exp(-t * 14.0)
+        return np.clip((zap * 0.72 + cr * 0.35), -1.0, 1.0).astype(np.float32)
+
+    if "chime" in low or "shimmer" in low or "emotional" in low:
+        dur = 2.0
+        t = np.linspace(0.0, dur, int(SR * dur), endpoint=False, dtype=np.float32)
+        env = np.minimum(1.0, t / 0.05) * np.exp(-t * 1.45)
+        bell = (
+            np.sin(2.0 * np.pi * 587.33 * t) * 0.38
+            + np.sin(2.0 * np.pi * 880.00 * t) * 0.28
+            + np.sin(2.0 * np.pi * 1174.66 * t) * 0.16
+        )
+        return np.clip(bell * env, -1.0, 1.0).astype(np.float32) * 0.70
+
+    if "thunder" in low or "tear" in low:
+        dur = 2.4
+        t = np.linspace(0.0, dur, int(SR * dur), endpoint=False, dtype=np.float32)
+        rumble = _lowpass(rng.normal(0.0, 0.9, len(t)).astype(np.float32), 340.0) * np.exp(-t * 1.15)
+        crack = _bandpass(rng.normal(0.0, 0.95, len(t)).astype(np.float32), 800.0, 4600.0) * np.exp(-t * 14.0)
+        return np.tanh((rumble * 0.95 + crack * 0.55) * 1.5).astype(np.float32) * 0.85
+
+    if "tick" in low or "clock" in low:
+        dur = 1.6
+        buf = np.zeros(int(SR * dur), dtype=np.float32)
+        for rep, g in ((0.0, 0.80), (0.50, 0.55), (0.95, 0.35), (1.30, 0.20)):
+            n_t = int(SR * 0.06)
+            t = np.linspace(0.0, 0.06, n_t, endpoint=False, dtype=np.float32)
+            tk = (np.sin(2.0 * np.pi * 2450.0 * t) * 0.6 + np.sin(2.0 * np.pi * 4100.0 * t) * 0.35) * np.exp(-t * 75.0)
+            _mix_into(buf, tk, rep, g)
+        return buf
+
+    if "riser" in low or "swell" in low or "portal" in low or "rift" in low:
+        dur = 2.0
+        t = np.linspace(0.0, dur, int(SR * dur), endpoint=False, dtype=np.float32)
+        f = 75.0 * (4.2 ** (t / dur))
+        tone = np.sin(2.0 * np.pi * np.cumsum(f) / SR) * 0.45 + np.sin(2.0 * np.pi * np.cumsum(f * 1.498) / SR) * 0.22
+        env = ((t / dur) ** 1.6) * np.minimum(1.0, (dur - t) / 0.12)
+        air = _bandpass(rng.normal(0.0, 0.3, len(t)).astype(np.float32), 500.0, 4000.0) * env * 0.35
+        return np.clip((tone * env + air), -1.0, 1.0).astype(np.float32) * 0.72
+
+    if "drone" in low or "echo" in low or "freeze" in low:
+        dur = 2.4
+        t = np.linspace(0.0, dur, int(SR * dur), endpoint=False, dtype=np.float32)
+        env = np.sin((t / dur) * math.pi) ** 0.85
+        d = np.sin(2.0 * np.pi * 55.0 * t) * 0.55 + np.sin(2.0 * np.pi * 82.4 * t) * 0.30 + np.sin(2.0 * np.pi * 55.8 * t) * 0.25
+        return _lowpass(d * env, 240.0) * 0.75
+
+    if "hiss" in low or "steam" in low or "breath" in low or "whoosh" in low or "wind" in low:
+        dur = 1.25
+        t = np.linspace(0.0, dur, int(SR * dur), endpoint=False, dtype=np.float32)
+        noise = rng.normal(0.0, 0.5, len(t)).astype(np.float32)
+        hi = _bandpass(noise, 1200.0, 7200.0) if "hiss" in low or "steam" in low else _bandpass(noise, 350.0, 2600.0)
+        env = np.sin((t / dur) * math.pi) ** 1.2
+        return np.clip(hi * env * 0.65, -1.0, 1.0).astype(np.float32)
+
+    if "footstep" in low or "creak" in low or "step" in low:
+        dur = 1.5
+        buf = np.zeros(int(SR * dur), dtype=np.float32)
+        for st_t, g in ((0.0, 0.65), (0.62, 0.55), (1.18, 0.45)):
+            n_t = int(SR * 0.14)
+            t = np.linspace(0.0, 0.14, n_t, endpoint=False, dtype=np.float32)
+            step = _lowpass(rng.normal(0.0, 0.9, n_t).astype(np.float32), 420.0) * np.exp(-t * 28.0)
+            _mix_into(buf, step, st_t, g)
+        return buf
+
+    # Default subtle cinematic accent
+    dur = 0.7
+    t = np.linspace(0.0, dur, int(SR * dur), endpoint=False, dtype=np.float32)
+    return (np.sin(2.0 * np.pi * 82.0 * t) * np.exp(-t * 4.0) * 0.45).astype(np.float32)
+
+
+def _synth_noir_bgm(total_dur: float, *, peak_sec: float | None = None) -> np.ndarray:
+    """Synthesize a rich, tense, pulsing dark synth-noir thriller BGM bed (44.1kHz mono)."""
+    n = max(1, int(round(total_dur * SR)))
+    t = np.linspace(0.0, total_dur, n, endpoint=False, dtype=np.float32)
+    # Dark D-minor / Phrygian tension pad
+    pad = (
+        np.sin(2.0 * np.pi * 36.71 * t) * 0.34
+        + np.sin(2.0 * np.pi * 55.00 * t) * 0.22
+        + np.sin(2.0 * np.pi * 73.42 * t) * 0.20
+        + np.sin(2.0 * np.pi * 77.78 * t) * 0.14  # Eb minor-second eerie noir tension!
+        + np.sin(2.0 * np.pi * 110.0 * t) * 0.12
+    )
+    # Subtle pulsing 108 BPM suspense heartbeat / bass arpeggio
+    beat_hz = 108.0 / 60.0
+    pulse = 0.58 + 0.42 * (np.maximum(0.0, np.sin(2.0 * np.pi * beat_hz * t)) ** 3.2)
+    pad_lp = _lowpass(pad * pulse, 280.0)
+
+    # Gradual suspense build toward the cliffhanger peak
+    p_t = peak_sec if peak_sec is not None else total_dur * 0.80
+    build = np.where(t < p_t, 0.55 + 0.55 * (t / max(1.0, p_t)), 0.72 * np.exp(-(t - p_t) / 4.0) + 0.25)
+    fade_in = np.minimum(1.0, t / 0.8)
+    fade_out = np.minimum(1.0, (total_dur - t) / 0.7)
+    return np.clip(pad_lp * build * fade_in * fade_out * 0.72, -1.0, 1.0).astype(np.float32)
+
+
+def _load_wav_mono_44k(ffmpeg_exe: str, src: Path, tmp_wav: Path) -> np.ndarray:
+    subprocess.run(
+        [ffmpeg_exe, "-y", "-loglevel", "error", "-i", str(src), "-ac", "1", "-ar", str(SR), str(tmp_wav)],
+        check=True,
+    )
+    with wave.open(str(tmp_wav), "rb") as wf:
+        raw = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
+    return raw
+
+
+def build_story_audio_mix(
+    ffmpeg_exe: str,
+    *,
+    voiceover_path: Path,
+    timeline: Sequence[dict[str, Any]],
+    total_dur: float,
+    out_m4a: Path,
+    work_dir: Path,
+    bgm_volume_db: float = -16.0,
+) -> Path:
+    """Mix narrator voiceover + ducked suspense BGM bed + exact millisecond-synced SFX cues."""
+    work_dir.mkdir(parents=True, exist_ok=True)
+    vo_wav = work_dir / "_vo_44k.wav"
+    vo = _load_wav_mono_44k(ffmpeg_exe, voiceover_path, vo_wav)
+    n_total = max(len(vo), int(round(total_dur * SR)))
+
+    vo_buf = np.zeros(n_total, dtype=np.float32)
+    vo_buf[: len(vo)] = vo
+    # Gentle voice peak normalization so narration always sits crisp and loud upfront
+    vo_peak = float(np.max(np.abs(vo_buf))) if vo_buf.size else 1.0
+    if vo_peak > 1e-4:
+        vo_buf = vo_buf * (0.88 / vo_peak)
+
+    # Smooth voice-activity ducking envelope for BGM (-3.5dB extra dip while narrator speaks!)
+    env_win = int(SR * 0.08)
+    vo_energy = np.convolve(np.abs(vo_buf), np.ones(env_win, dtype=np.float32) / env_win, mode="same")
+    duck = np.where(vo_energy > 0.035, 0.68, 1.0).astype(np.float32)
+
+    bgm_gain = 10.0 ** (float(bgm_volume_db) / 20.0)
+    bgm = _synth_noir_bgm(n_total / float(SR), peak_sec=total_dur * 0.78) * bgm_gain * duck
+
+    sfx_buf = np.zeros(n_total, dtype=np.float32)
+    rng = np.random.default_rng(42)
+    for sc in timeline:
+        for cue in sc.get("sfx_cues") or []:
+            cue_t = float(cue.get("time_sec", sc.get("start_sec", 0.0)))
+            cue_name = str(cue.get("sfx") or "")
+            vol_db = float(cue.get("volume_db", -8.0))
+            gain = min(0.95, 10.0 ** (vol_db / 20.0)) * 0.68
+            if "rain" in cue_name.lower():
+                # Loop subtle rain across first 2 scenes
+                rain_clip = _synth_sfx(cue_name, rng)
+                _mix_into(sfx_buf, rain_clip, cue_t, gain)
+                _mix_into(sfx_buf, rain_clip, cue_t + 4.8, gain * 0.7)
+            else:
+                _mix_into(sfx_buf, _synth_sfx(cue_name, rng), cue_t, gain)
+
+    mixed = np.tanh((vo_buf + bgm + sfx_buf) * 1.08) * 0.92
+    pcm = np.clip(mixed * 32767.0, -32767, 32767).astype(np.int16)
+    mix_wav = work_dir / "_story_mix.wav"
+    with wave.open(str(mix_wav), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(SR)
+        wf.writeframes(pcm.tobytes())
+
+    subprocess.run(
+        [
+            ffmpeg_exe,
+            "-y",
+            "-loglevel",
+            "error",
+            "-i",
+            str(mix_wav),
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            str(out_m4a),
+        ],
+        check=True,
+    )
+    return out_m4a
+
+
+# ---------------------------------------------------------------------------
+# Bold Word-by-Word Highlighted Hinglish Subtitles (Safe Zone!)
+# ---------------------------------------------------------------------------
+
+
+def _wrap_words_to_lines(words: list[str], font: ImageFont.FreeTypeFont, draw: ImageDraw.ImageDraw, max_w: int) -> list[list[str]]:
+    lines: list[list[str]] = []
+    cur: list[str] = []
+    for w in words:
+        test = " ".join([*cur, w])
+        bb = draw.textbbox((0, 0), test, font=font)
+        if cur and (bb[2] - bb[0]) > max_w:
+            lines.append(cur)
+            cur = [w]
+        else:
+            cur.append(w)
+    if cur:
+        lines.append(cur)
+    return lines
+
+
+def _render_subtitle_chunk_rgba(
+    words: list[str],
+    active_idx: int,
+    *,
+    font: ImageFont.FreeTypeFont,
+    y_offset_pct: float = 18.0,
+) -> np.ndarray:
+    """Render a crisp translucent-pill subtitle block with active word glowing amber-gold."""
+    # Draw strictly onto a bottom strip canvas (fast!) then return (strip_bgra, y_top)
+    strip_h = 340
+    canvas = Image.new("RGBA", (STORY_W, strip_h), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(canvas)
+    max_text_w = int(STORY_W * 0.84)
+    lines = _wrap_words_to_lines(words, font, draw, max_text_w)
+    if not lines:
+        return np.zeros((1, STORY_W, 4), dtype=np.uint8)
+
+    line_h = 68
+    total_h = len(lines) * line_h
+    pad_x, pad_y = 28, 18
+    # Measure widest line for snug dark frosted pill
+    widest = max(draw.textbbox((0, 0), " ".join(ln), font=font)[2] for ln in lines)
+    box_x0 = max(32, (STORY_W - widest) // 2 - pad_x)
+    box_x1 = min(STORY_W - 32, (STORY_W + widest) // 2 + pad_x)
+    y_base = max(12, (strip_h - total_h) // 2)
+    draw.rounded_rectangle(
+        [box_x0, y_base - pad_y, box_x1, y_base + total_h - 6 + pad_y],
+        radius=20,
+        fill=(6, 9, 14, 152),
+    )
+
+    global_i = 0
+    for li, ln in enumerate(lines):
+        line_str = " ".join(ln)
+        lw = draw.textbbox((0, 0), line_str, font=font)[2]
+        x = (STORY_W - lw) // 2
+        y = y_base + li * line_h
+        for w_i, w_tok in enumerate(ln):
+            is_active = global_i == active_idx
+            fill_col = (255, 212, 72, 255) if is_active else (246, 248, 250, 255)
+            # Crisp dark outline shadow for pop readability
+            draw.text((x, y + 3), w_tok, font=font, fill=(0, 0, 0, 220))
+            draw.text((x, y), w_tok, font=font, fill=fill_col, stroke_width=2, stroke_fill=(0, 0, 0, 215))
+            space_w = draw.textbbox((0, 0), w_tok + " ", font=font)[2]
+            x += space_w
+            global_i += 1
+
+    rgba = np.array(canvas, dtype=np.uint8)
+    bgr = cv2.cvtColor(rgba[:, :, :3], cv2.COLOR_RGB2BGR)
+    return np.dstack([bgr, rgba[:, :, 3]])
+
+
+def _composite_strip(frame_bgr: np.ndarray, strip_bgra: np.ndarray, y_top: int) -> np.ndarray:
+    sh = strip_bgra.shape[0]
+    y0 = max(0, min(STORY_H - sh, y_top))
+    roi = frame_bgr[y0 : y0 + sh, :].astype(np.float32)
+    a = (strip_bgra[:, :, 3:4].astype(np.float32)) / 255.0
+    fg = strip_bgra[:, :, :3].astype(np.float32)
+    frame_bgr[y0 : y0 + sh, :] = np.clip(roi * (1.0 - a) + fg * a, 0, 255).astype(np.uint8)
+    return frame_bgr
+
+
+# ---------------------------------------------------------------------------
+# Public Entry Point
+# ---------------------------------------------------------------------------
+
+
+def render_comic_story_part(
+    settings: Settings,
+    *,
+    part_dir: Path,
+    output_mp4: Path,
+    work_dir: Path,
+    script_filename: str = "integration_edit_script.json",
+    subtitle_lang: str = "hinglish",
+    fps: int = 30,
+) -> dict[str, object]:
+    """Assemble a complete Motion Comic Story Reel part from a Drive/local story folder."""
+    ffmpeg_exe = resolve_ffmpeg_exe(settings)
+    part_dir = Path(part_dir)
+    script_path = part_dir / script_filename
+    if not script_path.exists():
+        raise FileNotFoundError(f"Missing {script_filename} in {part_dir}")
+
+    spec = json.loads(script_path.read_text(encoding="utf-8"))
+    meta = spec.get("project_meta") or {}
+    timeline = list(spec.get("timeline") or [])
+    if not timeline:
+        raise ValueError(f"Empty timeline in {script_path}")
+
+    vo_file = part_dir / str(meta.get("voiceover_file") or "")
+    if not vo_file.exists():
+        wavs = sorted(part_dir.glob("*.wav")) + sorted(part_dir.glob("*.mp3"))
+        if not wavs:
+            raise FileNotFoundError(f"No voiceover audio found in {part_dir}")
+        vo_file = wavs[0]
+
+    work_dir.mkdir(parents=True, exist_ok=True)
+    output_mp4.parent.mkdir(parents=True, exist_ok=True)
+
+    total_dur = float(meta.get("total_duration_sec") or timeline[-1].get("end_sec") or 30.0)
+    total_frames = int(round(total_dur * fps))
+    bgm_db = float(meta.get("bgm_volume_db", -16.0))
+    sub_style = meta.get("subtitle_style") or {}
+    y_offset_pct = float(sub_style.get("y_offset_pct", 18.0))
+    sub_y_top = max(0, min(STORY_H - 340, int(STORY_H * (1.0 - y_offset_pct / 100.0)) - 220))
+
+    # 1. Build synced voiceover + suspense BGM + exact millisecond SFX cues!
+    mixed_audio = build_story_audio_mix(
+        ffmpeg_exe,
+        voiceover_path=vo_file,
+        timeline=timeline,
+        total_dur=total_dur,
+        out_m4a=work_dir / "story_mixed_audio.m4a",
+        work_dir=work_dir,
+        bgm_volume_db=bgm_db,
+    )
+
+    # 2. Preload supersampled 9:16 scene images
+    scene_hi: list[np.ndarray] = []
+    for sc in timeline:
+        img_p = part_dir / str(sc["image_file"])
+        if not img_p.exists():
+            raise FileNotFoundError(f"Missing scene image: {img_p}")
+        scene_hi.append(_load_supersampled_bgr(img_p, mult=1.28))
+
+    # 3. Prepare crisp subtitle font & pre-cache chunks lazily per `(scene_idx, chunk_idx, active_word)`
+    font_path = settings.assets_dir / "fonts" / "Poppins-SemiBold.ttf"
+    if not font_path.exists():
+        font_path = settings.assets_dir / "fonts" / "Montserrat-Medium.ttf"
+    try:
+        sub_font = ImageFont.truetype(str(font_path), 46)
+    except OSError:
+        sub_font = ImageFont.load_default()
+
+    # Build word timing chunks per scene (~7 words max per screen chunk so panels stay open & gorgeous!)
+    scene_sub_chunks: list[list[tuple[float, float, list[str], int]]] = []
+    for sc in timeline:
+        t0 = float(sc["start_sec"])
+        t1 = float(sc["end_sec"])
+        raw_txt = str(sc.get("subtitle_hinglish") or sc.get("subtitle_english") or "").strip()
+        # Keep endcard clean if image already has giant baked-in PART X SOON text!
+        img_low = str(sc.get("image_file") or "").lower()
+        if "endcard" in img_low or raw_txt.upper() in {"PART 2 SOON", "PART 3 SOON", "THE END"}:
+            scene_sub_chunks.append([])
+            continue
+        words = raw_txt.split()
+        if not words:
+            scene_sub_chunks.append([])
+            continue
+        span_t = max(0.4, t1 - t0 - 0.14)
+        w_dur = span_t / len(words)
+        chunk_sz = 8
+        entries: list[tuple[float, float, list[str], int]] = []
+        for wi, _w in enumerate(words):
+            c_idx = wi // chunk_sz
+            chunk_words = words[c_idx * chunk_sz : (c_idx + 1) * chunk_sz]
+            ws = t0 + 0.06 + wi * w_dur
+            we = ws + w_dur
+            entries.append((ws, we, chunk_words, wi % chunk_sz))
+        scene_sub_chunks.append(entries)
+
+    sub_cache: dict[tuple[int, int], np.ndarray] = {}
+
+    def _scene_frame_at(s_idx: int, t_sec: float) -> np.ndarray:
+        sc = timeline[s_idx]
+        t0 = float(sc["start_sec"])
+        t1 = float(sc["end_sec"])
+        prog = max(0.0, min(1.0, (t_sec - t0) / max(0.1, t1 - t0)))
+        sfx_ts = [float(c.get("time_sec", t0)) for c in (sc.get("sfx_cues") or [])]
+        scale, px, py, sx, sy = _compute_camera_pose(sc.get("camera_motion") or {}, prog, t_sec, sfx_ts)
+        return _render_camera_frame(scene_hi[s_idx], scale=scale, pan_x_norm=px, pan_y_norm=py, shake_x_px=sx, shake_y_px=sy)
+
+    # 4. Stream raw 30fps BGR frames straight into FFmpeg H.264 encoder
+    ff_cmd = [
+        ffmpeg_exe,
+        "-y",
+        "-loglevel",
+        "error",
+        "-f",
+        "rawvideo",
+        "-vcodec",
+        "rawvideo",
+        "-pix_fmt",
+        "bgr24",
+        "-s",
+        f"{STORY_W}x{STORY_H}",
+        "-r",
+        str(fps),
+        "-i",
+        "-",
+        "-i",
+        str(mixed_audio),
+        "-map",
+        "0:v:0",
+        "-map",
+        "1:a:0",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "fast",
+        "-crf",
+        "18",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "192k",
+        "-shortest",
+        "-movflags",
+        "+faststart",
+        str(output_mp4),
+    ]
+    proc = subprocess.Popen(ff_cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+    assert proc.stdin is not None
+
+    try:
+        for f_idx in range(total_frames):
+            t_sec = f_idx / float(fps)
+            s_idx = len(timeline) - 1
+            for cand_i, sc in enumerate(timeline):
+                if float(sc["start_sec"]) <= t_sec < float(sc["end_sec"]):
+                    s_idx = cand_i
+                    break
+            sc = timeline[s_idx]
+            t0 = float(sc["start_sec"])
+            t1 = float(sc["end_sec"])
+            trans_dur = max(0.08, min(0.45, float(sc.get("transition_duration_sec") or 0.18)))
+
+            cur_frame = _scene_frame_at(s_idx, t_sec)
+            if s_idx == 0 and (t_sec - t0) < trans_dur and "fade" in str(sc.get("transition_in") or "").lower():
+                frame = _render_transition(cur_frame, cur_frame, "fade_from_black", (t_sec - t0) / trans_dur, f_idx)
+            elif s_idx > 0 and (t_sec - t0) < trans_dur:
+                prev_frame = _scene_frame_at(s_idx - 1, t_sec)
+                frame = _render_transition(prev_frame, cur_frame, str(sc.get("transition_in") or "hard_cut"), (t_sec - t0) / trans_dur, f_idx)
+            elif s_idx == len(timeline) - 1 and (t1 - t_sec) < trans_dur and "fade" in str(sc.get("transition_out") or "").lower():
+                tp_out = 1.0 - max(0.0, t1 - t_sec) / trans_dur
+                frame = _render_transition(cur_frame, cur_frame, "fade_to_black", tp_out, f_idx)
+            else:
+                frame = cur_frame
+
+            # Composite crisp word-by-word highlighted Hinglish subtitle
+            sub_entries = scene_sub_chunks[s_idx]
+            if sub_entries:
+                active_wi = -1
+                for ei, (ws, we, _cw, _ai) in enumerate(sub_entries):
+                    if ws <= t_sec <= we:
+                        active_wi = ei
+                        break
+                if active_wi < 0 and t_sec >= sub_entries[0][0]:
+                    active_wi = len(sub_entries) - 1
+                if active_wi >= 0:
+                    key = (s_idx, active_wi)
+                    strip = sub_cache.get(key)
+                    if strip is None:
+                        _ws, _we, chunk_words, local_ai = sub_entries[active_wi]
+                        strip = _render_subtitle_chunk_rgba(chunk_words, local_ai, font=sub_font, y_offset_pct=y_offset_pct)
+                        sub_cache[key] = strip
+                    frame = _composite_strip(frame, strip, sub_y_top)
+
+            proc.stdin.write(frame.tobytes())
+    finally:
+        try:
+            proc.stdin.close()
+        except Exception:
+            pass
+        stderr_out = proc.stderr.read().decode("utf-8", errors="replace") if proc.stderr else ""
+        rc = proc.wait()
+        if rc != 0:
+            raise RuntimeError(f"FFmpeg comic story render failed (rc={rc}): {stderr_out[:600]}")
+
+    return {
+        "status": "RENDERED",
+        "engine": "comic_story_30fps",
+        "series_title": str(meta.get("series_title") or part_dir.parent.name),
+        "part_number": int(meta.get("part_number") or 1),
+        "total_parts": int(meta.get("total_parts") or 1),
+        "video_path": str(output_mp4),
+        "duration_sec": round(total_dur, 2),
+        "fps": fps,
+        "resolution": f"{STORY_W}x{STORY_H}",
+        "scenes_count": len(timeline),
+        "size_mb": round(output_mp4.stat().st_size / (1024 * 1024), 2),
+    }
