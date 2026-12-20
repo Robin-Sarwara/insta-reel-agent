@@ -93,3 +93,17 @@ def test_choose_next_auto_drive_job_rotates_category_and_style(tmp_path: Path) -
     assert job.folder_id == "h2r_id"
     assert job.viral_style != "part_flash_glow"
     assert job.viral_style in CRAZY_GROUND_STYLES
+
+
+def test_machine_edit_caption_fallback_uses_supercar_tags_not_lyrics() -> None:
+    from insta_agent.upload_reel import ReelCaptionAnalyzerAgent
+
+    meta = ReelCaptionAnalyzerAgent._fallback_metadata(
+        Settings(),
+        user_note="Cars Ferrari SF90 Stradale | part_flash_glow",
+        variant=0,
+    )
+    assert meta.detected_language == "en"
+    assert "songlyrics" not in meta.hashtags
+    assert "musicvibes" not in meta.hashtags
+    assert "supercars" in meta.hashtags or "caredits" in meta.hashtags

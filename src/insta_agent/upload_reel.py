@@ -176,6 +176,47 @@ def ensure_ig_compatible_mp4(ffmpeg_exe: str, src_video: Path, out_mp4: Path) ->
     return out_mp4
 
 
+_EDIT_NICHE_KEYWORDS = (
+    "ferrari", "lamborghini", "lambo", "bmw", "porsche", "mustang", "supra", "gtr", "nissan",
+    "mclaren", "aston", "bugatti", "audi", "koenigsegg", "supercar", "hypercar", "car edit",
+    "caredit", "bike", "superbike", "suv", "truck", "fighter jet", "yacht", "apex editss",
+    "part_flash_glow", "portal_slide_reveal", "car_cutout_funk", "lyrical_car_edit",
+    "split_panel_velocity", "stomp_title_strobe", "cinema_strip_hype", "viral_mashup",
+    "spiderman", "spider-man", "batman", "ironman", "superhero",
+)
+
+
+def _is_edit_niche_note(text: str) -> bool:
+    low = (text or "").lower()
+    return any(k in low for k in _EDIT_NICHE_KEYWORDS)
+
+
+def _clean_niche_hashtags(raw_tags: Sequence[str], user_note: str = "") -> list[str]:
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for t in raw_tags:
+        tok = re.sub(r"[^a-z0-9]", "", str(t).strip().lstrip("#").lower())
+        if len(tok) >= 3 and tok not in seen:
+            seen.add(tok)
+            cleaned.append(tok)
+        if len(cleaned) >= 5:
+            break
+    if cleaned:
+        return cleaned
+    low = (user_note or "").lower()
+    if any(k in low for k in ("bike", "kawasaki", "ducati", "yamaha", "superbike")):
+        return ["superbikes", "bikeedit", "bikelife", "apexeditss", "viralreels"]
+    if any(k in low for k in ("jet", "fighter", "f22", "f35", "rafale", "su57")):
+        return ["fighterjets", "aviation", "jetedit", "apexeditss", "reels"]
+    if "yacht" in low:
+        return ["luxuryyacht", "superyacht", "yachtlife", "apexeditss", "reels"]
+    if "truck" in low:
+        return ["trucks", "truckedit", "beastmode", "apexeditss", "reels"]
+    if "suv" in low:
+        return ["luxurysuv", "caredits", "automotive", "apexeditss", "reels"]
+    return ["supercars", "caredits", "hypercars", "apexeditss", "viralreels"]
+
+
 class ReelCaptionAnalyzerAgent:
     """Watches a ready user-uploaded Reel video and crafts high-retention Instagram captions + hashtags."""
 
@@ -213,6 +254,21 @@ class ReelCaptionAnalyzerAgent:
                 "Quiet energy, real feelings. Send this to someone who gets it 🤍",
                 "Right place, right moment ✨ Save this if it speaks to you.",
             ]
+        if _is_edit_niche_note(user_note):
+            subject = re.split(r"[|\n]", user_note.strip())[0].strip() or "Pure machine energy"
+            chosen_cap = (
+                f"{subject}.\n"
+                "Turn the volume up and feel every frame.\n\n"
+                "Follow for daily insane edits."
+            )
+            return UploadedReelMetadata(
+                detected_language="en",
+                detected_pillar="motivational",
+                hook_summary=subject[:80],
+                caption=chosen_cap,
+                hashtags=_clean_niche_hashtags([], user_note),
+                visual_summary="High-energy 60fps vehicle edit.",
+            )
         chosen_cap = captions[variant % len(captions)]
         if user_note.strip():
             chosen_cap = f"{user_note.strip()} ✨\n\nSave & share with someone who relates."
@@ -264,10 +320,10 @@ Target IG account language preference: `{settings.account_key}` (`hi` accepts na
 Produce `UploadedReelMetadata` JSON:
 - `detected_language`: `"hi"` or `"en"`.
 - `detected_pillar`: one of `motivational`, `emotional`, `heartbreak`, `nostalgia`, `travel`, `love`, `betrayal`, `relatable`, `sarcasm`, `peace`, `lyrics`.
-- `visual_summary`: 1 concise sentence summarizing what happens or appears in the Reel.
+- `visual_summary`: 1 concise sentence (MAX 20 words) summarizing what appears in the Reel.
 - `hook_summary`: short 3–8 word summary of the Reel's core hook/vibe.
-- `caption`: authentic, scroll-stopping 1–3 line Instagram Reels caption matched directly to the Reel + a soft natural save/share CTA (no robotic fluff, no excessive emojis, do not put hashtags inside caption).
-- `hashtags`: 5 targeted niche hashtags without `#` that maximize Instagram Reels discovery for this exact Reel.
+- `caption`: authentic, scroll-stopping 1–3 line Instagram Reels caption matched directly to the Reel + a soft natural save/share/follow CTA (no robotic fluff, no excessive emojis, do not put hashtags inside caption).
+- `hashtags`: 5 targeted niche hashtags without `#` that maximize Instagram Reels discovery for this exact Reel (e.g. for car edits use supercar/car-edit tags, NOT quote/lyrics tags).
 """
         genai_client = genai.Client(api_key=settings.gemini_api_key)
         for model_name in dict.fromkeys(("gemini-2.5-flash", settings.gemini_text_model, settings.gemini_utility_model)):
@@ -284,16 +340,20 @@ Produce `UploadedReelMetadata` JSON:
                         response_mime_type="application/json",
                         response_schema=UploadedReelMetadata,
                         temperature=0.55 if previous_captions else 0.35,
+                        max_output_tokens=700,
                     ),
                 )
                 parsed = UploadedReelMetadata.model_validate_json(res.text)
                 if not parsed.caption.strip():
                     continue
-                parsed.hashtags = sanitize_hashtags(
-                    parsed.hashtags,
-                    parsed.detected_pillar,
-                    language=parsed.detected_language,
-                )
+                if _is_edit_niche_note(f"{user_note} {parsed.visual_summary}"):
+                    parsed.hashtags = _clean_niche_hashtags(parsed.hashtags, user_note)
+                else:
+                    parsed.hashtags = sanitize_hashtags(
+                        parsed.hashtags,
+                        parsed.detected_pillar,
+                        language=parsed.detected_language,
+                    )
                 return parsed
             except Exception as exc:
                 logger.warning("ReelCaptionAnalyzerAgent failed on %s: %s", model_name, exc)
@@ -396,11 +456,14 @@ def run_upload_reel_pipeline(
                 mock=mock,
             )
             chosen_caption = meta.caption.strip()
-            chosen_tags = sanitize_hashtags(
-                meta.hashtags,
-                meta.detected_pillar,
-                language=meta.detected_language,
-            )
+            if _is_edit_niche_note(f"{note_txt} {meta.visual_summary}"):
+                chosen_tags = _clean_niche_hashtags(meta.hashtags, note_txt)
+            else:
+                chosen_tags = sanitize_hashtags(
+                    meta.hashtags,
+                    meta.detected_pillar,
+                    language=meta.detected_language,
+                )
             if not is_interactive:
                 break
 
