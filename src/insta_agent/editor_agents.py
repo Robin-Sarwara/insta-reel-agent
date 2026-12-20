@@ -3410,7 +3410,7 @@ def run_editor_pipeline(
                     target_duration_sec=v_dur,
                     buildup_sec=3.0,
                     fps=60,
-                    bass_flutter=(selected_viral_style not in {"soft_cinema_slowmo", "part_flash_glow", "lyrical_car_edit"}),
+                    bass_flutter=(selected_viral_style not in {"soft_cinema_slowmo", "part_flash_glow", "lyrical_car_edit", "portal_slide_reveal"}),
                     song_title=viral_music_title,
                 )
                 shutil.rmtree(tmp_dir, ignore_errors=True)

@@ -56,9 +56,10 @@ def test_analyze_music_drop_skips_quiet_intro_and_locks_drop(tmp_path: Path) -> 
 
 
 def test_style_choreographies_are_distinct_and_non_repeating() -> None:
-    assert len(VIRAL_STYLE_CHOICES) == 8
+    assert len(VIRAL_STYLE_CHOICES) == 9
     assert any(k == "part_flash_glow" for k, _ in VIRAL_STYLE_CHOICES)
     assert any(k == "lyrical_car_edit" for k, _ in VIRAL_STYLE_CHOICES)
+    assert any(k == "portal_slide_reveal" for k, _ in VIRAL_STYLE_CHOICES)
     assert any(k == "soft_cinema_slowmo" and "Smooth" in lbl for k, lbl in VIRAL_STYLE_CHOICES)
     assert len(VIRAL_MUSIC_POOL) >= 12
     c1 = _build_style_choreography(
@@ -418,3 +419,46 @@ def test_lyrical_car_edit_events_teal_grade_and_giant_word(tmp_path: Path) -> No
     )
     assert all(k == "lyrical_word" for _, k, _ in seq)
     assert {int(p["plate"]) for _, _, p in seq} == set(range(5))
+
+
+def test_portal_slide_reveal_ghost_flow_and_diagonal_mirror_mask() -> None:
+    from insta_agent.viral_vfx import (
+        render_diagonal_mirror_mask_reveal,
+        render_ghost_slide_flow,
+    )
+
+    p1 = np.full((320, 180, 3), (20, 20, 210), dtype=np.uint8)
+    p2 = np.full((320, 180, 3), (20, 210, 20), dtype=np.uint8)
+    p3 = np.full((320, 180, 3), (210, 60, 20), dtype=np.uint8)
+
+    # Staggered dual-track ghost-slide must produce crisp frame and blend overlapping clips
+    mid = render_ghost_slide_flow([p1, p2, p3], t_sec=0.35, clip_dur=0.60, direction=1, shift_px=40.0)
+    assert mid.shape == (320, 180, 3)
+    assert mid.dtype == np.uint8
+
+    # Diagonal mirror-mask reveal: hairline closed slit at p=0 keeps background visible in corners;
+    # fully open at p=1 reveals montage across corners while foreground cutout stays on top!
+    bg = np.full((320, 180, 3), (20, 20, 20), dtype=np.uint8)
+    montage = np.full((320, 180, 3), (40, 180, 240), dtype=np.uint8)
+    cutout = np.zeros((320, 180, 4), dtype=np.uint8)
+    cutout[110:210, 60:120, :3] = (30, 30, 230)  # BGR red hero subject in center
+    cutout[110:210, 60:120, 3] = 255
+
+    closed = render_diagonal_mirror_mask_reveal(bg, montage, cutout, progress=0.0, angle_deg=-27.0)
+    opened = render_diagonal_mirror_mask_reveal(bg, montage, cutout, progress=1.0, angle_deg=-27.0)
+    assert closed.shape == bg.shape and opened.shape == bg.shape
+    # Corners stay dark when slit is closed, turn bright montage color when fully open!
+    assert float(closed[10, 10].mean()) < 40.0
+    assert float(opened[10, 10].mean()) > 120.0
+    # Center hero cutout remains cleanly on top in front of the opening portal!
+    assert int(opened[160, 90, 2]) > 200  # BGR Red channel
+
+    seq = _build_style_choreography(
+        style="portal_slide_reveal",
+        num_plates=5,
+        num_macros=5,
+        cutout_indices=[0, 2, 4],
+        rng=random.Random(11),
+    )
+    kinds = [k for _, k, _ in seq]
+    assert "ghost_slide" in kinds and "portal_reveal" in kinds

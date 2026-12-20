@@ -47,6 +47,7 @@ ViralEditStyle = Literal[
     "soft_cinema_slowmo",
     "part_flash_glow",
     "lyrical_car_edit",
+    "portal_slide_reveal",
 ]
 
 VIRAL_STYLE_CHOICES: list[tuple[ViralEditStyle, str]] = [
@@ -58,6 +59,7 @@ VIRAL_STYLE_CHOICES: list[tuple[ViralEditStyle, str]] = [
     ("soft_cinema_slowmo", "🌙 Smooth Cinema Slow-Mo (Silky Glides + Crisp Macro Cuts)"),
     ("part_flash_glow", "💡 Part-Flash Glow Edit (Headlight/Grille/Wheel/Glass Pulse)"),
     ("lyrical_car_edit", "🎤 Lyrical Car Edit (Word-by-Word Lyrics + Fast Car Cuts)"),
+    ("portal_slide_reveal", "🌀 Portal Cutout & Ghost-Slide (Diagonal Mask + Flow)"),
 ]
 
 # Diverse high-impact beat-drop track pools by subject vibe (rotated so the agent NEVER repeats!)
@@ -1927,6 +1929,138 @@ def render_lyrical_word_layer(
     )
 
 
+_PORTAL_GRID_XY: tuple[np.ndarray, np.ndarray] | None = None
+
+
+def render_ghost_slide_flow(
+    plates: Sequence[np.ndarray],
+    *,
+    t_sec: float,
+    clip_dur: float = 0.62,
+    direction: int = 1,
+    shift_px: float = 240.0,
+    dark_canvas: np.ndarray | None = None,
+) -> np.ndarray:
+    """Dual-track staggered horizontal slide & ghost fade flow (editTutorial.mp4).
+
+    Two overlapping tracks staggered by exactly `0.5 * clip_dur`: each photo glides
+    horizontally (left -> center -> right, or reverse if `direction=-1`) while fading
+    smoothly `0% -> 100% -> 0%` opacity so transitions stay fluid with zero jarring cuts.
+    """
+    n = max(1, len(plates))
+    dur_c = max(0.24, float(clip_dur))
+    half_c = dur_c * 0.5
+    if dark_canvas is not None:
+        base_h, base_w = dark_canvas.shape[:2]
+        acc = dark_canvas.astype(np.float32)
+    else:
+        base_h, base_w = plates[0].shape[:2]
+        acc = np.full((base_h, base_w, 3), 10.0, dtype=np.float32)
+
+    # Track A (clips 0, 2, 4...) & Track B (clips 1, 3, 5... staggered by +half_c)
+    slot_idx = int(math.floor(max(0.0, t_sec) / half_c))
+    active_slots = (slot_idx - 1, slot_idx)
+    dir_sign = 1.0 if direction >= 0 else -1.0
+
+    accum_rgb = np.zeros((base_h, base_w, 3), dtype=np.float32)
+    total_w = 0.0
+    for sl in active_slots:
+        if sl < 0:
+            continue
+        t_start = sl * half_c
+        u = (t_sec - t_start) / dur_c
+        if u < 0.0 or u > 1.0:
+            continue
+        # Smooth bell opacity: 0% at edges, 100% peak right at center (u=0.5)!
+        op = math.sin(u * math.pi) ** 1.10
+        if op <= 0.01:
+            continue
+        # Smooth horizontal glide left -> center -> right (with subtle 1.06 -> 1.02 breathe)
+        dx = dir_sign * (u - 0.5) * 2.0 * float(shift_px)
+        zoom_u = 1.07 - 0.03 * math.sin(u * math.pi)
+        img = plates[sl % n]
+        warped = transform_frame(img, out_w=base_w, out_h=base_h, zoom=zoom_u, dx=dx)
+        accum_rgb += warped.astype(np.float32) * op
+        total_w += op
+
+    if total_w <= 0.001:
+        return np.clip(acc, 0, 255).astype(np.uint8)
+    # Mix cleanly over dark cinema backdrop using total opacity capped at 1.0 (smooth ghost overlap!)
+    alpha = min(1.0, total_w)
+    fg = accum_rgb / max(1e-4, total_w)
+    out = acc * (1.0 - alpha) + fg * alpha
+    return np.clip(out, 0, 255).astype(np.uint8)
+
+
+def render_diagonal_mirror_mask_reveal(
+    bg_bgr: np.ndarray,
+    montage_bgr: np.ndarray,
+    fg_cutout_bgra: np.ndarray,
+    *,
+    progress: float,
+    angle_deg: float = -27.0,
+    accent_rgb: tuple[int, int, int] = (255, 255, 255),
+    feather_px: float = 0.014,
+    cutout_scale: float = 1.0,
+    cutout_dy: float = 0.0,
+    shadow_alpha: float = 0.52,
+) -> np.ndarray:
+    """3-layer Diagonal Mirror-Mask Subject Depth Reveal (editTutorial2.mp4).
+
+    - Layer 1 (Background): hero base image (slightly darkened for depth separation)
+    - Layer 2 (Midground): rapid action montage revealed through an expanding Mirror Mask
+      rotating smoothly `0 deg -> angle_deg` (`-27 deg`) from hairline slit to full canvas
+    - Layer 3 (Foreground): clean `rembg` hero cutout anchored boldly in front
+    """
+    global _PORTAL_GRID_XY
+    h, w = bg_bgr.shape[:2]
+    if _PORTAL_GRID_XY is None or _PORTAL_GRID_XY[0].shape != (h, w):
+        yy, xx = np.mgrid[0:h, 0:w]
+        nx = ((xx - w * 0.5) / float(max(1, h))).astype(np.float32)
+        ny = ((yy - h * 0.5) / float(max(1, h))).astype(np.float32)
+        _PORTAL_GRID_XY = (nx, ny)
+    nx, ny = _PORTAL_GRID_XY
+
+    p = max(0.0, min(1.0, float(progress)))
+    e_rot = ease_in_out_cubic(min(1.0, p / 0.85))
+    e_open = ease_in_out_cubic(p)
+    theta = math.radians(float(angle_deg) * e_rot)
+    cos_t = math.cos(theta)
+    sin_t = math.sin(theta)
+
+    # Signed perpendicular distance from the rotating center mirror line
+    dist = np.abs(-nx * sin_t + ny * cos_t)
+    # Start as a crisp hairline slit (0.008) and expand smoothly to clear all 4 screen corners (~0.66)
+    half_open = 0.008 + 0.66 * e_open
+    f_band = max(0.006, float(feather_px))
+    mask = np.clip((half_open - dist) / f_band, 0.0, 1.0)
+
+    bg_f = bg_bgr.astype(np.float32)
+    mt_f = montage_bgr.astype(np.float32)
+    mid = bg_f * (1.0 - mask[:, :, None]) + mt_f * mask[:, :, None]
+
+    # Subtle glowing rim highlight tracing the expanding slit boundary while portal is opening
+    if 0.02 < p < 0.94:
+        edge_glow = np.exp(-((dist - half_open) / 0.011) ** 2) * (1.0 - 0.55 * p)
+        rim_bgr = np.array(
+            [float(accent_rgb[2]), float(accent_rgb[1]), float(accent_rgb[0])],
+            dtype=np.float32,
+        )
+        # Blend bright white core + subtle subject accent hue along slit edges
+        rim_mix = 0.55 * np.array([255.0, 255.0, 255.0], dtype=np.float32) + 0.45 * rim_bgr
+        mid = mid + edge_glow[:, :, None] * rim_mix[None, None, :] * 0.72
+
+    mid_u8 = np.clip(mid, 0, 255).astype(np.uint8)
+    return composite_bgra_onto_bgr(
+        mid_u8,
+        fg_cutout_bgra,
+        scale=cutout_scale,
+        dy=cutout_dy,
+        shadow_offset=(0, 22),
+        shadow_alpha=shadow_alpha,
+    )
+
+
 def _build_stomp_progression(title_main: str) -> list[str]:
     clean = (title_main or "BEAST").strip().upper()
     if len(clean) <= 3:
@@ -2081,6 +2215,14 @@ def _build_style_choreography(
             seq.append((2, "lyrical_word", {"plate": next_p()}))
         return seq
 
+    elif style == "portal_slide_reveal":
+        # Dual-tutorial signature: staggered ghost-slide conveyor -> diagonal mirror-mask portal reveal -> outro
+        seq = [(1, "ghost_slide", {"dir": 1, "plate": next_p()}) for _ in range(n_p)]
+        seq.append((8, "portal_reveal", {"cutout_idx": pick_cut(0), "plate": 0}))
+        seq.append((4, "ghost_slide", {"dir": -1, "plate": next_p()}))
+        seq.append((2, "depth_outro", {"plate": pick_cut(0), "cutout_idx": pick_cut(0)}))
+        return seq
+
     elif style == "cinema_strip_hype":
         pattern = [
             (2, "cinema_bars", {"a": next_p(), "b": next_p(), "c": next_p()}),
@@ -2223,6 +2365,7 @@ def render_viral_car_edit(
     is_soft_mode = style == "soft_cinema_slowmo"
     is_flash_mode = style == "part_flash_glow"
     is_lyrical_mode = style == "lyrical_car_edit"
+    is_portal_mode = style == "portal_slide_reveal"
     # 2. Load & grade plates + macro crops + pre-blurred backgrounds (up to MAX_VIRAL_IMAGES = 15!)
     capped_imgs = imgs[:MAX_VIRAL_IMAGES]
     plates: list[np.ndarray] = []
@@ -2233,7 +2376,7 @@ def render_viral_car_edit(
     cutout_indices: list[int] = [0]
     cutouts: dict[int, np.ndarray] = {}
 
-    if not is_soft_mode and not is_flash_mode and not is_lyrical_mode:
+    if not is_soft_mode and not is_flash_mode and not is_lyrical_mode and not is_portal_mode:
         for p in capped_imgs:
             raw = load_cover_9_16(p, width=REEL_W, height=REEL_H, centering=(0.5, 0.52), zoom_margin=1.18)
             plates.append(_apply_grade_mode(raw, grade_mode))
@@ -2425,11 +2568,93 @@ def render_viral_car_edit(
     cutout_intro: np.ndarray | None = None
     cutout_drop_hero: np.ndarray | None = None
     drop_bg_blur: np.ndarray | None = None
-    if not is_soft_mode and not is_flash_mode and not is_lyrical_mode:
+    if not is_soft_mode and not is_flash_mode and not is_lyrical_mode and not is_portal_mode:
         intro_bg_dark = (cv2.GaussianBlur(base_1080[intro_plate_idx], (15, 15), 0).astype(np.float32) * 0.58).astype(np.uint8)
         cutout_intro = cutouts[intro_plate_idx]
         cutout_drop_hero = cutouts[cutout_indices[-1]]
         drop_bg_blur = dark_blur_1080[min(1, len(dark_blur_1080) - 1)]
+
+    portal_plates: list[np.ndarray] = []
+    portal_montage_plates: list[np.ndarray] = []
+    portal_hero_bg: np.ndarray | None = None
+    portal_hero_cutout: np.ndarray | None = None
+    portal_dark_canvas: np.ndarray | None = None
+    portal_title_layer: np.ndarray | None = None
+    portal_outro_layer: np.ndarray | None = None
+    portal_t1 = dur * 0.30
+    portal_t2 = dur * 0.72
+    portal_t3 = dur * 0.89
+
+    if is_portal_mode:
+        for p in capped_imgs:
+            raw_pt = load_cover_9_16(p, width=REEL_W, height=REEL_H, centering=(0.5, 0.50), zoom_margin=1.16)
+            portal_plates.append(_apply_grade_mode(raw_pt, grade_mode))
+        # Build crisp 1080x1920 montage plates (mix of full frames + macro details for blazing 0.12s flash loop!)
+        portal_base_1080 = [transform_frame(pl, zoom=1.0) for pl in portal_plates]
+        portal_montage_plates.extend(portal_base_1080)
+        for idx_i, box in _auto_macro_crops_for_images(capped_imgs):
+            m_pt = load_macro_crop_9_16(capped_imgs[idx_i % len(capped_imgs)], box_norm=box, width=REEL_W, height=REEL_H, zoom_margin=1.02)
+            portal_montage_plates.append(_apply_grade_mode(m_pt, grade_mode))
+        # Extract crisp foreground cutout of hero photo #0 for the 3-layer Diagonal Mirror-Mask Reveal!
+        logger.info("Extracting transparent hero subject cutout for Portal Cutout Reveal...")
+        from rembg import new_session
+
+        rembg_sess = new_session("u2net")
+        portal_hero_cutout = extract_subject_cutout_bgra(portal_base_1080[0], session=rembg_sess)
+        portal_hero_bg = np.clip(portal_base_1080[0].astype(np.float32) * 0.64, 0, 255).astype(np.uint8)
+        portal_dark_canvas = (
+            cv2.GaussianBlur(portal_base_1080[0], (31, 31), 0).astype(np.float32) * 0.22
+        ).astype(np.uint8)
+
+        # Snap act boundaries cleanly toward musical beats
+        beats_p = [float(b) for b in analysis.beat_times_sec if 1.0 < b < dur - 1.0]
+        def _snap_b(target_t: float) -> float:
+            if not beats_p:
+                return target_t
+            cand_b = min(beats_p, key=lambda b: abs(b - target_t))
+            return cand_b if abs(cand_b - target_t) <= 0.35 else target_t
+
+        portal_t1 = max(2.8, _snap_b(dur * 0.28))
+        portal_t2 = max(portal_t1 + 4.2, min(dur - 2.6, _snap_b(dur * 0.72)))
+        portal_t3 = max(portal_t2 + 1.5, min(dur - 1.4, _snap_b(dur * 0.88)))
+
+        portal_title_layer = render_bold_title_layer(
+            title_main.upper(),
+            font_path=bold_font,
+            font_size=148,
+            color_rgb=accent_rgb,
+            stroke_rgb=(0, 0, 0),
+            stroke_width=4,
+            y_center_ratio=0.19,
+            letter_spacing=12,
+            subtitle=title_sub.upper(),
+            subtitle_size=40,
+            subtitle_color_rgb=(245, 245, 248),
+        )
+        portal_outro_layer = render_bold_title_layer(
+            (outro_main or title_main).upper(),
+            font_path=bold_font,
+            font_size=152,
+            color_rgb=(255, 255, 255),
+            stroke_rgb=(0, 0, 0),
+            stroke_width=5,
+            y_center_ratio=0.79,
+            letter_spacing=12,
+            subtitle=outro_sub.upper(),
+            subtitle_size=42,
+            subtitle_color_rgb=accent_rgb,
+        )
+        scenes = [
+            {"t0": 0.0, "t1": portal_t1, "kind": "ghost_slide", "params": {"dir": 1}},
+            {"t0": portal_t1, "t1": portal_t2, "kind": "portal_reveal", "params": {"angle": -27.0}},
+            {"t0": portal_t2, "t1": portal_t3, "kind": "ghost_slide", "params": {"dir": -1}},
+            {"t0": portal_t3, "t1": dur, "kind": "depth_outro", "params": {}},
+        ]
+        logger.info(
+            "Portal Cutout & Ghost-Slide: slide1=0..%.2fs | portal(-27deg)=%.2f..%.2fs | slide2=%.2f..%.2fs | outro=%.2f..%.2fs (%d plates, %d montage frames)",
+            portal_t1, portal_t1, portal_t2, portal_t2, portal_t3, portal_t3, dur,
+            len(portal_plates), len(portal_montage_plates),
+        )
 
     lyrical_plates: list[np.ndarray] = []
     lyrical_events: list[LyricalWordEvent] = []
@@ -2733,6 +2958,95 @@ def render_viral_car_edit(
                     g_out = ease_in_out_cubic(max(0.0, rem_frames / 57.0))
                     frame = (frame.astype(np.float32) * g_out).astype(np.uint8)
 
+            elif is_portal_mode:
+                assert portal_hero_bg is not None and portal_hero_cutout is not None and portal_dark_canvas is not None
+                if t_sec < portal_t1:
+                    # Act 1: Exact editTutorial.mp4 staggered dual-track horizontal ghost-slide (L -> R)
+                    frame = render_ghost_slide_flow(
+                        portal_plates,
+                        t_sec=t_sec,
+                        clip_dur=0.68,
+                        direction=1,
+                        shift_px=235.0,
+                        dark_canvas=portal_dark_canvas,
+                    )
+                    if t_sec > portal_t1 - 0.14:
+                        frame = apply_flash(frame, 0.28 * ((t_sec - (portal_t1 - 0.14)) / 0.14))
+
+                elif t_sec < portal_t2:
+                    # Act 2: Exact editTutorial2.mp4 3-layer Diagonal Mirror-Mask Cutout Reveal!
+                    p_act = (t_sec - portal_t1) / max(0.2, portal_t2 - portal_t1)
+                    # Hold full expanded portal montage for the final 18% of Act 2 so the hype payoff hits!
+                    p_mask = min(1.0, p_act / 0.82)
+                    # Rapid-fire 0.12s (7-frame @ 60fps) looping action montage behind hero cutout!
+                    montage_idx = int((t_sec - portal_t1) / 0.12) % len(portal_montage_plates)
+                    mt_frame = transform_frame(
+                        portal_montage_plates[montage_idx],
+                        zoom=1.04 + 0.04 * math.sin(montage_idx * 1.1),
+                    )
+                    # Subtle alive breathing push on hero background & cutout
+                    bg_live = transform_frame(portal_hero_bg, zoom=1.0 + 0.045 * p_act)
+                    frame = render_diagonal_mirror_mask_reveal(
+                        bg_live,
+                        mt_frame,
+                        portal_hero_cutout,
+                        progress=p_mask,
+                        angle_deg=-27.0,
+                        accent_rgb=accent_rgb,
+                        cutout_scale=1.0 + 0.06 * p_act,
+                        shadow_alpha=0.58,
+                    )
+                    if not no_title and portal_title_layer is not None and 0.05 < p_act < 0.88:
+                        t_op = min(1.0, (p_act - 0.05) / 0.14) * min(1.0, (0.88 - p_act) / 0.16)
+                        # Place typography BEHIND or framing hero head cleanly with subtle scale-in
+                        frame = composite_bgra_onto_bgr(
+                            frame,
+                            portal_title_layer,
+                            scale=1.05 - 0.05 * ease_out_expo(min(1.0, p_act * 3.0)),
+                            opacity=t_op * 0.92,
+                            shadow_alpha=0.0,
+                        )
+                    # Crisp impact flash right as the portal slice ignites
+                    local_p = t_sec - portal_t1
+                    if local_p < 0.10:
+                        frame = apply_flash(frame, 0.42 * (1.0 - local_p / 0.10))
+
+                elif t_sec < portal_t3:
+                    # Act 3: Faster reverse ghost-slide reprise (R -> L)
+                    frame = render_ghost_slide_flow(
+                        portal_plates,
+                        t_sec=(t_sec - portal_t2),
+                        clip_dur=0.52,
+                        direction=-1,
+                        shift_px=255.0,
+                        dark_canvas=portal_dark_canvas,
+                    )
+                    local_s2 = t_sec - portal_t2
+                    if local_s2 < 0.08:
+                        frame = apply_flash(frame, 0.30 * (1.0 - local_s2 / 0.08))
+
+                else:
+                    # Act 4: Clean 3D Hero Cutout Depth Finale
+                    p_out = (t_sec - portal_t3) / max(0.15, dur - portal_t3)
+                    bg_out = transform_frame(portal_hero_bg, zoom=1.02 + 0.06 * p_out)
+                    if not no_title and portal_title_layer is not None:
+                        bg_out = composite_bgra_onto_bgr(bg_out, portal_title_layer, scale=1.0 + 0.03 * p_out, opacity=0.72, shadow_alpha=0.0)
+                    frame = composite_bgra_onto_bgr(
+                        bg_out,
+                        portal_hero_cutout,
+                        scale=1.02 + 0.05 * p_out,
+                        shadow_offset=(0, 20),
+                        shadow_alpha=0.55,
+                    )
+                    if not no_title and portal_outro_layer is not None:
+                        frame = composite_bgra_onto_bgr(frame, portal_outro_layer, scale=1.0, opacity=min(1.0, p_out * 3.0), shadow_alpha=0.0)
+
+                if f_idx < 14:
+                    frame = (frame.astype(np.float32) * ease_in_out_cubic(f_idx / 14.0)).astype(np.uint8)
+                rem_frames = total_frames - 1 - f_idx
+                if rem_frames < 28:
+                    frame = (frame.astype(np.float32) * ease_in_out_cubic(max(0.0, rem_frames / 28.0))).astype(np.uint8)
+
             elif is_lyrical_mode:
                 c_t0, c_t1, p_idx = lyrical_cut_times[-1]
                 for ct0, ct1, pi in lyrical_cut_times:
@@ -3010,7 +3324,7 @@ def render_viral_car_edit(
                 if rem_frames < 24:
                     frame = (frame.astype(np.float32) * max(0.0, rem_frames / 24.0)).astype(np.uint8)
 
-            frame = apply_vignette(frame, strength=(0.22 if is_soft_mode else (0.34 if is_lyrical_mode else (0.28 if is_flash_mode else 0.30))))
+            frame = apply_vignette(frame, strength=(0.22 if is_soft_mode else (0.34 if is_lyrical_mode else (0.28 if is_flash_mode or is_portal_mode else 0.30))))
             proc.stdin.write(frame.tobytes())
     finally:
         try:
