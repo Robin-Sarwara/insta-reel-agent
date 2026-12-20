@@ -24,10 +24,15 @@ from typing import Any, Sequence
 
 import cv2
 import numpy as np
+from google import genai
+from google.genai import types
 from PIL import Image, ImageDraw, ImageFont, ImageOps
+from pydantic import BaseModel, Field
 from scipy.signal import butter, filtfilt
 
+from insta_agent.audio import _force_align_words_mms_onnx
 from insta_agent.config import Settings, resolve_ffmpeg_exe
+from insta_agent.models import LyricCue, WordTiming
 
 logger = logging.getLogger(__name__)
 
@@ -569,6 +574,253 @@ def build_story_audio_mix(
 
 
 # ---------------------------------------------------------------------------
+# Verbatim Audio Transcription & 20ms MMS-300M Forced Alignment
+# ---------------------------------------------------------------------------
+
+
+class StoryPhraseCue(BaseModel):
+    scene_number: int = Field(default=1, description="1-based scene number whose artwork matches this spoken phrase.")
+    start_sec: float = Field(default=0.0, description="Exact start second in the voiceover audio.")
+    end_sec: float = Field(default=1.0, description="Exact end second in the voiceover audio.")
+    text: str = Field(default="", description="Exact verbatim spoken words in natural Romanized Hinglish / English (ZERO Devanagari).")
+
+
+class StoryTranscriptPlan(BaseModel):
+    phrases: list[StoryPhraseCue] = Field(default_factory=list)
+
+
+def _normalize_hinglish_for_mms(text: str) -> str:
+    """Convert digits/punctuation into clean speakable tokens while keeping display text readable."""
+    cleaned = str(text or "").strip()
+    cleaned = cleaned.replace("—", " ").replace("–", " ").replace('"', "").replace("'", "")
+    cleaned = " ".join(cleaned.split())
+    return cleaned
+
+
+def _transcribe_story_audio_verbatim(
+    settings: Settings,
+    *,
+    ffmpeg_exe: str,
+    voiceover_path: Path,
+    timeline: Sequence[dict[str, Any]],
+    total_dur: float,
+    work_dir: Path,
+) -> list[StoryPhraseCue]:
+    """Listen directly to the actual voiceover audio and return verbatim Hinglish phrases + real timestamps."""
+    if not settings.has_gemini:
+        return []
+    mp3_path = work_dir / "_vo_transcribe.mp3"
+    subprocess.run(
+        [ffmpeg_exe, "-y", "-loglevel", "error", "-i", str(voiceover_path), "-ac", "1", "-ar", "16000", "-b:a", "48k", str(mp3_path)],
+        check=True,
+    )
+    scene_guide = "\n".join(
+        f"- Scene {sc.get('scene_number', i + 1)}: ({sc.get('image_file', '')}) — script idea: {str(sc.get('subtitle_hinglish') or sc.get('voiceover_hindi') or '')[:110]}"
+        for i, sc in enumerate(timeline)
+    )
+    prompt = f"""
+You are a professional subtitle sync engineer for a Hindi/Hinglish Motion Comic Reel ({total_dur:.2f}s total).
+Listen carefully to the ENTIRE voiceover audio from 0.00s to {total_dur:.2f}s!
+
+Rules (CRITICAL):
+1. Transcribe EVERY SINGLE SPOKEN WORD VERBATIM from start to end in clean, natural Romanized Hinglish / English (ZERO Devanagari!). Spell names accurately using the scene guide below (e.g. Neo-Veridia, Kael Vance, Chrono-Enforcers, Mara).
+2. Break the transcript into short, punchy subtitle phrases of **3 to 6 words each** (matching natural speaker breaths & pauses!).
+3. Provide accurate `start_sec` and `end_sec` (within 0.00..{total_dur:.2f}) matching when each phrase is ACTUALLY spoken in the audio (strictly chronological, non-overlapping!).
+4. Assign `scene_number` (1..{len(timeline)}) indicating which comic scene artwork from the guide below matches that spoken phrase!
+5. Spell numbers in natural Hinglish words OR crisp digits matching spoken audio — do NOT skip or summarize ANY sentence!
+
+Scene guide (for spelling & `scene_number` matching ONLY — ALWAYS trust the actual audio words & timings!):
+{scene_guide}
+
+Return JSON matching `StoryTranscriptPlan`.
+"""
+    client = genai.Client(api_key=settings.gemini_api_key)
+    for model_name in ("gemini-2.5-flash", settings.gemini_video_editor_model, settings.gemini_text_model):
+        if not model_name:
+            continue
+        try:
+            res = client.models.generate_content(
+                model=model_name,
+                contents=[
+                    types.Part.from_bytes(data=mp3_path.read_bytes(), mime_type="audio/mpeg"),
+                    prompt,
+                ],
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    response_schema=StoryTranscriptPlan,
+                    temperature=0.0,
+                ),
+            )
+            plan = StoryTranscriptPlan.model_validate_json(res.text)
+            valid: list[StoryPhraseCue] = []
+            prev_end = 0.0
+            for ph in plan.phrases:
+                txt = " ".join(str(ph.text or "").split())
+                if not txt:
+                    continue
+                s_t = max(prev_end, min(total_dur - 0.15, float(ph.start_sec)))
+                e_t = max(s_t + 0.18, min(total_dur, float(ph.end_sec)))
+                sc_n = max(1, min(len(timeline), int(ph.scene_number or 1)))
+                valid.append(StoryPhraseCue(scene_number=sc_n, start_sec=round(s_t, 3), end_sec=round(e_t, 3), text=txt))
+                prev_end = s_t + 0.08
+            if valid:
+                logger.info("Transcribed %d verbatim Hinglish subtitle phrases from '%s' via %s", len(valid), voiceover_path.name, model_name)
+                return valid
+        except Exception as exc:
+            logger.warning("Story verbatim transcription failed on %s: %s", model_name, exc)
+    return []
+
+
+def align_story_phrases_word_by_word(
+    settings: Settings,
+    *,
+    ffmpeg_exe: str,
+    voiceover_path: Path,
+    phrases: Sequence[StoryPhraseCue],
+    total_dur: float,
+    work_dir: Path,
+) -> list[tuple[float, float, list[str], int]]:
+    """Run Meta MMS-300M 20ms CTC forced alignment on chunked audio windows for rock-solid word sync!
+
+    Returns `(word_start_sec, word_end_sec, chunk_words, active_word_idx)` tuples.
+    """
+    if not phrases:
+        return []
+
+    # Group phrases into ~18-24s windows for blazing fast & drift-free MMS-300M CTC Viterbi alignment!
+    windows: list[list[StoryPhraseCue]] = []
+    cur_win: list[StoryPhraseCue] = []
+    win_start = phrases[0].start_sec
+    for ph in phrases:
+        if cur_win and (ph.end_sec - win_start > 22.0 or len(cur_win) >= 8):
+            windows.append(cur_win)
+            cur_win = [ph]
+            win_start = ph.start_sec
+        else:
+            cur_win.append(ph)
+    if cur_win:
+        windows.append(cur_win)
+
+    all_entries: list[tuple[float, float, list[str], int]] = []
+    for wi, win in enumerate(windows):
+        # Add generous +/-0.45s acoustic margin so first/last syllables never clip
+        w_t0 = max(0.0, win[0].start_sec - 0.45)
+        w_t1 = min(total_dur, win[-1].end_sec + 0.55)
+        w_dur = max(0.5, w_t1 - w_t0)
+        slice_wav = work_dir / f"_align_win_{wi:02d}.wav"
+        try:
+            subprocess.run(
+                [
+                    ffmpeg_exe,
+                    "-y",
+                    "-loglevel",
+                    "error",
+                    "-ss",
+                    f"{w_t0:.3f}",
+                    "-t",
+                    f"{w_dur:.3f}",
+                    "-i",
+                    str(voiceover_path),
+                    "-ac",
+                    "1",
+                    "-ar",
+                    "16000",
+                    str(slice_wav),
+                ],
+                check=True,
+            )
+            clean_lines = [_normalize_hinglish_for_mms(ph.text) for ph in win]
+            cues: list[LyricCue] = _force_align_words_mms_onnx(
+                slice_wav,
+                clean_lines,
+                settings=settings,
+                duration_sec=w_dur,
+            )
+        except Exception as exc:
+            logger.warning("MMS-300M window %d align failed (%s); using phrase bounds.", wi, exc)
+            cues = []
+
+        if cues and len(cues) == len(win):
+            for ph, cue in zip(win, cues):
+                disp_words = ph.text.split()
+                if not disp_words:
+                    continue
+                if len(cue.words) == len(disp_words):
+                    for idx_w, wt in enumerate(cue.words):
+                        ws = round(w_t0 + float(wt.start_sec), 3)
+                        we = round(max(ws + 0.08, w_t0 + float(wt.end_sec)), 3)
+                        all_entries.append((ws, we, disp_words, idx_w))
+                else:
+                    # Map aligned phrase bounds proportionally across original display words
+                    c_s = w_t0 + float(cue.start_sec)
+                    c_e = max(c_s + 0.25, w_t0 + float(cue.end_sec))
+                    step = (c_e - c_s) / len(disp_words)
+                    for idx_w in range(len(disp_words)):
+                        all_entries.append((round(c_s + idx_w * step, 3), round(c_s + (idx_w + 1) * step, 3), disp_words, idx_w))
+        else:
+            # Fallback to exact Gemini phrase bounds when MMS-300M isn't available locally
+            for ph in win:
+                disp_words = ph.text.split()
+                if not disp_words:
+                    continue
+                c_s = float(ph.start_sec)
+                c_e = max(c_s + 0.25, float(ph.end_sec))
+                step = (c_e - c_s) / len(disp_words)
+                for idx_w in range(len(disp_words)):
+                    all_entries.append((round(c_s + idx_w * step, 3), round(c_s + (idx_w + 1) * step, 3), disp_words, idx_w))
+
+    # Guarantee strictly chronological, non-flickering word spans across phrase joins!
+    all_entries.sort(key=lambda x: x[0])
+    smoothed: list[tuple[float, float, list[str], int]] = []
+    for i, (ws, we, cw, ai) in enumerate(all_entries):
+        if i + 1 < len(all_entries):
+            nxt_ws = all_entries[i + 1][0]
+            # Extend slightly across tiny inter-word breath gaps (<= 0.35s) for silky reading
+            we_adj = max(we, nxt_ws) if (nxt_ws - we) <= 0.35 else we
+            we_adj = min(we_adj, max(ws + 0.05, nxt_ws))
+        else:
+            we_adj = min(total_dur, max(we, ws + 0.35))
+        smoothed.append((ws, we_adj, cw, ai))
+    return smoothed
+
+
+def snap_timeline_to_spoken_scenes(
+    timeline: Sequence[dict[str, Any]],
+    phrases: Sequence[StoryPhraseCue],
+    total_dur: float,
+) -> list[dict[str, Any]]:
+    """Gently realign scene cut boundaries to the ACTUAL first spoken timestamp of each scene."""
+    if not phrases or len(timeline) < 2:
+        return [dict(sc) for sc in timeline]
+
+    # Earliest phrase belonging to each scene_number
+    first_by_scene: dict[int, float] = {}
+    for ph in phrases:
+        sn = int(ph.scene_number)
+        if sn not in first_by_scene:
+            first_by_scene[sn] = float(ph.start_sec)
+
+    out = [dict(sc) for sc in timeline]
+    out[0]["start_sec"] = 0.0
+    prev_cut = 0.0
+    for i in range(1, len(out)):
+        sn = int(out[i].get("scene_number") or (i + 1))
+        orig_t = float(out[i].get("start_sec", prev_cut + 2.0))
+        real_t = first_by_scene.get(sn)
+        if real_t is not None and real_t > prev_cut + 1.2 and real_t < total_dur - 0.8 and abs(real_t - orig_t) <= 10.0:
+            new_cut = round(real_t, 2)
+        else:
+            new_cut = round(max(prev_cut + 1.2, min(total_dur - 0.8, orig_t)), 2)
+        out[i - 1]["end_sec"] = new_cut
+        out[i - 1]["duration_sec"] = round(new_cut - float(out[i - 1]["start_sec"]), 2)
+        out[i]["start_sec"] = new_cut
+        prev_cut = new_cut
+    out[-1]["end_sec"] = round(total_dur, 2)
+    out[-1]["duration_sec"] = round(total_dur - float(out[-1]["start_sec"]), 2)
+    return out
+
+
+# ---------------------------------------------------------------------------
 # Bold Word-by-Word Highlighted Hinglish Subtitles (Safe Zone!)
 # ---------------------------------------------------------------------------
 
@@ -665,6 +917,7 @@ def render_comic_story_part(
     script_filename: str = "integration_edit_script.json",
     subtitle_lang: str = "hinglish",
     fps: int = 30,
+    sync_subtitles: bool = True,
 ) -> dict[str, object]:
     """Assemble a complete Motion Comic Story Reel part from a Drive/local story folder."""
     ffmpeg_exe = resolve_ffmpeg_exe(settings)
@@ -696,7 +949,61 @@ def render_comic_story_part(
     y_offset_pct = float(sub_style.get("y_offset_pct", 18.0))
     sub_y_top = max(0, min(STORY_H - 340, int(STORY_H * (1.0 - y_offset_pct / 100.0)) - 220))
 
-    # 1. Build synced voiceover + suspense BGM + exact millisecond SFX cues!
+    # 1. REAL verbatim transcription + 20ms MMS-300M CTC forced alignment + scene cut snapping!
+    aligned_sub_entries: list[tuple[float, float, list[str], int]] = []
+    cache_path = work_dir / "_aligned_subtitles.json"
+    used_real_sync = False
+    if sync_subtitles and settings.has_gemini:
+        phrases: list[StoryPhraseCue] = []
+        if cache_path.exists():
+            try:
+                cached = json.loads(cache_path.read_text(encoding="utf-8"))
+                phrases = [StoryPhraseCue.model_validate(x) for x in cached.get("phrases", [])]
+                aligned_sub_entries = [
+                    (float(e[0]), float(e[1]), list(e[2]), int(e[3]))
+                    for e in cached.get("word_entries", [])
+                ]
+            except Exception:
+                phrases = []
+                aligned_sub_entries = []
+        if not phrases:
+            phrases = _transcribe_story_audio_verbatim(
+                settings,
+                ffmpeg_exe=ffmpeg_exe,
+                voiceover_path=vo_file,
+                timeline=timeline,
+                total_dur=total_dur,
+                work_dir=work_dir,
+            )
+        if phrases and not aligned_sub_entries:
+            aligned_sub_entries = align_story_phrases_word_by_word(
+                settings,
+                ffmpeg_exe=ffmpeg_exe,
+                voiceover_path=vo_file,
+                phrases=phrases,
+                total_dur=total_dur,
+                work_dir=work_dir,
+            )
+            cache_path.write_text(
+                json.dumps(
+                    {
+                        "phrases": [p.model_dump() for p in phrases],
+                        "word_entries": aligned_sub_entries,
+                    },
+                    indent=2,
+                ),
+                encoding="utf-8",
+            )
+        if phrases:
+            timeline = snap_timeline_to_spoken_scenes(timeline, phrases, total_dur)
+            used_real_sync = bool(aligned_sub_entries)
+            logger.info(
+                "Comic Story audio sync active: %d verbatim phrases -> %d aligned word cues (scene cuts snapped to real voice!)",
+                len(phrases),
+                len(aligned_sub_entries),
+            )
+
+    # 2. Build synced voiceover + suspense BGM + exact millisecond SFX cues!
     mixed_audio = build_story_audio_mix(
         ffmpeg_exe,
         voiceover_path=vo_file,
@@ -707,7 +1014,7 @@ def render_comic_story_part(
         bgm_volume_db=bgm_db,
     )
 
-    # 2. Preload supersampled 9:16 scene images
+    # 3. Preload supersampled 9:16 scene images
     scene_hi: list[np.ndarray] = []
     for sc in timeline:
         img_p = part_dir / str(sc["image_file"])
@@ -715,7 +1022,7 @@ def render_comic_story_part(
             raise FileNotFoundError(f"Missing scene image: {img_p}")
         scene_hi.append(_load_supersampled_bgr(img_p, mult=1.28))
 
-    # 3. Prepare crisp subtitle font & pre-cache chunks lazily per `(scene_idx, chunk_idx, active_word)`
+    # 4. Prepare crisp subtitle font & fallback entries if real sync was disabled/offline
     font_path = settings.assets_dir / "fonts" / "Poppins-SemiBold.ttf"
     if not font_path.exists():
         font_path = settings.assets_dir / "fonts" / "Montserrat-Medium.ttf"
@@ -724,34 +1031,35 @@ def render_comic_story_part(
     except OSError:
         sub_font = ImageFont.load_default()
 
-    # Build word timing chunks per scene (~7 words max per screen chunk so panels stay open & gorgeous!)
-    scene_sub_chunks: list[list[tuple[float, float, list[str], int]]] = []
-    for sc in timeline:
-        t0 = float(sc["start_sec"])
-        t1 = float(sc["end_sec"])
-        raw_txt = str(sc.get("subtitle_hinglish") or sc.get("subtitle_english") or "").strip()
-        # Keep endcard clean if image already has giant baked-in PART X SOON text!
-        img_low = str(sc.get("image_file") or "").lower()
-        if "endcard" in img_low or raw_txt.upper() in {"PART 2 SOON", "PART 3 SOON", "THE END"}:
-            scene_sub_chunks.append([])
-            continue
-        words = raw_txt.split()
-        if not words:
-            scene_sub_chunks.append([])
-            continue
-        span_t = max(0.4, t1 - t0 - 0.14)
-        w_dur = span_t / len(words)
-        chunk_sz = 7
-        entries: list[tuple[float, float, list[str], int]] = []
-        for wi, _w in enumerate(words):
-            c_idx = wi // chunk_sz
-            chunk_words = words[c_idx * chunk_sz : (c_idx + 1) * chunk_sz]
-            ws = t0 + 0.06 + wi * w_dur
-            we = ws + w_dur
-            entries.append((ws, we, chunk_words, wi % chunk_sz))
-        scene_sub_chunks.append(entries)
+    # Track endcard scenes so baked-in PART X SOON art stays clean with zero subtitle clutter!
+    endcard_ranges: list[tuple[float, float]] = [
+        (float(sc["start_sec"]), float(sc["end_sec"]))
+        for sc in timeline
+        if "endcard" in str(sc.get("image_file") or "").lower()
+    ]
 
-    sub_cache: dict[tuple[int, int], np.ndarray] = {}
+    if not aligned_sub_entries:
+        for sc in timeline:
+            t0 = float(sc["start_sec"])
+            t1 = float(sc["end_sec"])
+            raw_txt = str(sc.get("subtitle_hinglish") or sc.get("subtitle_english") or "").strip()
+            img_low = str(sc.get("image_file") or "").lower()
+            if "endcard" in img_low or raw_txt.upper() in {"PART 2 SOON", "PART 3 SOON", "THE END"}:
+                continue
+            words = raw_txt.split()
+            if not words:
+                continue
+            span_t = max(0.4, t1 - t0 - 0.14)
+            w_dur = span_t / len(words)
+            chunk_sz = 6
+            for wi, _w in enumerate(words):
+                c_idx = wi // chunk_sz
+                chunk_words = words[c_idx * chunk_sz : (c_idx + 1) * chunk_sz]
+                ws = t0 + 0.06 + wi * w_dur
+                we = ws + w_dur
+                aligned_sub_entries.append((ws, we, chunk_words, wi % chunk_sz))
+
+    sub_cache: dict[int, np.ndarray] = {}
 
     def _scene_frame_at(s_idx: int, t_sec: float) -> np.ndarray:
         sc = timeline[s_idx]
@@ -836,23 +1144,20 @@ def render_comic_story_part(
             else:
                 frame = cur_frame
 
-            # Composite crisp word-by-word highlighted Hinglish subtitle
-            sub_entries = scene_sub_chunks[s_idx]
-            if sub_entries:
+            # Composite exact 20ms word-by-word highlighted Hinglish subtitle (hidden on clean endcards!)
+            on_endcard = any(es <= t_sec <= ee for es, ee in endcard_ranges)
+            if not on_endcard and aligned_sub_entries:
                 active_wi = -1
-                for ei, (ws, we, _cw, _ai) in enumerate(sub_entries):
+                for ei, (ws, we, _cw, _ai) in enumerate(aligned_sub_entries):
                     if ws <= t_sec <= we:
                         active_wi = ei
                         break
-                if active_wi < 0 and t_sec >= sub_entries[0][0]:
-                    active_wi = len(sub_entries) - 1
                 if active_wi >= 0:
-                    key = (s_idx, active_wi)
-                    strip = sub_cache.get(key)
+                    strip = sub_cache.get(active_wi)
                     if strip is None:
-                        _ws, _we, chunk_words, local_ai = sub_entries[active_wi]
+                        _ws, _we, chunk_words, local_ai = aligned_sub_entries[active_wi]
                         strip = _render_subtitle_chunk_rgba(chunk_words, local_ai, font=sub_font, y_offset_pct=y_offset_pct)
-                        sub_cache[key] = strip
+                        sub_cache[active_wi] = strip
                     frame = _composite_strip(frame, strip, sub_y_top)
 
             proc.stdin.write(frame.tobytes())
@@ -877,5 +1182,7 @@ def render_comic_story_part(
         "fps": fps,
         "resolution": f"{STORY_W}x{STORY_H}",
         "scenes_count": len(timeline),
+        "real_audio_sync": used_real_sync,
+        "word_cues_count": len(aligned_sub_entries),
         "size_mb": round(output_mp4.stat().st_size / (1024 * 1024), 2),
     }
