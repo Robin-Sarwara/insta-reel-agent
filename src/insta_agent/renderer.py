@@ -28,6 +28,179 @@ REEL_FPS = 30
 SAFE_TEXT_MAX_WIDTH = 780  # Leaves horizontal room for IG right-side icons & margins
 DEVANAGARI_RE = re.compile(r"[\u0900-\u097F]")
 
+# Matches Unicode emoji sequences including ZWJ, variation selectors (U+FE0F), skin tones & keycaps
+_EMOJI_RUN_RE = re.compile(
+    r"(?:"
+    r"[\U0001F1E6-\U0001F1FF]{2}"                                       # Regional flags
+    r"|[0-9#*]\uFE0F?\u20E3"                                            # Keycaps
+    r"|(?:[\U0001F300-\U0001FAFF\u2600-\u27BF\u231A-\u23FA\u2B05-\u2B55\u203C\u2049\u2122\u2139\u2194-\u21AA\u2934-\u2935\u3030\u303D\u3297\u3299]"
+    r"(?:\uFE0F)?(?:[\U0001F3FB-\U0001F3FF])?"
+    r"(?:\u200D[\U0001F300-\U0001FAFF\u2600-\u27BF\u231A-\u23FA\u2B05-\u2B55\u200D\uFE0F\U0001F3FB-\U0001F3FF]+)*)"
+    r")"
+)
+_EMOJI_CACHE_MEM: dict[str, Image.Image | None] = {}
+_EMOJI_CACHE_DIR = Path("data") / "_emoji_cache"
+
+
+def _has_emoji(text: str) -> bool:
+    return bool(text and _EMOJI_RUN_RE.search(text))
+
+
+def _split_text_and_emoji(text: str) -> list[tuple[bool, str]]:
+    """Split `text` into ordered `(is_emoji, chunk)` runs."""
+    if not text:
+        return []
+    out: list[tuple[bool, str]] = []
+    pos = 0
+    for m in _EMOJI_RUN_RE.finditer(text):
+        if m.start() > pos:
+            out.append((False, text[pos : m.start()]))
+        out.append((True, m.group(0)))
+        pos = m.end()
+    if pos < len(text):
+        out.append((False, text[pos:]))
+    return out
+
+
+def _emoji_to_twemoji_codes(seq: str) -> list[str]:
+    """Return candidate Twemoji hex filenames for `seq` (without/with `fe0f` variation selector)."""
+    cps = [f"{ord(ch):x}" for ch in seq]
+    cands: list[str] = []
+    # Twemoji strips lone `fe0f` unless part of a ZWJ (`200d`) sequence
+    if "200d" not in cps:
+        no_fe = "-".join(c for c in cps if c != "fe0f")
+        if no_fe:
+            cands.append(no_fe)
+    full = "-".join(cps)
+    if full and full not in cands:
+        cands.append(full)
+    return cands
+
+
+def _load_twemoji_rgba(seq: str) -> Image.Image | None:
+    """Load crisp 72x72 color Twemoji RGBA PNG (memory + disk cache, CDN fallback)."""
+    if seq in _EMOJI_CACHE_MEM:
+        return _EMOJI_CACHE_MEM[seq]
+
+    cands = _emoji_to_twemoji_codes(seq)
+    if not cands:
+        _EMOJI_CACHE_MEM[seq] = None
+        return None
+
+    # 1. Local disk cache check
+    _EMOJI_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    for code in cands:
+        cached = _EMOJI_CACHE_DIR / f"{code}.png"
+        if cached.exists() and cached.stat().st_size > 120:
+            try:
+                im = Image.open(cached).convert("RGBA")
+                _EMOJI_CACHE_MEM[seq] = im
+                return im
+            except Exception:
+                pass
+
+    # 2. Fetch crisp 72x72 full-color PNG from Twemoji CDN (identical on Windows & Linux CI!)
+    try:
+        import httpx
+
+        with httpx.Client(timeout=8.0, follow_redirects=True) as client:
+            for code in cands:
+                url = f"https://cdn.jsdelivr.net/gh/jdecked/twemoji@latest/assets/72x72/{code}.png"
+                resp = client.get(url)
+                if resp.status_code == 200 and len(resp.content) > 120:
+                    im = Image.open(io.BytesIO(resp.content)).convert("RGBA")
+                    try:
+                        (_EMOJI_CACHE_DIR / f"{code}.png").write_bytes(resp.content)
+                    except OSError:
+                        pass
+                    _EMOJI_CACHE_MEM[seq] = im
+                    return im
+    except Exception as exc:
+        logger.debug("Twemoji fetch skipped for %r: %s", seq, exc)
+
+    _EMOJI_CACHE_MEM[seq] = None
+    return None
+
+
+def _emoji_px_for_font(font: ImageFont.FreeTypeFont | ImageFont.ImageFont) -> int:
+    sz = int(getattr(font, "size", 42) or 42)
+    return max(20, int(round(sz * 1.06)))
+
+
+def _measure_text_width(
+    draw: ImageDraw.ImageDraw,
+    text: str,
+    font: ImageFont.FreeTypeFont | ImageFont.ImageFont,
+) -> int:
+    """Measure line width accurately across mixed text + color emoji sequences."""
+    if not _has_emoji(text):
+        bb = draw.textbbox((0, 0), text, font=font)
+        return int(bb[2] - bb[0])
+    e_px = _emoji_px_for_font(font)
+    pad = max(2, e_px // 14)
+    total = 0
+    for is_em, chunk in _split_text_and_emoji(text):
+        if is_em:
+            total += e_px + pad
+        else:
+            bb = draw.textbbox((0, 0), chunk, font=font)
+            # textlength respects trailing/leading spaces accurately!
+            total += int(round(draw.textlength(chunk, font=font))) if hasattr(draw, "textlength") else int(bb[2] - bb[0])
+    return total
+
+
+def _draw_mixed_line(
+    draw: ImageDraw.ImageDraw,
+    emoji_layer: Image.Image | None,
+    x_start: int,
+    y_top: int,
+    line: str,
+    *,
+    font: ImageFont.FreeTypeFont | ImageFont.ImageFont,
+    fill: tuple[int, int, int, int],
+    stroke_width: int = 0,
+    stroke_fill: tuple[int, int, int, int] = (0, 0, 0, 200),
+    shadow_emoji_only: bool = False,
+) -> None:
+    """Render one line mixing regular font text runs with crisp full-color Twemoji PNGs."""
+    if not _has_emoji(line):
+        draw.text((x_start, y_top), line, font=font, fill=fill, stroke_width=stroke_width, stroke_fill=stroke_fill if stroke_width > 0 else None)
+        return
+
+    e_px = _emoji_px_for_font(font)
+    pad = max(2, e_px // 14)
+    sample_bb = draw.textbbox((0, 0), "Ag", font=font)
+    text_mid_y = y_top + (sample_bb[1] + sample_bb[3]) * 0.5
+    e_y = int(round(text_mid_y - e_px * 0.50))
+
+    cx = float(x_start)
+    for is_em, chunk in _split_text_and_emoji(line):
+        if is_em:
+            em_img = _load_twemoji_rgba(chunk)
+            if em_img is not None:
+                scaled = em_img.resize((e_px, e_px), Image.Resampling.LANCZOS)
+                if shadow_emoji_only:
+                    # Soft dark silhouette shadow matching text shadow pass
+                    alpha = scaled.getchannel("A")
+                    sh = Image.new("RGBA", (e_px, e_px), (0, 0, 0, min(210, fill[3])))
+                    sh.putalpha(alpha.point(lambda a: int(a * (fill[3] / 255.0))))
+                    if emoji_layer is not None:
+                        emoji_layer.alpha_composite(sh, (int(round(cx)), e_y))
+                elif emoji_layer is not None:
+                    emoji_layer.alpha_composite(scaled, (int(round(cx)), e_y))
+            cx += e_px + pad
+        else:
+            draw.text(
+                (int(round(cx)), y_top),
+                chunk,
+                font=font,
+                fill=fill,
+                stroke_width=stroke_width,
+                stroke_fill=stroke_fill if stroke_width > 0 else None,
+            )
+            adv = float(draw.textlength(chunk, font=font)) if hasattr(draw, "textlength") else float(draw.textbbox((0, 0), chunk, font=font)[2])
+            cx += adv
+
 
 def get_reel_duration_sec(
     hook: str,
@@ -165,7 +338,7 @@ def _wrap_text(
 
         # Fast path when everything fits on one line
         full_text = " ".join(words)
-        full_w = draw.textbbox((0, 0), full_text, font=font)[2]
+        full_w = _measure_text_width(draw, full_text, font)
         if full_w <= max_width or len(words) == 1:
             lines.append(full_text)
             continue
@@ -175,7 +348,7 @@ def _wrap_text(
         cur = words[0]
         for w in words[1:]:
             cand = f"{cur} {w}"
-            if draw.textbbox((0, 0), cand, font=font)[2] <= max_width:
+            if _measure_text_width(draw, cand, font) <= max_width:
                 cur = cand
             else:
                 greedy_cnt += 1
@@ -188,7 +361,7 @@ def _wrap_text(
             best_state: tuple[int, float, int] | None = None
             for j in range(i + 1, n + 1):
                 seg = " ".join(words[i:j])
-                seg_w = draw.textbbox((0, 0), seg, font=font)[2]
+                seg_w = _measure_text_width(draw, seg, font)
                 if seg_w > max_width and j > i + 1:
                     break
                 nxt_lines, nxt_cost, _ = best[j]
@@ -349,9 +522,10 @@ def _draw_centered_block(
     line_heights: list[int] = []
     line_widths: list[int] = []
     for line in lines:
-        bbox = sdraw.textbbox((0, 0), line, font=font)
-        line_widths.append(bbox[2] - bbox[0])
-        line_heights.append(max(bbox[3] - bbox[1], 40))
+        bbox = sdraw.textbbox((0, 0), "Ag" if _has_emoji(line) else line, font=font)
+        line_widths.append(_measure_text_width(sdraw, line, font))
+        min_h = _emoji_px_for_font(font) if _has_emoji(line) else 40
+        line_heights.append(max(bbox[3] - bbox[1], min_h, 40))
 
     total_h = sum(line_heights) + line_spacing * max(len(lines) - 1, 0)
     y = center_y - total_h // 2
@@ -374,8 +548,8 @@ def _draw_centered_block(
     cur_y = y
     for line, lw, lh in zip(lines, line_widths, line_heights):
         x = center_x - lw // 2
-        hdraw.text((x, cur_y + 2), line, font=font, fill=(0, 0, 0, 185))
-        sdraw.text((x, cur_y + 3), line, font=font, fill=(0, 0, 0, 230))
+        _draw_mixed_line(hdraw, halo_layer, x, cur_y + 2, line, font=font, fill=(0, 0, 0, 185), shadow_emoji_only=True)
+        _draw_mixed_line(sdraw, shadow_layer, x, cur_y + 3, line, font=font, fill=(0, 0, 0, 230), shadow_emoji_only=True)
         cur_y += lh + line_spacing
 
     halo_layer = halo_layer.filter(ImageFilter.GaussianBlur(radius=10))
@@ -387,13 +561,17 @@ def _draw_centered_block(
     cur_y = y
     for line, lw, lh in zip(lines, line_widths, line_heights):
         x = center_x - lw // 2
-        fdraw.text(
-            (x, cur_y),
+        _draw_mixed_line(
+            fdraw,
+            canvas,
+            x,
+            cur_y,
             line,
             font=font,
             fill=fill,
             stroke_width=stroke_width,
             stroke_fill=stroke_fill,
+            shadow_emoji_only=False,
         )
         cur_y += lh + line_spacing
 

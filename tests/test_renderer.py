@@ -651,4 +651,32 @@ def test_pipeline_switches_cinema_letterbox_to_fullscreen_for_ai_images(monkeypa
     assert res["template"] == "minimal_single"
 
 
+def test_color_emoji_splitting_and_rendering_no_tofu(tmp_path: Path) -> None:
+    from insta_agent.config import get_settings
+    from insta_agent.renderer import (
+        _draw_centered_block,
+        _emoji_to_twemoji_codes,
+        _has_emoji,
+        _load_font,
+        _split_text_and_emoji,
+    )
+
+    assert _has_emoji("Dil toot gaya 💔✨") is True
+    assert _has_emoji("Plain quote text") is False
+    runs = _split_text_and_emoji("Stay strong 🔥❤️")
+    assert runs == [(False, "Stay strong "), (True, "🔥"), (True, "❤️")]
+    assert "2764" in _emoji_to_twemoji_codes("❤️")
+
+    # Render quote with emojis onto dark canvas and confirm red/warm color pixels appear (not monochrome tofu!)
+    canvas = Image.new("RGBA", (1080, 400), (15, 20, 30, 255))
+    font = _load_font(get_settings(), "poppins", size=46)
+    _draw_centered_block(canvas, "Broken 💔", font=font, fill=(255, 255, 255, 255), center_y=200, center_x=540)
+    rgb = canvas.convert("RGB")
+    pixels = list(rgb.getdata())
+    # Pure white text has R≈G≈B; the Twemoji 💔 has strong red saturation (R - B > 80)!
+    has_red_emoji = any(r > 180 and (r - b) > 80 for r, _g, b in pixels)
+    assert has_red_emoji is True
+
+
+
 
