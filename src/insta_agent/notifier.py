@@ -1221,11 +1221,12 @@ def request_telegram_language_selection(
         return "timeout", default_language
 
 
-ReelMode = Literal["lyrics", "quotes"]
+ReelMode = Literal["lyrics", "quotes", "story"]
 
 _REEL_TYPE_OPTIONS: tuple[tuple[ReelMode, str], ...] = (
     ("lyrics", "🎵 Music Lyrics Reel"),
     ("quotes", "✍️ Quotes Reel"),
+    ("story", "📖 Comic Story (Drive)"),
 )
 
 _REEL_TYPE_TEXT_ALIASES: dict[str, ReelMode] = {
@@ -1243,6 +1244,14 @@ _REEL_TYPE_TEXT_ALIASES: dict[str, ReelMode] = {
     "text": "quotes",
     "shayari": "quotes",
     "2": "quotes",
+    "story": "story",
+    "stories": "story",
+    "comic": "story",
+    "comics": "story",
+    "comic story": "story",
+    "comic stories": "story",
+    "series": "story",
+    "3": "story",
 }
 
 _LYRICS_CATEGORY_OPTIONS: tuple[tuple[str, str, str], ...] = (
@@ -1307,14 +1316,19 @@ def request_telegram_reel_type_selection(
         if language is not None
         else ""
     )
-    default_lbl = "Music Lyrics Reel" if default_type == "lyrics" else "Quotes Reel"
+    default_lbl = (
+        "Comic Story (Drive)"
+        if default_type == "story"
+        else ("Music Lyrics Reel" if default_type == "lyrics" else "Quotes Reel")
+    )
 
     msg_text = (
         f"🎬 [{settings.account_key.upper()}{lang_tag}] What type of Reel do you want to create?\n\n"
-        f"Tap a button or reply 'lyrics' / 'quotes' within {wait_label} (defaults to {default_lbl})."
+        f"Tap a button or reply 'lyrics' / 'quotes' / 'story' within {wait_label} (defaults to {default_lbl})."
     )
     keyboard = [
-        [{"text": label, "callback_data": f"rtype:{pick_id}:{key}"} for key, label in _REEL_TYPE_OPTIONS],
+        [{"text": label, "callback_data": f"rtype:{pick_id}:{key}"} for key, label in _REEL_TYPE_OPTIONS[:2]],
+        [{"text": label, "callback_data": f"rtype:{pick_id}:{key}"} for key, label in _REEL_TYPE_OPTIONS[2:]],
         [{"text": "❌ Cancel", "callback_data": f"rtypecancel:{pick_id}"}],
     ]
     label_by_key = {key: label for key, label in _REEL_TYPE_OPTIONS}
@@ -1399,7 +1413,7 @@ def request_telegram_reel_type_selection(
                     if data.startswith(f"rtype:{pick_id}:"):
                         key = data.split(":")[-1]
                         if key in label_by_key:
-                            chosen_type: ReelMode = "lyrics" if key == "lyrics" else "quotes"
+                            chosen_type: ReelMode = key  # type: ignore[assignment]
                             clean_lbl = label_by_key[key]
                             try:
                                 client.post(

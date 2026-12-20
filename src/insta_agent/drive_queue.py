@@ -27,6 +27,7 @@ logger = logging.getLogger(__name__)
 
 DRIVE_ROOT_FOLDER_ID = "170B7SvELQWyOPqIO0Wwqc3ZNbxfRbj6S"
 ARCHIVE_FOLDER_KEYWORDS = ("archive", "landscape archive", "ready to delete", "to delete", "trash")
+COMIC_STORY_KEYWORDS = ("comic stories", "comic story", "stories")
 
 # (display_name, known_folder_id, is_ground_vehicle)
 KNOWN_DRIVE_CATEGORIES: tuple[tuple[str, str, bool], ...] = (
@@ -210,15 +211,21 @@ def list_drive_children(settings: Settings, folder_id: str) -> list[DriveItem]:
     return _parse_gdrive_ls_output(proc.stdout)
 
 
-def list_drive_categories(settings: Settings) -> list[DriveItem]:
-    """Return category folders under `AI Reel Agent Content`, falling back to known IDs on transient failure."""
+def list_drive_categories(
+    settings: Settings,
+    *,
+    include_stories: bool = False,
+) -> list[DriveItem]:
+    """Return category folders under `AI Reel Agent Content` (excludes Comic Stories from `edit`!)."""
     root_id = settings.drive_root_folder_id.strip() or DRIVE_ROOT_FOLDER_ID
     try:
         children = list_drive_children(settings, root_id)
         folders = [
             c
             for c in children
-            if c.is_folder and not any(k in c.name.lower() for k in ARCHIVE_FOLDER_KEYWORDS)
+            if c.is_folder
+            and not any(k in c.name.lower() for k in ARCHIVE_FOLDER_KEYWORDS)
+            and (include_stories or not any(k in c.name.lower() for k in COMIC_STORY_KEYWORDS))
         ]
         if folders:
             return sorted(folders, key=lambda x: x.name.lower())
@@ -228,6 +235,71 @@ def list_drive_categories(settings: Settings) -> list[DriveItem]:
         DriveItem(id=fid, name=name, is_folder=True, mime_type="application/vnd.google-apps.folder")
         for name, fid, _ in KNOWN_DRIVE_CATEGORIES
     ]
+
+
+COMIC_STORIES_ROOT_ID = "1TYxMYCHIDljswPfGRfkbPZszJpIIlJoT"
+
+
+def find_comic_stories_root_id(settings: Settings) -> str:
+    """Locate the `Comic Stories` folder ID under `AI Reel Agent Content`."""
+    try:
+        for c in list_drive_children(settings, settings.drive_root_folder_id.strip() or DRIVE_ROOT_FOLDER_ID):
+            if c.is_folder and any(k in c.name.lower() for k in COMIC_STORY_KEYWORDS):
+                return c.id
+    except Exception:
+        pass
+    return COMIC_STORIES_ROOT_ID
+
+
+def list_comic_story_buckets(settings: Settings) -> list[DriveItem]:
+    """Return buckets inside `Comic Stories` (`Series (Multi-Part)`, `Standalone (1-Part)`)."""
+    root_id = find_comic_stories_root_id(settings)
+    items = list_drive_children(settings, root_id)
+    return sorted([c for c in items if c.is_folder], key=lambda x: x.name.lower())
+
+
+def download_comic_story_part_dir(
+    settings: Settings,
+    folder_id: str,
+    dest_dir: Path,
+) -> Path:
+    """Download ALL scene PNGs, WAV voiceover, Google Docs scripts, and `integration_edit_script.json`."""
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    children = list_drive_children(settings, folder_id)
+    if settings.has_drive_api:
+        token = _get_drive_access_token(settings)
+        headers = {"Authorization": f"Bearer {token}"}
+        with httpx.Client(timeout=120.0, follow_redirects=True) as client:
+            for item in children:
+                if item.is_folder:
+                    continue
+                if item.mime_type == "application/vnd.google-apps.document":
+                    out_p = dest_dir / f"{item.name}.txt"
+                    resp = client.get(
+                        f"{DRIVE_API_BASE}/files/{item.id}/export",
+                        headers=headers,
+                        params={"mimeType": "text/plain"},
+                    )
+                else:
+                    out_p = dest_dir / item.name
+                    resp = client.get(
+                        f"{DRIVE_API_BASE}/files/{item.id}",
+                        headers=headers,
+                        params={"alt": "media"},
+                    )
+                resp.raise_for_status()
+                out_p.write_bytes(resp.content)
+        return dest_dir
+
+    # Local `gdrive` CLI fallback
+    for item in children:
+        if item.is_folder:
+            continue
+        if item.mime_type == "application/vnd.google-apps.document":
+            continue
+        out_p = dest_dir / item.name
+        _run_gdrive_cli(["readonly", "download", item.id, "-o", str(out_p)])
+    return dest_dir
 
 
 def list_drive_subfolders(settings: Settings, category_folder_id: str) -> list[DriveItem]:

@@ -49,6 +49,7 @@ from insta_agent.notifier import (
     request_telegram_bg_count_selection,
     request_telegram_bg_type_selection,
     request_telegram_category_selection,
+    request_telegram_creative_choice,
     request_telegram_duration_selection,
     request_telegram_language_selection,
     request_telegram_lyrics_category_selection,
@@ -308,6 +309,184 @@ def _build_lyrics_seed_candidate(
     return candidate, critic_score
 
 
+def _run_comic_story_from_drive_flow(
+    settings: Settings,
+    db: Database,
+    *,
+    dry_run: bool,
+    use_trial: bool,
+    timeout_sec: int,
+    mock: bool,
+) -> dict[str, object]:
+    """Interactive `reel` -> `📖 Comic Story (Drive)` flow: pick Series/Standalone -> story -> part(s) -> render -> deliver/upload."""
+    from insta_agent.comic_story import render_comic_story_part
+    from insta_agent.drive_queue import (
+        download_comic_story_part_dir,
+        is_drive_available,
+        list_comic_story_buckets,
+        list_drive_children,
+        pick_next_unedited_folder,
+    )
+
+    drive_ok, drive_err = is_drive_available(settings)
+    if not drive_ok:
+        msg = f"⚠️ Google Drive isn't available right now ({drive_err})."
+        if settings.has_telegram and not mock:
+            send_telegram_message(settings, msg)
+        return {"status": "NO_MEDIA", "cancelled": False, "error": msg}
+
+    edited_ids = db.get_edited_drive_folder_ids()
+    buckets = list_comic_story_buckets(settings)
+    if not buckets:
+        msg = "📂 No folders found inside 'Comic Stories' yet."
+        if settings.has_telegram and not mock:
+            send_telegram_message(settings, msg)
+        return {"status": "NO_MEDIA", "cancelled": False, "error": msg}
+
+    # Step 1: Pick Series (Multi-Part) vs Standalone (1-Part)
+    b_act, b_val = request_telegram_creative_choice(
+        settings,
+        question="📖 Which Comic Story type?",
+        options=[f"📁 {b.name}" for b in buckets],
+        default_index=0,
+        timeout_sec=timeout_sec,
+    )
+    if b_act == "cancel":
+        return _cancelled_result(settings, settings.account_key, "story_bucket")
+    bucket = buckets[b_val] if (b_act in {"pick", "timeout"} and isinstance(b_val, int) and 0 <= b_val < len(buckets)) else buckets[0]
+
+    # Step 2: Pick Story / Series folder inside bucket
+    story_folders = sorted([x for x in list_drive_children(settings, bucket.id) if x.is_folder], key=lambda x: x.name.lower())
+    if not story_folders:
+        msg = f"📂 No stories inside '{bucket.name}' yet."
+        if settings.has_telegram and not mock:
+            send_telegram_message(settings, msg)
+        return {"status": "NO_MEDIA", "cancelled": False, "error": msg}
+
+    auto_story = pick_next_unedited_folder(story_folders, edited_ids) or story_folders[0]
+    s_opts = [f"🎲 Next Unedited: {auto_story.name}"] + [
+        (f"✅ {sf.name}" if sf.id in edited_ids else f"📖 {sf.name}")
+        for sf in story_folders[:12]
+    ]
+    s_act, s_val = request_telegram_creative_choice(
+        settings,
+        question=f"Pick a story inside '{bucket.name}' (✅ = already rendered):",
+        options=s_opts,
+        default_index=0,
+        timeout_sec=timeout_sec,
+    )
+    if s_act == "cancel":
+        return _cancelled_result(settings, settings.account_key, "story_select")
+    if s_act in {"pick", "timeout"} and isinstance(s_val, int) and 1 <= s_val <= len(story_folders[:12]):
+        chosen_story = story_folders[s_val - 1]
+    else:
+        chosen_story = auto_story
+
+    # Step 3: Check if this story contains Part subfolders (multi-part) or direct media (standalone)
+    sub_items = list_drive_children(settings, chosen_story.id)
+    part_dirs = sorted([x for x in sub_items if x.is_folder], key=lambda x: x.name.lower())
+    targets_to_render: list[tuple[str, str]] = []  # (folder_id, label)
+
+    if part_dirs:
+        unedited_parts = [p for p in part_dirs if p.id not in edited_ids]
+        next_part = unedited_parts[0] if unedited_parts else part_dirs[0]
+        p_opts = [f"🎲 Next Unedited: {next_part.name}"] + [
+            (f"✅ {pd.name}" if pd.id in edited_ids else f"🎬 {pd.name}")
+            for pd in part_dirs[:10]
+        ]
+        if len(unedited_parts) > 1:
+            p_opts.append(f"🚀 Render All Unedited ({len(unedited_parts)} parts)")
+        p_act, p_val = request_telegram_creative_choice(
+            settings,
+            question=f"'{chosen_story.name}' — pick which part to render:",
+            options=p_opts,
+            default_index=0,
+            timeout_sec=timeout_sec,
+        )
+        if p_act == "cancel":
+            return _cancelled_result(settings, settings.account_key, "story_part")
+        if p_act in {"pick", "timeout"} and isinstance(p_val, int):
+            if p_val == 0:
+                targets_to_render = [(next_part.id, f"{chosen_story.name} - {next_part.name}")]
+            elif 1 <= p_val <= len(part_dirs[:10]):
+                pd_sel = part_dirs[p_val - 1]
+                targets_to_render = [(pd_sel.id, f"{chosen_story.name} - {pd_sel.name}")]
+            elif len(unedited_parts) > 1 and p_val == len(p_opts) - 1:
+                targets_to_render = [(pd_u.id, f"{chosen_story.name} - {pd_u.name}") for pd_u in unedited_parts]
+        if not targets_to_render:
+            targets_to_render = [(next_part.id, f"{chosen_story.name} - {next_part.name}")]
+    else:
+        targets_to_render = [(chosen_story.id, chosen_story.name)]
+
+    rendered_results: list[dict[str, object]] = []
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    base_dir = settings.output_dir / f"comic_reel_{stamp}"
+
+    for f_id, label in targets_to_render:
+        safe_lbl = "".join(c if c.isalnum() or c in ("-", "_") else "_" for c in label).strip("_") or f_id
+        part_src = base_dir / f"{safe_lbl}_src"
+        part_work = base_dir / f"{safe_lbl}_work"
+        out_mp4 = base_dir / f"{safe_lbl}.mp4"
+        if settings.has_telegram and not mock:
+            send_telegram_message(
+                settings,
+                f"☁️ Downloading '{label}' from Drive & syncing audio word-by-word (auto punch-in cuts enabled)...",
+            )
+        download_comic_story_part_dir(settings, f_id, part_src)
+        res = render_comic_story_part(
+            settings,
+            part_dir=part_src,
+            output_mp4=out_mp4,
+            work_dir=part_work,
+            fps=30,
+            sync_subtitles=True,
+        )
+        res["story_label"] = label
+        res["drive_folder_id"] = f_id
+        try:
+            db.record_drive_edit(
+                folder_id=f_id,
+                folder_name=label,
+                category_name="Comic Stories",
+                edit_style="comic_story",
+                destination=("telegram" if dry_run else "instagram"),
+                music_title="",
+                video_path=str(out_mp4),
+            )
+        except Exception as exc_db:
+            logger.warning("Failed to record comic story history: %s", exc_db)
+
+        if not dry_run and settings.has_meta and settings.has_r2 and not mock:
+            from insta_agent.upload_reel import run_upload_reel_pipeline
+
+            up_res = run_upload_reel_pipeline(
+                settings,
+                db,
+                video_path=out_mp4,
+                user_note=f"Hindi Sci-Fi Comic Story Reel: {label}",
+                interactive_telegram=True,
+                is_trial=use_trial,
+                dry_run=False,
+                mock=False,
+            )
+            res["ig_upload_result"] = up_res
+        elif settings.has_telegram and not mock:
+            tg_cap = (
+                f"📖 [COMIC STORY · {label}]\n"
+                f"{res['duration_sec']}s · {res.get('word_cues_count', 0)} word-synced cues · {res['scenes_count']} dynamic shots"
+            )
+            res["telegram_delivered"] = send_telegram_video(settings, out_mp4, caption=tg_cap)
+        rendered_results.append(res)
+
+    return {
+        "status": "DRY_RUN" if dry_run else "PUBLISHED",
+        "reel_type": "story",
+        "count": len(rendered_results),
+        "stories": rendered_results,
+        "video_path": rendered_results[-1]["video_path"] if rendered_results else "",
+    }
+
+
 def run_reel_pipeline(
     settings: Settings,
     db: Database,
@@ -428,6 +607,15 @@ def run_reel_pipeline(
                 if _rt_act == "cancel":
                     return _cancelled_result(settings, language, "reel_type")
                 _note_picker_action(_rt_act)
+                if picked_type == "story":
+                    return _run_comic_story_from_drive_flow(
+                        settings,
+                        db,
+                        dry_run=dry_run,
+                        use_trial=use_trial,
+                        timeout_sec=cat_timeout,
+                        mock=mock,
+                    )
                 if picked_type == "lyrics":
                     is_lyrics_mode = True
                     selected_pillar = "lyrics"

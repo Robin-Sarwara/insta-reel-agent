@@ -908,6 +908,61 @@ def _composite_strip(frame_bgr: np.ndarray, strip_bgra: np.ndarray, y_top: int) 
 # ---------------------------------------------------------------------------
 
 
+def expand_long_scenes_with_subcuts(
+    timeline: Sequence[dict[str, Any]],
+    *,
+    max_scene_sec: float = 6.8,
+) -> list[dict[str, Any]]:
+    """Split long comic scenes (> `max_scene_sec`) into dynamic wide -> medium -> detail punch-in sub-cuts!
+
+    Keeps the exact same artwork & audio duration while changing framing every ~3.5-5.5s so 1-2 min
+    stories feel crisp and cinematic with zero static drag (skips endcards automatically).
+    """
+    sub_camera_cycle: tuple[dict[str, Any], ...] = (
+        {"type": "slow_zoom_in", "scale_start": 1.00, "scale_end": 1.09, "easing": "ease_in_out"},
+        {"type": "dramatic_push_in_on_face", "scale_start": 1.18, "scale_end": 1.26, "easing": "ease_out"},
+        {"type": "pan_right", "scale_start": 1.14, "scale_end": 1.20, "easing": "ease_in_out"},
+        {"type": "slow_zoom_out", "scale_start": 1.22, "scale_end": 1.06, "easing": "ease_in_out"},
+        {"type": "pan_left", "scale_start": 1.15, "scale_end": 1.22, "easing": "ease_in_out"},
+    )
+    expanded: list[dict[str, Any]] = []
+    for sc in timeline:
+        t0 = float(sc["start_sec"])
+        t1 = float(sc["end_sec"])
+        dur_s = max(0.0, t1 - t0)
+        img_low = str(sc.get("image_file") or "").lower()
+        if dur_s <= max_scene_sec or "endcard" in img_low:
+            expanded.append(dict(sc))
+            continue
+
+        n_cuts = max(2, int(math.ceil(dur_s / 5.2)))
+        cut_dur = dur_s / float(n_cuts)
+        sfx_all = list(sc.get("sfx_cues") or [])
+        for ci in range(n_cuts):
+            st = round(t0 + ci * cut_dur, 3)
+            en = round(t1 if ci == n_cuts - 1 else (t0 + (ci + 1) * cut_dur), 3)
+            sub_sc = dict(sc)
+            sub_sc["start_sec"] = st
+            sub_sc["end_sec"] = en
+            sub_sc["duration_sec"] = round(en - st, 3)
+            sub_sc["is_subcut"] = ci > 0
+            # Keep original camera move on opening beat, then cycle punch-in / pan sub-cuts!
+            if ci > 0:
+                sub_sc["camera_motion"] = dict(sub_camera_cycle[ci % len(sub_camera_cycle)])
+                sub_sc["transition_in"] = "hard_cut" if ci % 2 == 1 else "cross_dissolve"
+                sub_sc["transition_duration_sec"] = 0.14 if ci % 2 == 1 else 0.24
+            if ci < n_cuts - 1:
+                sub_sc["transition_out"] = "hard_cut"
+            # Preserve SFX cues only inside the sub-cut holding their timestamp (no duplicate booms!)
+            sub_sc["sfx_cues"] = [
+                c
+                for c in sfx_all
+                if (st - 0.01) <= float(c.get("time_sec", t0)) < (en + (0.05 if ci == n_cuts - 1 else -0.01))
+            ]
+            expanded.append(sub_sc)
+    return expanded
+
+
 def render_comic_story_part(
     settings: Settings,
     *,
@@ -1003,7 +1058,7 @@ def render_comic_story_part(
                 len(aligned_sub_entries),
             )
 
-    # 2. Build synced voiceover + suspense BGM + exact millisecond SFX cues!
+    # 2. Build synced voiceover + suspense BGM + exact millisecond SFX cues (before sub-cutting so SFX stay exact!)
     mixed_audio = build_story_audio_mix(
         ffmpeg_exe,
         voiceover_path=vo_file,
@@ -1014,13 +1069,21 @@ def render_comic_story_part(
         bgm_volume_db=bgm_db,
     )
 
-    # 3. Preload supersampled 9:16 scene images
+    # 2B. Auto punch-in sub-cuts on long scenes (> 6.8s) so 1-2 min stories change framing every ~4-5s!
+    timeline = expand_long_scenes_with_subcuts(timeline, max_scene_sec=6.8)
+    logger.info("Comic Story visual shot count after auto sub-cuts: %d shots", len(timeline))
+
+    # 3. Preload unique supersampled 9:16 scene images (fast cache when sub-cuts share the same panel!)
+    img_cache: dict[str, np.ndarray] = {}
     scene_hi: list[np.ndarray] = []
     for sc in timeline:
-        img_p = part_dir / str(sc["image_file"])
-        if not img_p.exists():
-            raise FileNotFoundError(f"Missing scene image: {img_p}")
-        scene_hi.append(_load_supersampled_bgr(img_p, mult=1.28))
+        fname = str(sc["image_file"])
+        if fname not in img_cache:
+            img_p = part_dir / fname
+            if not img_p.exists():
+                raise FileNotFoundError(f"Missing scene image: {img_p}")
+            img_cache[fname] = _load_supersampled_bgr(img_p, mult=1.28)
+        scene_hi.append(img_cache[fname])
 
     # 4. Prepare crisp subtitle font & fallback entries if real sync was disabled/offline
     font_path = settings.assets_dir / "fonts" / "Poppins-SemiBold.ttf"
