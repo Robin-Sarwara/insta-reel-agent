@@ -1,0 +1,267 @@
+"""Honest QC validator: universal media checks + per-skill checklists."""
+
+from __future__ import annotations
+
+import re
+import subprocess
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import cv2
+import numpy as np
+
+from insta_agent.config import Settings, resolve_ffmpeg_exe
+from insta_agent.editing_skills.planner import EditingSkillPlan
+
+# Instagram Reels safe zones on a 1080x1920 canvas (~10% sides, above bottom UI)
+SAFE_X_MIN = 100
+SAFE_X_MAX = 980
+SAFE_Y_MIN = 180
+SAFE_Y_MAX = 1560
+
+
+@dataclass(frozen=True)
+class ValidationCheck:
+    name: str
+    passed: bool
+    detail: str
+
+
+@dataclass
+class ValidationReport:
+    passed: bool
+    checks: list[ValidationCheck] = field(default_factory=list)
+    repair_hints: list[str] = field(default_factory=list)
+
+
+def _probe_video(ffmpeg_exe: str, video_path: Path) -> dict[str, Any]:
+    proc = subprocess.run([ffmpeg_exe, "-i", str(video_path)], capture_output=True, text=True, check=False)
+    stderr = proc.stderr or ""
+    width, height = 0, 0
+    has_audio = False
+    dur = 0.0
+    vm = re.search(r"Stream\s+#\d+:\d+.*?Video:.*?\b(\d{2,5})x(\d{2,5})\b", stderr)
+    if vm:
+        width, height = int(vm.group(1)), int(vm.group(2))
+    if re.search(r"Stream\s+#\d+:\d+.*?Audio:", stderr):
+        has_audio = True
+    dm = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", stderr)
+    if dm:
+        dur = int(dm.group(1)) * 3600 + int(dm.group(2)) * 60 + float(dm.group(3))
+    return {"width": width, "height": height, "has_audio": has_audio, "duration_sec": dur}
+
+
+def _detect_volume(ffmpeg_exe: str, video_path: Path) -> tuple[float | None, float | None]:
+    proc = subprocess.run(
+        [ffmpeg_exe, "-i", str(video_path), "-af", "volumedetect", "-vn", "-sn", "-dn", "-f", "null", "-"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    stderr = proc.stderr or ""
+    mean_m = re.search(r"mean_volume:\s*([-\d.]+)\s*dB", stderr)
+    max_m = re.search(r"max_volume:\s*([-\d.]+)\s*dB", stderr)
+    mean_db = float(mean_m.group(1)) if mean_m else None
+    max_db = float(max_m.group(1)) if max_m else None
+    return mean_db, max_db
+
+
+def _detect_black_segments(ffmpeg_exe: str, video_path: Path) -> list[str]:
+    proc = subprocess.run(
+        [
+            ffmpeg_exe,
+            "-i",
+            str(video_path),
+            "-vf",
+            "blackdetect=d=0.5:pix_th=0.10",
+            "-an",
+            "-f",
+            "null",
+            "-",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    stderr = proc.stderr or ""
+    return re.findall(r"black_start:[\d.]+\s+black_end:[\d.]+\s+black_duration:[\d.]+", stderr)
+
+
+def _sample_brightness_ok(video_path: Path) -> tuple[bool, list[float]]:
+    cap = cv2.VideoCapture(str(video_path))
+    if not cap.isOpened():
+        return False, []
+    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+    vals: list[float] = []
+    try:
+        for frac in (0.10, 0.30, 0.50, 0.70, 0.90):
+            idx = max(0, min(max(0, total - 1), int(round(total * frac)))) if total > 0 else 0
+            cap.set(cv2.CAP_PROP_POS_FRAMES, idx)
+            ok, frame = cap.read()
+            if not ok or frame is None:
+                continue
+            vals.append(round(float(np.mean(frame)), 2))
+    finally:
+        cap.release()
+    if not vals:
+        return False, []
+    return all(v > 12.0 for v in vals), vals
+
+
+def _check_bboxes_safe(bboxes: Any) -> tuple[bool, str]:
+    if not isinstance(bboxes, list) or not bboxes:
+        return False, "No bounding boxes recorded."
+    for i, bb in enumerate(bboxes):
+        if not isinstance(bb, (list, tuple)) or len(bb) != 4:
+            return False, f"Malformed bbox at index {i}: {bb!r}"
+        x0, y0, x1, y1 = [float(v) for v in bb]
+        if x0 < SAFE_X_MIN or x1 > SAFE_X_MAX or y0 < SAFE_Y_MIN or y1 > SAFE_Y_MAX:
+            return (
+                False,
+                f"Bbox {i} ({x0:.0f},{y0:.0f},{x1:.0f},{y1:.0f}) outside safe zone "
+                f"[{SAFE_X_MIN},{SAFE_Y_MIN},{SAFE_X_MAX},{SAFE_Y_MAX}]",
+            )
+    return True, f"{len(bboxes)} bbox(es) inside IG safe zone."
+
+
+def validate_edit_output(
+    settings: Settings,
+    video_path: Path,
+    *,
+    plan: EditingSkillPlan,
+    step_metadata: dict[str, dict[str, Any]],
+    input_video: Path | None = None,
+) -> ValidationReport:
+    """Run universal Reel QC checks plus per-skill checklists. Never fakes a pass."""
+    checks: list[ValidationCheck] = []
+    hints: list[str] = []
+
+    if not video_path.exists() or video_path.stat().st_size <= 10_000:
+        size = video_path.stat().st_size if video_path.exists() else 0
+        checks.append(ValidationCheck("file_exists", False, f"Missing or tiny output MP4 ({size} bytes)."))
+        return ValidationReport(passed=False, checks=checks, repair_hints=["reencode_base"])
+
+    checks.append(ValidationCheck("file_exists", True, f"{video_path.stat().st_size / (1024 * 1024):.2f} MB"))
+
+    ffmpeg_exe = resolve_ffmpeg_exe(settings)
+    info = _probe_video(ffmpeg_exe, video_path)
+    w, h, dur, has_audio = int(info["width"]), int(info["height"]), float(info["duration_sec"]), bool(info["has_audio"])
+
+    res_ok = (w == 1080 and h == 1920)
+    checks.append(ValidationCheck("resolution_aspect", res_ok, f"{w}x{h} (expected 1080x1920 9:16)"))
+    if not res_ok:
+        hints.append("fix_resolution")
+
+    dur_ok = 3.0 <= dur <= 90.0
+    checks.append(ValidationCheck("duration", dur_ok, f"{dur:.2f}s (target ~{plan.target_duration_sec:.1f}s)"))
+    if not dur_ok:
+        hints.append("fix_duration")
+
+    if not has_audio:
+        checks.append(ValidationCheck("audio_present", False, "No audio stream present."))
+        hints.append("fix_audio_loudnorm")
+    else:
+        mean_db, max_db = _detect_volume(ffmpeg_exe, video_path)
+        aud_ok = mean_db is not None and max_db is not None and mean_db > -55.0 and max_db > -45.0
+        checks.append(
+            ValidationCheck(
+                "audio_present",
+                aud_ok,
+                f"mean={mean_db} dB, max={max_db} dB",
+            )
+        )
+        if not aud_ok:
+            hints.append("fix_audio_loudnorm")
+
+    black_segs = _detect_black_segments(ffmpeg_exe, video_path)
+    bright_ok, sample_vals = _sample_brightness_ok(video_path)
+    no_black_ok = (len(black_segs) == 0) and bright_ok
+    checks.append(
+        ValidationCheck(
+            "no_black_frames",
+            no_black_ok,
+            f"black_segments={len(black_segs)}, sample_luma={sample_vals}",
+        )
+    )
+    if not no_black_ok:
+        hints.append("fix_black_frames")
+
+    # Universal safe-zone audit across any step emitting text/caption bboxes
+    all_bboxes: list[Any] = []
+    for meta in step_metadata.values():
+        for key in ("text_bboxes", "caption_bboxes"):
+            b = meta.get(key)
+            if isinstance(b, list):
+                all_bboxes.extend(b)
+    if all_bboxes:
+        sz_ok, sz_detail = _check_bboxes_safe(all_bboxes)
+        checks.append(ValidationCheck("safe_zones", sz_ok, sz_detail))
+        if not sz_ok:
+            hints.append("fix_safe_zones")
+    else:
+        checks.append(ValidationCheck("safe_zones", True, "No text/caption overlays in this edit."))
+
+    # Per-skill checklist verification
+    for st in plan.steps:
+        slug = st.skill_slug
+        meta = step_metadata.get(slug) or {}
+        if slug == "beat-sync-montage":
+            cuts = int(meta.get("beat_cuts_count") or 0)
+            ok = cuts >= 4
+            checks.append(ValidationCheck("skill:beat-sync-montage", ok, f"beat_cuts_count={cuts} (need >=4)"))
+        elif slug == "masking-feathered-reveals":
+            fp = float(meta.get("feather_px") or 0.0)
+            rf = int(meta.get("reveal_frames") or 0)
+            ok = fp >= 10.0 and rf >= 10
+            checks.append(ValidationCheck("skill:masking-feathered-reveals", ok, f"feather_px={fp}, reveal_frames={rf}"))
+        elif slug == "text-animation-presets":
+            ok, det = _check_bboxes_safe(meta.get("text_bboxes"))
+            checks.append(ValidationCheck("skill:text-animation-presets", ok, det))
+            if not ok:
+                hints.append("fix_safe_zones")
+        elif slug == "speed-ramping-slow-motion":
+            min_s = float(meta.get("min_speed") if meta.get("min_speed") is not None else 1.0)
+            max_s = float(meta.get("max_speed") if meta.get("max_speed") is not None else 1.0)
+            ok = min_s < 0.7 and max_s > 1.2
+            checks.append(ValidationCheck("skill:speed-ramping-slow-motion", ok, f"min_speed={min_s:.2f}, max_speed={max_s:.2f}"))
+        elif slug == "colour-grading-glow-curves":
+            delta = float(meta.get("mean_rgb_delta") or 0.0)
+            ok = delta >= 1.5
+            checks.append(ValidationCheck("skill:colour-grading-glow-curves", ok, f"mean_rgb_delta={delta:.2f} (need >=1.5)"))
+        elif slug == "procedural-transitions":
+            tc = int(meta.get("transition_count") or 0)
+            ok = tc >= 2
+            checks.append(ValidationCheck("skill:procedural-transitions", ok, f"transition_count={tc} (need >=2)"))
+        elif slug == "word-by-word-auto-captions":
+            wc = int(meta.get("word_count") or 0)
+            bb_ok, bb_det = _check_bboxes_safe(meta.get("caption_bboxes"))
+            ok = wc >= 3 and bb_ok
+            checks.append(ValidationCheck("skill:word-by-word-auto-captions", ok, f"word_count={wc}; {bb_det}"))
+            if not bb_ok:
+                hints.append("fix_safe_zones")
+        elif slug == "final-polish-qc-pass":
+            cp_raw = str(meta.get("cover_path") or "")
+            cp = Path(cp_raw) if cp_raw else None
+            cover_ok = False
+            cover_luma = 0.0
+            if cp is not None and cp.exists():
+                img = cv2.imread(str(cp))
+                if img is not None:
+                    cover_luma = float(np.mean(img))
+                    cover_ok = cover_luma > 12.0
+            lufs = meta.get("integrated_lufs")
+            lufs_ok = lufs is not None and (-20.0 <= float(lufs) <= -10.0)
+            ok = cover_ok and lufs_ok
+            checks.append(
+                ValidationCheck(
+                    "skill:final-polish-qc-pass",
+                    ok,
+                    f"cover_ok={cover_ok} (luma={cover_luma:.1f}), integrated_lufs={lufs}",
+                )
+            )
+            if not lufs_ok:
+                hints.append("fix_audio_loudnorm")
+
+    passed = all(c.passed for c in checks)
+    return ValidationReport(passed=passed, checks=checks, repair_hints=list(dict.fromkeys(hints)))
