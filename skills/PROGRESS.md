@@ -1,0 +1,140 @@
+# Editing Skills Progress Ledger (127 Skills)
+
+Source of truth: [SKILL_INDEX.md](../editing-agent-master-pack-v3/editing-agent-master-pack-v3/SKILL_INDEX.md)
+
+- **done**: verified end-to-end render + passed validator
+- **in-progress**: currently being implemented / tested in this phase
+- **pending**: not yet started
+- **not_implemented**: explicitly deferred with reason
+
+Phase 1 Summary: `0` done · `8` in-progress · `119` pending · `0` not_implemented (total: `127`)
+
+| # | Skill | Slug | Difficulty | Implementability | Status | Notes |
+|---:|---|---|---|---|---|---|
+| 1 | CapCut timeline basics and project workflow | `capcut-timeline-basics-and-project-workflow` | Beginner | High | pending |  |
+| 2 | Keyframe animation and easing graphs | `keyframe-animation-and-easing-graphs` | Beginner | High | pending |  |
+| 3 | Beat-sync editing and rapid montage | [beat-sync-montage](editing/beat-sync-montage.md) | Beginner | High | in-progress | Phase 1 target |
+| 4 | Masking and feathered reveals | [masking-feathered-reveals](editing/masking-feathered-reveals.md) | Intermediate | High | in-progress | Phase 1 target |
+| 5 | Splice/blend modes and opacity transitions | `splice-blend-modes-and-opacity-transitions` | Beginner | High | pending |  |
+| 6 | Text animation presets | [text-animation-presets](editing/text-animation-presets.md) | Beginner | High | in-progress | Phase 1 target |
+| 7 | Video-inside-text (text as a mask) | `video-inside-text-text-as-a-mask` | Intermediate | High | pending |  |
+| 8 | Text-bar strip reveal | `text-bar-strip-reveal` | Beginner | High | pending |  |
+| 9 | Slide, zoom and photo-movement animation | `slide-zoom-and-photo-movement-animation` | Beginner | High | pending |  |
+| 10 | Movie carousel and curved panel compositions | `movie-carousel-and-curved-panel-compositions` | Intermediate | High | pending |  |
+| 11 | Cutout, background removal/replacement and stroke outlines | `cutout-background-removal-replacement-and-stroke` | Intermediate | Medium | pending |  |
+| 12 | Privacy face-blur that follows the subject | `privacy-face-blur-that-follows-the-subject` | Intermediate | Medium | pending |  |
+| 13 | Clone / dual-video effect | `clone-dual-video-effect` | Intermediate | Medium | pending |  |
+| 14 | Eye-masking composite | `eye-masking-composite` | Advanced | Medium | pending |  |
+| 15 | Chroma key (green-screen removal) | `chroma-key-green-screen-removal` | Intermediate | High | pending |  |
+| 16 | Motion blur | `motion-blur` | Beginner | High | pending |  |
+| 17 | Reverse and unlink utilities | `reverse-and-unlink-utilities` | Beginner | High | pending |  |
+| 18 | Speed ramping and smooth slow motion | [speed-ramping-slow-motion](editing/speed-ramping-slow-motion.md) | Intermediate | High | in-progress | Phase 1 target |
+| 19 | Colour grading, filters, glow and curves | [colour-grading-glow-curves](editing/colour-grading-glow-curves.md) | Intermediate | High | in-progress | Phase 1 target |
+| 20 | Export quality and AI enhancement/upscaling | `export-quality-and-ai-enhancement-upscaling` | Beginner | Medium | pending |  |
+| 21 | AI object/person replacement and generation | `ai-object-person-replacement-and-generation` | Intermediate | Medium | pending |  |
+| 22 | AI auto-editing tool workflow | `ai-auto-editing-tool-workflow` | Beginner | Medium | pending |  |
+| 23 | Lyrics and kinetic-typography edits | `lyrics-and-kinetic-typography-edits` | Intermediate | High | pending |  |
+| 24 | Depth-graph silhouette effect | `depth-graph-silhouette-effect` | Advanced | Medium | pending |  |
+| 25 | Scrolling-strip, blind and calendar-intro templates | `scrolling-strip-blind-and-calendar-intro-templat` | Intermediate | High | pending |  |
+| 26 | Procedural transition library | [procedural-transitions](editing/procedural-transitions.md) | Intermediate | High | in-progress | Phase 1 target |
+| 27 | Strobe and invert-flash editing | `strobe-and-invert-flash-editing` | Beginner | High | pending |  |
+| 28 | Pixel-stretch effect | `pixel-stretch-effect` | Intermediate | High | pending |  |
+| 29 | Light simulation: halation, light leaks and glint | `light-simulation-halation-light-leaks-and-glint` | Intermediate | High | pending |  |
+| 30 | RGB split, chromatic aberration and CRT/mosaic animation | `rgb-split-chromatic-aberration-and-crt-mosaic-an` | Intermediate | High | pending |  |
+| 31 | Focus blur, bokeh and tilt-shift | `focus-blur-bokeh-and-tilt-shift` | Intermediate | High | pending |  |
+| 32 | AI Object Mask tracking | `ai-object-mask-tracking` | Intermediate | Medium | pending |  |
+| 33 | Double-exposure silhouette | `double-exposure-silhouette` | Intermediate | Medium | pending |  |
+| 34 | Halftone pop-art and batch frame processing | `halftone-pop-art-and-batch-frame-processing` | Intermediate | High | pending |  |
+| 35 | Procedural motion graphics (Wiggle, Clone, Spacer) | `procedural-motion-graphics-wiggle-clone-spacer` | Intermediate | High | pending |  |
+| 36 | Audio design: low-pass muffle and voiceover workflow | `audio-design-low-pass-muffle-and-voiceover-workf` | Intermediate | High | pending |  |
+| 37 | Word-by-word auto captions | [word-by-word-auto-captions](editing/word-by-word-auto-captions.md) | Beginner | High | in-progress | Phase 1 target |
+| 38 | Premiere workflow system | `premiere-workflow-system` | Beginner | High | pending |  |
+| 39 | Split-screen and rounded-border layouts | `split-screen-and-rounded-border-layouts` | Beginner | High | pending |  |
+| 40 | GTA-style sliver track-matte intro | `gta-style-sliver-track-matte-intro` | Advanced | Medium | pending |  |
+| 41 | Professional colour system (LOG/LUT/scopes) | `professional-colour-system-log-lut-scopes` | Advanced | High | pending |  |
+| 42 | AI image workflows | `ai-image-workflows` | Intermediate | Medium | pending |  |
+| 43 | Two-stage LLM prompt compilation for AI video | `two-stage-llm-prompt-compilation-for-ai-video` | Medium | — | pending |  |
+| 44 | AI frame-anchored continuation & first/last-frame bridge transition | `ai-frame-anchored-continuation-first-last-frame` | Medium | Medium | pending |  |
+| 45 | Stop-motion by interval deletion (continuous take, cut the hands) | `stop-motion-by-interval-deletion-continuous-take` | Easy | — | pending |  |
+| 46 | Freeze-step reveal with hand-drawn outline | `freeze-step-reveal-with-hand-drawn-outline` | Medium | — | pending |  |
+| 47 | Marker-based alignment montage (head-X / eye-dot registration) | `marker-based-alignment-montage-head-x-eye-dot-re` | Medium | — | pending |  |
+| 48 | iPhone Spatial Scene wiggle capture with sticker-depth layering | `iphone-spatial-scene-wiggle-capture-with-sticker` | Medium | — | pending |  |
+| 49 | Lyric-pose photobooth strip (manual CapCut method + auto editor) | `lyric-pose-photobooth-strip-manual-capcut-method` | Easy | — | pending |  |
+| 50 | Activity-stamp choreographed overlay (Strava-style data graphic) | `activity-stamp-choreographed-overlay-strava-styl` | Easy | — | pending |  |
+| 51 | In-camera exposure-pull sky reveal | `in-camera-exposure-pull-sky-reveal` | Easy | — | pending |  |
+| 52 | Lens-switch zoom-out location reveal (4x to wide, in-camera) | `lens-switch-zoom-out-location-reveal-4x-to-wide` | Easy | — | pending |  |
+| 53 | Composition system: gap / diagonal / grid / H-cut / V-shape / focus point / centre | `composition-system-gap-diagonal-grid-h-cut-v-sha` | Easy | — | pending |  |
+| 54 | Alternating-scene flicker by chunk deletion | `alternating-scene-flicker-by-chunk-deletion` | Medium | — | pending |  |
+| 55 | Audio event-curve reactive generation | `audio-event-curve-reactive-generation` | Intermediate | High | pending |  |
+| 56 | Geometry-aware (context-aware) brush painting | `geometry-aware-context-aware-brush-painting` | Beginner | Low | pending |  |
+| 57 | AI reframe / aspect-ratio outpainting | `ai-reframe-aspect-ratio-outpainting` | Beginner | Medium | pending |  |
+| 58 | Generative time-of-day / reference-frame shot transformation | `generative-time-of-day-reference-frame-shot-tran` | Intermediate | Medium | pending |  |
+| 59 | Voice-guided generative sound effects (prompt + record guide) | `voice-guided-generative-sound-effects-prompt-rec` | Beginner | Medium | pending |  |
+| 60 | Transcript-based profanity censoring | `transcript-based-profanity-censoring` | Beginner | High | pending |  |
+| 61 | Automatic project-panel sorting by asset type | `automatic-project-panel-sorting-by-asset-type` | Beginner | High | pending |  |
+| 62 | Video-to-sound automatic ambience and transition SFX | `video-to-sound-automatic-ambience-and-transition` | Beginner | Medium | pending |  |
+| 63 | Music Remix to exact duration with natural ending | `music-remix-to-exact-duration-with-natural-endin` | Beginner | Medium | pending |  |
+| 64 | Clipboard image paste straight to timeline | `clipboard-image-paste-straight-to-timeline` | Beginner | High | pending |  |
+| 65 | Pose match-cut across changing locations | `pose-match-cut-across-changing-locations` | Intermediate | Medium | pending |  |
+| 66 | AI avatar pickup lines and multilingual dub | `ai-avatar-pickup-lines-and-multilingual-dub` | Intermediate | Low | pending |  |
+| 67 | Generative-fill selection strategy and preserve prompts | `generative-fill-selection-strategy-and-preserve` | Beginner | Medium | pending |  |
+| 68 | Harmonize-then-composite a person into a scene | `harmonize-then-composite-a-person-into-a-scene` | Intermediate | Medium | pending |  |
+| 69 | Camera-angle variants of a finished design for A/B testing | `camera-angle-variants-of-a-finished-design-for-a` | Beginner | Medium | pending |  |
+| 70 | Alpha effect removal of fake-PNG / solid backgrounds | `alpha-effect-removal-of-fake-png-solid-backgroun` | Beginner | High | pending |  |
+| 71 | Search-by-song music matching | `search-by-song-music-matching` | Beginner | Medium | pending |  |
+| 72 | Remote cloud filespace and camera-to-cloud team workflow | `remote-cloud-filespace-and-camera-to-cloud-team` | Intermediate | Medium | pending |  |
+| 73 | After Effects 3D camera target-layer fly-through | `after-effects-3d-camera-target-layer-fly-through` | Intermediate | Medium | pending |  |
+| 74 | Distant PA / airport speaker voice chain | `distant-pa-airport-speaker-voice-chain` | Intermediate | High | pending |  |
+| 75 | Monster / demon voice chain | `monster-demon-voice-chain` | Intermediate | High | pending |  |
+| 76 | Voice-to-voice conversion and TTS voice design | `voice-to-voice-conversion-and-tts-voice-design` | Beginner | Medium | pending |  |
+| 77 | Liquid-glass UI/title look | `liquid-glass-ui-title-look` | Intermediate | High | pending |  |
+| 78 | AI thumbnail sketch-to-designer handoff | `ai-thumbnail-sketch-to-designer-handoff` | Beginner | Medium | pending |  |
+| 79 | Kishotenketsu four-part story structure | `kishotenketsu-four-part-story-structure` | Beginner | High | pending |  |
+| 80 | Kuleshov-effect juxtaposition editing | `kuleshov-effect-juxtaposition-editing` | Intermediate | Medium | pending |  |
+| 81 | Emotion-led hook + five-person clarity test | `emotion-led-hook-five-person-clarity-test` | Beginner | High | pending |  |
+| 82 | BENS hook formula (Big, Easy, New, Safe) | `bens-hook-formula-big-easy-new-safe` | Beginner | High | pending |  |
+| 83 | Scriptwriting system: structure, one-line spacing, readability, rest | `scriptwriting-system-structure-one-line-spacing` | Beginner | High | pending |  |
+| 84 | Storyboarding and shot-list previsualisation | `storyboarding-and-shot-list-previsualisation` | Beginner | High | pending |  |
+| 85 | Topic-Concept-Idea diagnostic | `topic-concept-idea-diagnostic` | Beginner | High | pending |  |
+| 86 | Idea-generation research system | `idea-generation-research-system` | Beginner | Medium | pending |  |
+| 87 | Logline: Problem-Intention-Obstacle-Solution | `logline-problem-intention-obstacle-solution` | Intermediate | High | pending |  |
+| 88 | Dual-story braid (personal + process) | `dual-story-braid-personal-process` | Intermediate | Medium | pending |  |
+| 89 | Music restructuring: duplicate section + riser to hit the hook | `music-restructuring-duplicate-section-riser-to-h` | Intermediate | High | pending |  |
+| 90 | Automatic silence/pause removal (DaVinci, CapCut, Premiere) | `automatic-silence-pause-removal-davinci-capcut-p` | Beginner | High | pending |  |
+| 91 | Background-noise removal and voice isolation (Premiere, DaVinci, CapCut) | `background-noise-removal-and-voice-isolation-pre` | Beginner | Medium | pending |  |
+| 92 | Phrase-search movie/TV clip sourcing (PlayPhrase.me) | `phrase-search-movie-tv-clip-sourcing-playphrase` | Beginner | Medium | pending |  |
+| 93 | Trending-audio and SFX resource workflow | `trending-audio-and-sfx-resource-workflow` | Beginner | Medium | pending |  |
+| 94 | Phone as monitor, QC screen, and teleprompter | `phone-as-monitor-qc-screen-and-teleprompter` | Beginner | Low | pending |  |
+| 95 | Reference mashup: steal one element from many, add twist | `reference-mashup-steal-one-element-from-many-add` | Intermediate | Medium | pending |  |
+| 96 | Top-down lighting build for small studio | `top-down-lighting-build-for-small-studio` | Intermediate | Low | pending |  |
+| 97 | Infinite-echo motion trail | `infinite-echo-motion-trail` | Easy | High | pending |  |
+| 98 | Localized detail isolation & enhancement (logo / wheel) | `localized-detail-isolation-enhancement-logo-whee` | Medium | High | pending |  |
+| 99 | Puzzle / shatter / broken-glass transition | `puzzle-shatter-broken-glass-transition` | Easy | Medium | pending |  |
+| 100 | Boomerang seamless loop | `boomerang-seamless-loop` | Easy | High | pending |  |
+| 101 | Scan / outline tracing (body lining, flood scan, holoscan) | `scan-outline-tracing-body-lining-flood-scan-holo` | Easy | High | pending |  |
+| 102 | Particle / environment VFX overlays | `particle-environment-vfx-overlays` | Easy | High | pending |  |
+| 103 | Masked-region animation: wheel spin & colour-wheel hue cycle | `masked-region-animation-wheel-spin-colour-wheel` | Medium | High | pending |  |
+| 104 | Invisible / liquid-refraction subject | `invisible-liquid-refraction-subject` | Easy | Medium | pending |  |
+| 105 | Bake-and-reimport effected layer + mask/chroma composite | `bake-and-reimport-effected-layer-mask-chroma-com` | Medium | High | pending |  |
+| 106 | SFX spotting & sync for transitions/VFX | `sfx-spotting-sync-for-transitions-vfx` | Easy | High | pending |  |
+| 107 | Annular rolling text orbit around a foreground object | `annular-rolling-text-orbit-around-a-foreground-o` | Beginner–Intermediate | High | pending |  |
+| 108 | Player 3 pseudo-3D tilt for flat overlays | `player-3-pseudo-3d-tilt-for-flat-overlays` | Beginner | Medium | pending |  |
+| 109 | Template pre-conditioning: pre-crop and pre-trim before applying a trending template | `template-pre-conditioning-pre-crop-and-pre-trim` | Beginner | High | pending |  |
+| 110 | Metadata unlock for Instagram 360-degree Story spin | `metadata-unlock-for-instagram-360-degree-story-s` | Beginner | Low | pending |  |
+| 111 | Hand-drawn Order-In stroke as a video matte | `hand-drawn-order-in-stroke-as-a-video-matte` | Intermediate | High | pending |  |
+| 112 | Circular-mask tunnel zoom through a wheel/object aperture loop | `circular-mask-tunnel-zoom-through-a-wheel-object` | Intermediate | High | pending |  |
+| 113 | Replace-media slot cloning for photo montages | `replace-media-slot-cloning-for-photo-montages` | Beginner–Intermediate | High | pending |  |
+| 114 | Forced-perspective illusion staging and breakdown | `forced-perspective-illusion-staging-and-breakdow` | Intermediate | Medium | pending |  |
+| 115 | Camera/body tracking anchored overlay | `camera-body-tracking-anchored-overlay` | Intermediate | Medium | pending |  |
+| 116 | Pinch-zoom gesture text reveal | `pinch-zoom-gesture-text-reveal` | Beginner–Intermediate | High | pending |  |
+| 117 | AI motion / performance transfer | `ai-motion-performance-transfer` | Intermediate | Medium | pending |  |
+| 118 | Action-sequence freeze composite | `action-sequence-freeze-composite` | Intermediate | Medium | pending |  |
+| 119 | Gesture-matched transition system | `gesture-matched-transition-system` | Intermediate | High | pending |  |
+| 120 | Template-code distribution workflow | `template-code-distribution-workflow` | Beginner | High | pending |  |
+| 121 | Impact shake and trend-rhythm editing | `impact-shake-and-trend-rhythm-editing` | Beginner | High | pending |  |
+| 122 | Motion Sketch recorded-path animation | `motion-sketch-recorded-path-animation` | Intermediate | Medium | pending |  |
+| 123 | DaVinci Resolve node-tree colour pipeline | `davinci-resolve-node-tree-colour-pipeline` | Intermediate–Advanced | Medium | pending |  |
+| 124 | Hand-tracked projectile / web VFX composite | `hand-tracked-projectile-web-vfx-composite` | Advanced | Medium | pending |  |
+| 125 | Seamless loop engineering | `seamless-loop-engineering` | Intermediate | High | pending |  |
+| 126 | Final polish and QC pass | [final-polish-qc-pass](editing/final-polish-qc-pass.md) | Beginner | High | in-progress | Phase 1 target |
+| 127 | Viral tutorial packaging system | `viral-tutorial-packaging-system` | Beginner–Intermediate | High | pending |  |
