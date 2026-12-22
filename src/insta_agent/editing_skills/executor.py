@@ -9,7 +9,10 @@ import subprocess
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
+
+import cv2
+import numpy as np
 
 from insta_agent.config import Settings, resolve_ffmpeg_exe
 from insta_agent.editing_skills.planner import EditingSkillPlan, PlanResult
@@ -36,6 +39,145 @@ class ExecutionResult:
     step_metadata: dict[str, dict[str, Any]]
     elapsed_sec: float
     plan_result: PlanResult | None = None
+
+
+def build_video_from_images(
+    ffmpeg_exe: str,
+    image_paths: Sequence[Path],
+    audio_path: Path,
+    out_mp4: Path,
+    *,
+    duration_sec: float = 12.0,
+    fps: int = TARGET_FPS,
+) -> Path:
+    """Assemble multiple still photos (9:16 cover-cropped) + audio drop into a clean 1080x1920 MP4."""
+    valid_imgs = [Path(p) for p in image_paths if Path(p).exists()]
+    if not valid_imgs:
+        raise ValueError("build_video_from_images requires at least one existing image.")
+    out_mp4.parent.mkdir(parents=True, exist_ok=True)
+
+    # Probe audio duration and optionally jump to the track's energy drop window
+    aud_probe = subprocess.run([ffmpeg_exe, "-i", str(audio_path)], capture_output=True, text=True, check=False)
+    import re as _re
+
+    m_dur = _re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", aud_probe.stderr or "")
+    aud_dur = (
+        int(m_dur.group(1)) * 3600 + int(m_dur.group(2)) * 60 + float(m_dur.group(3))
+        if m_dur
+        else duration_sec
+    )
+    aud_start = 0.0
+    if aud_dur > duration_sec + 4.0:
+        try:
+            from insta_agent.viral_vfx import analyze_music_drop_and_beats
+
+            drop_work = out_mp4.parent / "_drop_tmp"
+            drop_info = analyze_music_drop_and_beats(
+                audio_path,
+                ffmpeg_exe=ffmpeg_exe,
+                work_dir=drop_work,
+                target_duration_sec=duration_sec,
+                buildup_sec=2.0,
+            )
+            shutil.rmtree(drop_work, ignore_errors=True)
+            aud_start = max(0.0, min(max(0.0, aud_dur - duration_sec), float(drop_info.window_start_sec)))
+        except Exception as exc:
+            logger.debug("Music drop analysis fallback (%s); starting at 0.0s", exc)
+            aud_start = 0.0
+
+    # Pre-load cover-cropped supersampled frames (full centered subject preserved)
+    loaded: list[np.ndarray] = []
+    sw, sh = int(round(TARGET_W * 1.12)), int(round(TARGET_H * 1.12))
+    for img_p in valid_imgs:
+        arr = cv2.imread(str(img_p), cv2.IMREAD_COLOR)
+        if arr is None:
+            continue
+        ih, iw = arr.shape[:2]
+        scale_fit = max(sw / float(iw), sh / float(ih))
+        nw, nh = int(round(iw * scale_fit)), int(round(ih * scale_fit))
+        resized = cv2.resize(arr, (nw, nh), interpolation=cv2.INTER_CUBIC)
+        x0 = max(0, (nw - sw) // 2)
+        y0 = max(0, (nh - sh) // 2)
+        loaded.append(resized[y0 : y0 + sh, x0 : x0 + sw])
+    if not loaded:
+        raise RuntimeError("No readable images decoded for build_video_from_images.")
+
+    total_frames = max(fps * 3, int(round(duration_sec * fps)))
+    per_img = max(1, total_frames // len(loaded))
+    cmd = [
+        ffmpeg_exe,
+        "-y",
+        "-loglevel",
+        "error",
+        "-f",
+        "rawvideo",
+        "-vcodec",
+        "rawvideo",
+        "-pix_fmt",
+        "bgr24",
+        "-s",
+        f"{TARGET_W}x{TARGET_H}",
+        "-r",
+        str(fps),
+        "-i",
+        "-",
+        "-ss",
+        f"{aud_start:.3f}",
+        "-i",
+        str(audio_path),
+        "-map",
+        "0:v:0",
+        "-map",
+        "1:a:0",
+        "-t",
+        f"{duration_sec:.3f}",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "fast",
+        "-crf",
+        "19",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "160k",
+        "-shortest",
+        "-movflags",
+        "+faststart",
+        str(out_mp4),
+    ]
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+    assert proc.stdin is not None
+    try:
+        for fi in range(total_frames):
+            img_idx = min(len(loaded) - 1, fi // per_img)
+            local_i = fi - img_idx * per_img
+            local_n = (total_frames - img_idx * per_img) if img_idx == len(loaded) - 1 else per_img
+            prog = local_i / float(max(1, local_n - 1))
+            # Gentle alternating slow zoom-in / zoom-out drift per angle
+            z = (1.00 + 0.08 * prog) if img_idx % 2 == 0 else (1.08 - 0.08 * prog)
+            src = loaded[img_idx]
+            cx = (src.shape[1] - TARGET_W / z) / 2.0
+            cy = (src.shape[0] - TARGET_H / z) / 2.0
+            cw = TARGET_W / z
+            ch = TARGET_H / z
+            x0, y0 = max(0, int(round(cx))), max(0, int(round(cy)))
+            x1, y1 = min(src.shape[1], int(round(cx + cw))), min(src.shape[0], int(round(cy + ch)))
+            crop = src[y0:y1, x0:x1]
+            frame = cv2.resize(crop, (TARGET_W, TARGET_H), interpolation=cv2.INTER_CUBIC)
+            proc.stdin.write(frame.tobytes())
+    finally:
+        try:
+            proc.stdin.close()
+        except Exception:
+            pass
+        stderr = proc.stderr.read().decode("utf-8", errors="replace") if proc.stderr else ""
+        rc = proc.wait()
+        if rc != 0:
+            raise RuntimeError(f"build_video_from_images failed (rc={rc}): {stderr[:600]}")
+    return out_mp4
 
 
 def normalize_input_to_9x16(

@@ -1,6 +1,10 @@
 """Phase 1 modular editing skills engine: selective registry, Gemini planner, executor & validator."""
 
-from insta_agent.editing_skills.executor import ExecutionResult, execute_skill_plan
+from insta_agent.editing_skills.executor import (
+    ExecutionResult,
+    build_video_from_images,
+    execute_skill_plan,
+)
 from insta_agent.editing_skills.planner import (
     EditingSkillPlan,
     PlanResult,
@@ -25,5 +29,6 @@ __all__ = [
     "ValidationReport",
     "validate_edit_output",
     "ExecutionResult",
+    "build_video_from_images",
     "execute_skill_plan",
 ]

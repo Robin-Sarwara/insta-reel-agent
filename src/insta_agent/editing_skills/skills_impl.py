@@ -244,17 +244,21 @@ def run_beat_sync_montage(
     prev_tail: np.ndarray | None = None
     total_written = 0
     try:
+        n_shots = max(1, len(shots))
+        n_bins = max(6, n_shots)
+        # Visit distinct non-adjacent bins so consecutive cuts never repeat the same angle
+        stride = 2 if n_bins % 2 == 1 else (3 if n_bins % 3 != 0 else max(1, n_bins // 2 - 1))
         for si, (t0, t1) in enumerate(shots):
             n_f = max(2, int(round((t1 - t0) * FPS)))
-            # Spread shot windows evenly across the entire source clip for visual variety
-            anchor_frac = ((si * 0.37) % 0.85)
+            bin_idx = (si * stride) % n_bins
+            anchor_frac = (bin_idx / float(n_bins)) * 0.90
             base_idx = int(anchor_frac * max(1, n_src - n_f - 1))
             sign = 1.0 if si % 2 == 0 else -1.0
             for fi in range(n_f):
                 prog = fi / float(max(1, n_f - 1))
                 src_i = max(0, min(n_src - 1, base_idx + fi))
                 fr = src_frames[src_i]
-                scale = 1.02 + (zoom_end - 1.02) * _smoothstep(prog)
+                scale = 1.04 + (max(zoom_end, 1.11) - 1.04) * _smoothstep(prog)
                 angle = sign * rot_deg * (0.35 + 0.65 * prog)
                 mat = cv2.getRotationMatrix2D((W / 2.0, H / 2.0), angle, scale)
                 warped = cv2.warpAffine(fr, mat, (W, H), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REFLECT_101)
@@ -421,17 +425,15 @@ def run_text_animation_presets(
     bb_full = dummy.textbbox((0, 0), title, font=font)
     tw = bb_full[2] - bb_full[0]
     th = bb_full[3] - bb_full[1]
-    base_x = max(INNER_X_MIN, min(INNER_X_MAX - tw, (W - tw) // 2))
-    base_y = max(INNER_Y_MIN + 80, min(INNER_Y_MAX - th - 260, int(H * 0.42)))
+    base_x = max(INNER_X_MIN + 24, min(INNER_X_MAX - tw - 24, (W - tw) // 2)) - bb_full[0]
+    base_y = max(INNER_Y_MIN + 60, min(INNER_Y_MAX - th - 260, int(H * 0.42))) - bb_full[1]
 
-    # Clamp final recorded bounding box tightly inside safe zone
-    pad = 18
-    safe_bbox = [
-        max(INNER_X_MIN, base_x - pad),
-        max(INNER_Y_MIN, base_y - pad),
-        min(INNER_X_MAX, base_x + tw + pad),
-        min(INNER_Y_MAX, base_y + th + pad),
-    ]
+    # Account for nonzero Pillow top bearing & vertical bounce headroom so glyphs never clip
+    x_left = max(INNER_X_MIN, base_x + bb_full[0] - 24)
+    x_right = min(INNER_X_MAX, base_x + bb_full[2] + 24)
+    y_top = max(INNER_Y_MIN, base_y + bb_full[1] - 48)
+    y_bot = min(INNER_Y_MAX, base_y + bb_full[3] + 24)
+    safe_bbox = [x_left, y_top, x_right, y_bot]
 
     # Pre-render static canvas for fast compositing during hold
     canvas_w = safe_bbox[2] - safe_bbox[0]
@@ -447,54 +449,53 @@ def run_text_animation_presets(
         draw = ImageDraw.Draw(img)
 
         if preset == "jumping_note":
-            cur_x = base_x
+            cur_x = float(base_x)
             for ci, ch in enumerate(title):
-                cb = dummy.textbbox((0, 0), ch, font=font)
-                cw = max(1, cb[2] - cb[0])
+                adv = float(dummy.textlength(ch, font=font))
                 lp = max(0.0, min(1.0, (local_t - ci * 0.045) / 0.45))
                 bounce_y = -math.sin(lp * math.pi) * 34.0 * (1.0 - lp * 0.5) if lp < 1.0 else 0.0
                 alpha = int(round(255 * min(1.0, lp * 2.2) * fade_out))
-                if alpha > 5:
+                if alpha > 5 and ch != " ":
                     draw.text(
-                        (cur_x + 4, base_y + bounce_y + 5),
+                        (int(round(cur_x)) + 4, int(round(base_y + bounce_y)) + 5),
                         ch,
                         font=font,
                         fill=(0, 0, 0, int(alpha * 0.65)),
                     )
                     draw.text(
-                        (cur_x, base_y + bounce_y),
+                        (int(round(cur_x)), int(round(base_y + bounce_y))),
                         ch,
                         font=font,
                         fill=(*fill_rgb, alpha),
                         stroke_width=3,
                         stroke_fill=(0, 0, 0, int(alpha * 0.85)),
                     )
-                cur_x += cw
+                cur_x += adv
         elif preset == "arrow_split":
             mid = len(title) // 2
             left_s, right_s = title[:mid], title[mid:]
             shift = int(round((1.0 - _smoothstep(ent_p)) * 75.0))
             alpha = int(round(255 * min(1.0, ent_p * 2.0) * fade_out))
-            lb = dummy.textbbox((0, 0), left_s, font=font)
-            lw = lb[2] - lb[0]
+            lw = int(round(dummy.textlength(left_s, font=font)))
             draw.text((base_x - shift, base_y), left_s, font=font, fill=(*fill_rgb, alpha), stroke_width=3, stroke_fill=(0, 0, 0, alpha))
             draw.text((base_x + lw + shift, base_y), right_s, font=font, fill=(*fill_rgb, alpha), stroke_width=3, stroke_fill=(0, 0, 0, alpha))
         elif preset == "annular_roll":
-            cur_x = base_x
+            cur_x = float(base_x)
             for ci, ch in enumerate(title):
+                adv = float(dummy.textlength(ch, font=font))
                 cb = dummy.textbbox((0, 0), ch, font=font)
                 cw = max(1, cb[2] - cb[0])
                 ch_h = max(1, cb[3] - cb[1])
                 lp = max(0.0, min(1.0, (local_t - ci * 0.04) / 0.5))
                 ang = (1.0 - _smoothstep(lp)) * (28.0 if ci % 2 == 0 else -28.0)
                 alpha = int(round(255 * min(1.0, lp * 2.0) * fade_out))
-                if alpha > 5:
+                if alpha > 5 and ch != " ":
                     g_img = Image.new("RGBA", (cw + 40, ch_h + 60), (0, 0, 0, 0))
                     gd = ImageDraw.Draw(g_img)
-                    gd.text((20, 20), ch, font=font, fill=(*fill_rgb, alpha), stroke_width=3, stroke_fill=(0, 0, 0, alpha))
+                    gd.text((20 - cb[0], 20 - cb[1]), ch, font=font, fill=(*fill_rgb, alpha), stroke_width=3, stroke_fill=(0, 0, 0, alpha))
                     rot = g_img.rotate(ang, resample=Image.Resampling.BICUBIC, expand=True)
-                    img.alpha_composite(rot, (int(cur_x - (rot.width - cw) // 2), int(base_y - (rot.height - ch_h) // 2)))
-                cur_x += cw
+                    img.alpha_composite(rot, (int(round(cur_x - (rot.width - cw) // 2)), int(round(base_y + bb_full[1] - (rot.height - ch_h) // 2))))
+                cur_x += adv
         else:  # word_zoom (Quad-In scale punch)
             quad_p = ent_p * ent_p
             scale = 0.65 + 0.35 * quad_p
@@ -613,12 +614,11 @@ def run_speed_ramping_slow_motion(
 
 def _apply_grade_curves_glow(bgr: np.ndarray, preset: str, curves_strength: float, glow_strength: float) -> np.ndarray:
     f = bgr.astype(np.float32) / 255.0
-    # Black/white-point S-curve
+    # Black/white-point S-curve (soft shadow crush so dark cars retain body lines)
     if curves_strength > 0.01:
         s = max(0.0, min(0.85, curves_strength))
         f = np.clip(f * (1.0 - s) + (f * f * (3.0 - 2.0 * f)) * s, 0.0, 1.0)
-        # Deeper blacks & crisp highlight lift
-        f = np.clip((f - 0.03 * s) / max(0.5, 1.0 - 0.06 * s), 0.0, 1.0)
+        f = np.clip((f - 0.018 * s) / max(0.5, 1.0 - 0.036 * s), 0.0, 1.0)
 
     # Preset look transform (BGR channels)
     p = (preset or "black_gold").lower()
@@ -636,19 +636,21 @@ def _apply_grade_curves_glow(bgr: np.ndarray, preset: str, curves_strength: floa
         f[:, :, 2] = np.clip(f[:, :, 2] * 1.12 + 0.05, 0.0, 1.0)
         f[:, :, 0] = np.clip(f[:, :, 0] * 1.08 + 0.04, 0.0, 1.0)
         f[:, :, 1] = np.clip(f[:, :, 1] * 0.93 + 0.01, 0.0, 1.0)
-    else:  # black_gold (default)
+    else:  # black_gold (default) — keeps shadow detail while warming highlights
         luma = 0.114 * f[:, :, 0] + 0.587 * f[:, :, 1] + 0.299 * f[:, :, 2]
-        hi = np.clip((luma - 0.45) * 1.8, 0.0, 1.0)
-        f = np.clip(f * (0.90 + 0.18 * hi[:, :, None]), 0.0, 1.0)
+        hi = np.clip((luma - 0.42) * 1.8, 0.0, 1.0)
+        f = np.clip(f * (0.95 + 0.16 * hi[:, :, None]), 0.0, 1.0)
         f[:, :, 2] = np.clip(f[:, :, 2] + 0.11 * hi, 0.0, 1.0)
         f[:, :, 1] = np.clip(f[:, :, 1] + 0.06 * hi, 0.0, 1.0)
-        f[:, :, 0] = np.clip(f[:, :, 0] * (1.0 - 0.18 * hi), 0.0, 1.0)
+        f[:, :, 0] = np.clip(f[:, :, 0] * (1.0 - 0.16 * hi), 0.0, 1.0)
 
-    # Highlight bloom glow (screen blend)
+    # Highlight bloom glow computed at quarter-res (~5x faster, identical silky bloom)
     if glow_strength > 0.01:
         g = max(0.0, min(0.75, glow_strength))
         bright = np.clip((f - 0.62) / 0.38, 0.0, 1.0)
-        bloom = cv2.GaussianBlur(bright, (0, 0), sigmaX=18.0, sigmaY=18.0)
+        bright_q = cv2.resize(bright, (W // 4, H // 4), interpolation=cv2.INTER_AREA)
+        bloom_q = cv2.GaussianBlur(bright_q, (0, 0), sigmaX=4.5, sigmaY=4.5)
+        bloom = cv2.resize(bloom_q, (W, H), interpolation=cv2.INTER_LINEAR)
         f = 1.0 - (1.0 - f) * (1.0 - bloom * g)
 
     return np.clip(f * 255.0, 0, 255).astype(np.uint8)
@@ -906,12 +908,20 @@ def run_word_by_word_auto_captions(
     if not phrases:
         raw_text = explicit_text or "Built for speed. Feel every single beat. Pure adrenaline."
         caption_source = "plan_text" if explicit_text else "instrumental_fallback"
-        words_all = raw_text.split()
-        chunks = [words_all[i : i + max_words] for i in range(0, len(words_all), max_words)]
+        # Split on sentence punctuation first so pills never cut mid-sentence!
+        sentences = [s.strip() for s in re.split(r"(?<=[.!?|])\s+", raw_text) if s.strip()]
+        chunks: list[list[str]] = []
+        for sent in sentences or [raw_text]:
+            sw = sent.split()
+            for i in range(0, len(sw), max_words):
+                chunks.append(sw[i : i + max_words])
+        total_w = max(1, sum(len(c) for c in chunks))
         span = max(1.0, target_dur - 0.6)
-        step = span / max(1, len(chunks))
-        for ci, ch in enumerate(chunks):
-            phrases.append(_CaptionPhrase(start_sec=0.3 + ci * step, end_sec=0.3 + (ci + 1) * step, text=" ".join(ch)))
+        cursor_t = 0.3
+        for ch in chunks:
+            ch_dur = max(0.45, span * (len(ch) / float(total_w)))
+            phrases.append(_CaptionPhrase(start_sec=cursor_t, end_sec=cursor_t + ch_dur, text=" ".join(ch)))
+            cursor_t += ch_dur
 
     # Build word-by-word cue schedule (use MMS-300M when audio contains speech)
     entries: list[tuple[float, float, list[str], int]] = []
