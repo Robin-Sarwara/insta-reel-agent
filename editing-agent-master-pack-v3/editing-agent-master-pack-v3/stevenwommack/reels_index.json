@@ -1,0 +1,2402 @@
+{
+ "profile": "@stevenwommack",
+ "analysed": 100,
+ "date_range": [
+  "2026-10-09",
+  "2026-12-22"
+ ],
+ "method_note": "Posts API returned grouped streams (carousels, then reels, incl. stories and a few other authors). Two pages fetched, filtered to @stevenwommack, stories excluded, sorted by returned date descending, latest 100 taken. Dates are as returned by the API (created_at); no user_local field was present on post rows.",
+ "posts": [
+  {
+   "rank_latest": 1,
+   "date": "2026-12-22",
+   "datetime_returned": "2026-12-22 02:53:25",
+   "url": "https://www.instagram.com/reel/DhP4WRyRD6S/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Double-horizon mirror landscape",
+   "skill_ids": [
+    "O1"
+   ],
+   "metrics": {
+    "likes": null,
+    "comments": 4,
+    "play_count": null
+   },
+   "caption_summary": "Double-horizon mirror landscape",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 2,
+   "date": "2026-12-20",
+   "datetime_returned": "2026-12-20 06:25:20",
+   "url": "https://www.instagram.com/reel/DhLG4RjRQpE/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "AI anime fight via prompt compiler",
+   "skill_ids": [
+    "N1",
+    "O3"
+   ],
+   "metrics": {
+    "likes": 16657,
+    "comments": 7975,
+    "play_count": 987666
+   },
+   "caption_summary": "AI anime fight via prompt compiler",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 3,
+   "date": "2026-12-19",
+   "datetime_returned": "2026-12-19 03:41:26",
+   "url": "https://www.instagram.com/reel/DhIPQpbxNF6/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Motorbike jump composite",
+   "skill_ids": [
+    "O9"
+   ],
+   "metrics": {
+    "likes": 39848,
+    "comments": 88,
+    "play_count": 1880725
+   },
+   "caption_summary": "Motorbike jump composite",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 4,
+   "date": "2026-12-18",
+   "datetime_returned": "2026-12-18 08:06:59",
+   "url": "https://www.instagram.com/reel/DhGI5q6Rxjo/",
+   "type": "reel/video",
+   "classification": "other",
+   "topic_summary": "Compilation: 4 running/Strava effects",
+   "skill_ids": [],
+   "metrics": {
+    "likes": null,
+    "comments": 30,
+    "play_count": null
+   },
+   "caption_summary": "Compilation: 4 running/Strava effects",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 5,
+   "date": "2026-12-18",
+   "datetime_returned": "2026-12-18 06:12:54",
+   "url": "https://www.instagram.com/reel/DhF8BsbxOBm/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Card/passport swipe location reveal",
+   "skill_ids": [
+    "O5"
+   ],
+   "metrics": {
+    "likes": null,
+    "comments": 69,
+    "play_count": null
+   },
+   "caption_summary": "Card/passport swipe location reveal",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 6,
+   "date": "2026-12-17",
+   "datetime_returned": "2026-12-17 08:05:50",
+   "url": "https://www.instagram.com/reel/DhDkISMx9DC/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "AI anime squad from family photos",
+   "skill_ids": [
+    "O25"
+   ],
+   "metrics": {
+    "likes": 74601,
+    "comments": 340,
+    "play_count": 1821309
+   },
+   "caption_summary": "AI anime squad from family photos",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 7,
+   "date": "2026-12-17",
+   "datetime_returned": "2026-12-17 05:45:48",
+   "url": "https://www.instagram.com/reel/DhDUH_jxybN/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "2026 recap frame-in-frame template",
+   "skill_ids": [
+    "O13"
+   ],
+   "metrics": {
+    "likes": 145,
+    "comments": 1,
+    "play_count": 10122
+   },
+   "caption_summary": "2026 recap frame-in-frame template",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 8,
+   "date": "2026-12-17",
+   "datetime_returned": "2026-12-17 03:40:10",
+   "url": "https://www.instagram.com/reel/DhDFsPjR1NR/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "2026 by-month recap template",
+   "skill_ids": [
+    "O13"
+   ],
+   "metrics": {
+    "likes": null,
+    "comments": 34,
+    "play_count": null
+   },
+   "caption_summary": "2026 by-month recap template",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 9,
+   "date": "2026-12-16",
+   "datetime_returned": "2026-12-16 07:20:04",
+   "url": "https://www.instagram.com/reel/DhA6IsNRKwM/",
+   "type": "reel/video",
+   "classification": "other",
+   "topic_summary": "Compilation: 4 travel effects",
+   "skill_ids": [],
+   "metrics": {
+    "likes": null,
+    "comments": 40,
+    "play_count": null
+   },
+   "caption_summary": "Compilation: 4 travel effects",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 10,
+   "date": "2026-12-16",
+   "datetime_returned": "2026-12-16 03:11:54",
+   "url": "https://www.instagram.com/reel/DhAdmmVxmLv/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "AI anime fight, Kling prompt compiler",
+   "skill_ids": [
+    "N1",
+    "O3"
+   ],
+   "metrics": {
+    "likes": 21669,
+    "comments": 8344,
+    "play_count": 1105364
+   },
+   "caption_summary": "AI anime fight, Kling prompt compiler",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 11,
+   "date": "2026-12-15",
+   "datetime_returned": "2026-12-15 08:17:19",
+   "url": "https://www.instagram.com/reel/Dg-bzeMRmpS/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "AI cap-throw slow-motion from references",
+   "skill_ids": [
+    "O3",
+    "N2"
+   ],
+   "metrics": {
+    "likes": null,
+    "comments": 755,
+    "play_count": null
+   },
+   "caption_summary": "AI cap-throw slow-motion from references",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 12,
+   "date": "2026-12-15",
+   "datetime_returned": "2026-12-15 02:49:40",
+   "url": "https://www.instagram.com/reel/Dg92W7exy69/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Umbrella outfit-change match cut",
+   "skill_ids": [
+    "O5"
+   ],
+   "metrics": {
+    "likes": 10574,
+    "comments": 58,
+    "play_count": 707678
+   },
+   "caption_summary": "Umbrella outfit-change match cut",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 13,
+   "date": "2026-12-14",
+   "datetime_returned": "2026-12-14 01:43:34",
+   "url": "https://www.instagram.com/reel/Dg7KFksRjkr/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Jump-apex outfit montage",
+   "skill_ids": [
+    "O6"
+   ],
+   "metrics": {
+    "likes": 10419,
+    "comments": 59,
+    "play_count": 729299
+   },
+   "caption_summary": "Jump-apex outfit montage",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 14,
+   "date": "2026-12-13",
+   "datetime_returned": "2026-12-13 04:59:57",
+   "url": "https://www.instagram.com/reel/Dg47fqNRuIU/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "AI stop-motion drawing kiss scene",
+   "skill_ids": [
+    "O3"
+   ],
+   "metrics": {
+    "likes": null,
+    "comments": 903,
+    "play_count": null
+   },
+   "caption_summary": "AI stop-motion drawing kiss scene",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 15,
+   "date": "2026-12-13",
+   "datetime_returned": "2026-12-13 02:44:48",
+   "url": "https://www.instagram.com/reel/Dg4sQLVx4-2/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Lean-out teleport walk-in, speed curve",
+   "skill_ids": [
+    "O7"
+   ],
+   "metrics": {
+    "likes": 8179,
+    "comments": 51,
+    "play_count": 1119919
+   },
+   "caption_summary": "Lean-out teleport walk-in, speed curve",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 16,
+   "date": "2026-12-12",
+   "datetime_returned": "2026-12-12 08:41:01",
+   "url": "https://www.instagram.com/reel/Dg2wManR63X/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Sudden car-stop opacity composite",
+   "skill_ids": [
+    "O8"
+   ],
+   "metrics": {
+    "likes": 20479,
+    "comments": 64,
+    "play_count": 999890
+   },
+   "caption_summary": "Sudden car-stop opacity composite",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 17,
+   "date": "2026-12-11",
+   "datetime_returned": "2026-12-11 03:28:49",
+   "url": "https://www.instagram.com/reel/DgznngWxLb6/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Stop-motion plate decorating",
+   "skill_ids": [
+    "N3"
+   ],
+   "metrics": {
+    "likes": null,
+    "comments": 40,
+    "play_count": null
+   },
+   "caption_summary": "Stop-motion plate decorating",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 18,
+   "date": "2026-12-10",
+   "datetime_returned": "2026-12-10 08:53:26",
+   "url": "https://www.instagram.com/reel/DgxoAsFxB-O/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Finger-circle location reveal",
+   "skill_ids": [
+    "O5"
+   ],
+   "metrics": {
+    "likes": 29092,
+    "comments": 67,
+    "play_count": 1425916
+   },
+   "caption_summary": "Finger-circle location reveal",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 19,
+   "date": "2026-12-10",
+   "datetime_returned": "2026-12-10 02:52:20",
+   "url": "https://www.instagram.com/reel/Dgw-pwwxXAe/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "AI comic-story character insert",
+   "skill_ids": [
+    "O25"
+   ],
+   "metrics": {
+    "likes": null,
+    "comments": 74,
+    "play_count": null
+   },
+   "caption_summary": "AI comic-story character insert",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 20,
+   "date": "2026-12-09",
+   "datetime_returned": "2026-12-09 02:12:30",
+   "url": "https://www.instagram.com/reel/DguVQOTx0pD/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Horizon text behind subject",
+   "skill_ids": [
+    "O10"
+   ],
+   "metrics": {
+    "likes": 17355,
+    "comments": 48,
+    "play_count": 1172144
+   },
+   "caption_summary": "Horizon text behind subject",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 21,
+   "date": "2026-12-08",
+   "datetime_returned": "2026-12-08 09:08:03",
+   "url": "https://www.instagram.com/reel/Dgsf544Rdpg/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "2026 recap frame-in-frame template (repost)",
+   "skill_ids": [
+    "O13"
+   ],
+   "metrics": {
+    "likes": 12886,
+    "comments": 152,
+    "play_count": 709569
+   },
+   "caption_summary": "2026 recap frame-in-frame template (repost)",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 22,
+   "date": "2026-12-06",
+   "datetime_returned": "2026-12-06 04:11:55",
+   "url": "https://www.instagram.com/reel/Dgm0iRwRjQK/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "AI anime cooking from recipe prompt",
+   "skill_ids": [
+    "N1",
+    "O3"
+   ],
+   "metrics": {
+    "likes": 16688,
+    "comments": 8020,
+    "play_count": 1024812
+   },
+   "caption_summary": "AI anime cooking from recipe prompt",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 23,
+   "date": "2026-12-04",
+   "datetime_returned": "2026-12-04 01:55:02",
+   "url": "https://www.instagram.com/reel/DghbHBSR8UN/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Recursive frame-in-frame photo zoom",
+   "skill_ids": [
+    "O12"
+   ],
+   "metrics": {
+    "likes": 89056,
+    "comments": 169,
+    "play_count": 2253084
+   },
+   "caption_summary": "Recursive frame-in-frame photo zoom",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 24,
+   "date": "2026-12-03",
+   "datetime_returned": "2026-12-03 02:41:12",
+   "url": "https://www.instagram.com/reel/Dge7Tw1zld7/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Composition techniques in Hong Kong",
+   "skill_ids": [
+    "N11"
+   ],
+   "metrics": {
+    "likes": 25433,
+    "comments": 100,
+    "play_count": 818632
+   },
+   "caption_summary": "Composition techniques in Hong Kong",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": false,
+    "on_screen_text_available": true,
+    "note": "no transcript returned"
+   }
+  },
+  {
+   "rank_latest": 25,
+   "date": "2026-12-02",
+   "datetime_returned": "2026-12-02 03:02:44",
+   "url": "https://www.instagram.com/reel/DgcZhuBRyiu/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Exposure-pull sky reveal",
+   "skill_ids": [
+    "N9"
+   ],
+   "metrics": {
+    "likes": 8123,
+    "comments": 52,
+    "play_count": 1024062
+   },
+   "caption_summary": "Exposure-pull sky reveal",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 26,
+   "date": "2026-12-01",
+   "datetime_returned": "2026-12-01 09:03:09",
+   "url": "https://www.instagram.com/reel/DgadYj2SflJ/",
+   "type": "reel/video",
+   "classification": "other",
+   "topic_summary": "ManyChat freebie follow-gate",
+   "skill_ids": [],
+   "metrics": {
+    "likes": null,
+    "comments": 425,
+    "play_count": null
+   },
+   "caption_summary": "ManyChat freebie follow-gate",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 27,
+   "date": "2026-12-01",
+   "datetime_returned": "2026-12-01 02:47:00",
+   "url": "https://www.instagram.com/reel/DgZy4Say0z4/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Freeze subject over moving background carousel",
+   "skill_ids": [
+    "O14",
+    "O13"
+   ],
+   "metrics": {
+    "likes": 10598,
+    "comments": 60,
+    "play_count": 564310
+   },
+   "caption_summary": "Freeze subject over moving background carousel",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 28,
+   "date": "2026-11-30",
+   "datetime_returned": "2026-11-30 20:36:53",
+   "url": "https://www.instagram.com/p/DgZIwtlESV2/",
+   "type": "carousel",
+   "classification": "showcase",
+   "topic_summary": "Freeze-frame Hong Kong carousel",
+   "skill_ids": [
+    "O14"
+   ],
+   "metrics": {
+    "likes": 23879,
+    "comments": 180,
+    "play_count": null
+   },
+   "caption_summary": "Freeze-frame Hong Kong carousel",
+   "media_understanding": {
+    "available": false,
+    "transcript_available": null,
+    "on_screen_text_available": null,
+    "note": "carousel: no media-understanding run (videos only)"
+   }
+  },
+  {
+   "rank_latest": 29,
+   "date": "2026-11-30",
+   "datetime_returned": "2026-11-30 04:57:54",
+   "url": "https://www.instagram.com/reel/DgXc7YxSHU8/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Splash freeze-frame AI orbit",
+   "skill_ids": [
+    "N2"
+   ],
+   "metrics": {
+    "likes": null,
+    "comments": 604,
+    "play_count": null
+   },
+   "caption_summary": "Splash freeze-frame AI orbit",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 30,
+   "date": "2026-11-29",
+   "datetime_returned": "2026-11-29 01:47:42",
+   "url": "https://www.instagram.com/reel/DgUikZpSXg8/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Boot-throw outfit transition",
+   "skill_ids": [
+    "O5",
+    "O15"
+   ],
+   "metrics": {
+    "likes": null,
+    "comments": 48,
+    "play_count": null
+   },
+   "caption_summary": "Boot-throw outfit transition",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 31,
+   "date": "2026-11-26",
+   "datetime_returned": "2026-11-26 02:45:28",
+   "url": "https://www.instagram.com/reel/DgM6pOdyia_/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "AI motion-transfer football header meme",
+   "skill_ids": [
+    "O2"
+   ],
+   "metrics": {
+    "likes": null,
+    "comments": 83,
+    "play_count": null
+   },
+   "caption_summary": "AI motion-transfer football header meme",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 32,
+   "date": "2026-11-25",
+   "datetime_returned": "2026-11-25 03:35:39",
+   "url": "https://www.instagram.com/reel/DgKbn2FRpt4/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Slow-motion phone-drop outfit change",
+   "skill_ids": [
+    "O15"
+   ],
+   "metrics": {
+    "likes": 64733,
+    "comments": 139,
+    "play_count": 3594369
+   },
+   "caption_summary": "Slow-motion phone-drop outfit change",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 33,
+   "date": "2026-11-24",
+   "datetime_returned": "2026-11-24 08:14:16",
+   "url": "https://www.instagram.com/reel/DgIV4yvSvbr/",
+   "type": "reel/video",
+   "classification": "other",
+   "topic_summary": "Brand-deal creator skills",
+   "skill_ids": [],
+   "metrics": {
+    "likes": null,
+    "comments": 414,
+    "play_count": null
+   },
+   "caption_summary": "Brand-deal creator skills",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 34,
+   "date": "2026-11-24",
+   "datetime_returned": "2026-11-24 03:23:47",
+   "url": "https://www.instagram.com/reel/DgH1gHNytIl/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "4x-to-wide zoom-out location reveal",
+   "skill_ids": [
+    "N10"
+   ],
+   "metrics": {
+    "likes": 62991,
+    "comments": 100,
+    "play_count": 3706764
+   },
+   "caption_summary": "4x-to-wide zoom-out location reveal",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 35,
+   "date": "2026-11-23",
+   "datetime_returned": "2026-11-23 06:36:56",
+   "url": "https://www.instagram.com/reel/DgFmTKkx5Gd/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "AI dart/arrow-through scene from selfie",
+   "skill_ids": [
+    "O3"
+   ],
+   "metrics": {
+    "likes": null,
+    "comments": 873,
+    "play_count": null
+   },
+   "caption_summary": "AI dart/arrow-through scene from selfie",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 36,
+   "date": "2026-11-22",
+   "datetime_returned": "2026-11-22 03:26:40",
+   "url": "https://www.instagram.com/reel/DgCsD2mSzdK/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Head-locked walking montage with message bubbles",
+   "skill_ids": [
+    "N5"
+   ],
+   "metrics": {
+    "likes": 153416,
+    "comments": 245,
+    "play_count": 7080772
+   },
+   "caption_summary": "Head-locked walking montage with message bubbles",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 37,
+   "date": "2026-11-21",
+   "datetime_returned": "2026-11-21 02:16:37",
+   "url": "https://www.instagram.com/reel/Df__JvISdAe/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "AI motion-transfer pet into movie scene",
+   "skill_ids": [
+    "O2"
+   ],
+   "metrics": {
+    "likes": null,
+    "comments": 105,
+    "play_count": null
+   },
+   "caption_summary": "AI motion-transfer pet into movie scene",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 38,
+   "date": "2026-11-20",
+   "datetime_returned": "2026-11-20 03:15:49",
+   "url": "https://www.instagram.com/reel/Df9hTP1SrRE/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Spatial-scene 3D stars wiggle photo",
+   "skill_ids": [
+    "N6"
+   ],
+   "metrics": {
+    "likes": 111257,
+    "comments": 185,
+    "play_count": 6570332
+   },
+   "caption_summary": "Spatial-scene 3D stars wiggle photo",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 39,
+   "date": "2026-11-19",
+   "datetime_returned": "2026-11-19 22:16:39",
+   "url": "https://www.instagram.com/reel/Df8-9cNRAXm/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Photo-booth trend editor demo",
+   "skill_ids": [
+    "N7"
+   ],
+   "metrics": {
+    "likes": null,
+    "comments": 1732,
+    "play_count": null
+   },
+   "caption_summary": "Photo-booth trend editor demo",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": false,
+    "on_screen_text_available": true,
+    "note": "no transcript returned"
+   }
+  },
+  {
+   "rank_latest": 40,
+   "date": "2026-11-18",
+   "datetime_returned": "2026-11-18 19:17:26",
+   "url": "https://www.instagram.com/reel/Df6FqHrxjEO/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Photo-booth auto editor",
+   "skill_ids": [
+    "N7"
+   ],
+   "metrics": {
+    "likes": 29,
+    "comments": 13,
+    "play_count": 2428
+   },
+   "caption_summary": "Photo-booth auto editor",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 41,
+   "date": "2026-11-18",
+   "datetime_returned": "2026-11-18 19:07:06",
+   "url": "https://www.instagram.com/reel/Df6EgPoxMmB/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Photo-booth auto editor (variant)",
+   "skill_ids": [
+    "N7"
+   ],
+   "metrics": {
+    "likes": 54,
+    "comments": 12,
+    "play_count": 29909
+   },
+   "caption_summary": "Photo-booth auto editor (variant)",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 42,
+   "date": "2026-11-18",
+   "datetime_returned": "2026-11-18 18:44:16",
+   "url": "https://www.instagram.com/reel/Df6B3HwxmKT/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Photo-booth auto editor (variant)",
+   "skill_ids": [
+    "N7"
+   ],
+   "metrics": {
+    "likes": 339,
+    "comments": 246,
+    "play_count": 10060
+   },
+   "caption_summary": "Photo-booth auto editor (variant)",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 43,
+   "date": "2026-11-18",
+   "datetime_returned": "2026-11-18 08:04:33",
+   "url": "https://www.instagram.com/reel/Df440KeSFC1/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "AI motion-transfer dance, characters added",
+   "skill_ids": [
+    "O2"
+   ],
+   "metrics": {
+    "likes": 104874,
+    "comments": 451,
+    "play_count": 4717744
+   },
+   "caption_summary": "AI motion-transfer dance, characters added",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 44,
+   "date": "2026-11-18",
+   "datetime_returned": "2026-11-18 02:23:19",
+   "url": "https://www.instagram.com/reel/Df4RqZwyFJm/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Photo-booth auto editor (variant)",
+   "skill_ids": [
+    "N7"
+   ],
+   "metrics": {
+    "likes": 2433,
+    "comments": 2914,
+    "play_count": 111184
+   },
+   "caption_summary": "Photo-booth auto editor (variant)",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 45,
+   "date": "2026-11-18",
+   "datetime_returned": "2026-11-18 02:15:53",
+   "url": "https://www.instagram.com/reel/Df4Q1I4ygWK/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Photo-booth auto editor (variant)",
+   "skill_ids": [
+    "N7"
+   ],
+   "metrics": {
+    "likes": 115,
+    "comments": 44,
+    "play_count": 4088
+   },
+   "caption_summary": "Photo-booth auto editor (variant)",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 46,
+   "date": "2026-11-18",
+   "datetime_returned": "2026-11-18 00:21:28",
+   "url": "https://www.instagram.com/reel/Df4Dll9RFPL/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Photo-booth auto editor (variant)",
+   "skill_ids": [
+    "N7"
+   ],
+   "metrics": {
+    "likes": null,
+    "comments": 3195,
+    "play_count": null
+   },
+   "caption_summary": "Photo-booth auto editor (variant)",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 47,
+   "date": "2026-11-17",
+   "datetime_returned": "2026-11-17 02:01:38",
+   "url": "https://www.instagram.com/reel/Df1qbcpSxzz/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Photo-booth poses, manual CapCut method",
+   "skill_ids": [
+    "N7",
+    "O16"
+   ],
+   "metrics": {
+    "likes": 84994,
+    "comments": 126,
+    "play_count": 2347254
+   },
+   "caption_summary": "Photo-booth poses, manual CapCut method",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 48,
+   "date": "2026-11-16",
+   "datetime_returned": "2026-11-16 21:27:44",
+   "url": "https://www.instagram.com/reel/Df1LJOCRvNC/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "AI motion-transfer viral clip recreation",
+   "skill_ids": [
+    "O2"
+   ],
+   "metrics": {
+    "likes": 21489,
+    "comments": 239,
+    "play_count": 1292125
+   },
+   "caption_summary": "AI motion-transfer viral clip recreation",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 49,
+   "date": "2026-11-16",
+   "datetime_returned": "2026-11-16 02:16:14",
+   "url": "https://www.instagram.com/reel/DfzHOjgyRA-/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Story-style carousel collage template",
+   "skill_ids": [
+    "O13"
+   ],
+   "metrics": {
+    "likes": null,
+    "comments": 51,
+    "play_count": null
+   },
+   "caption_summary": "Story-style carousel collage template",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 50,
+   "date": "2026-11-15",
+   "datetime_returned": "2026-11-15 10:53:26",
+   "url": "https://www.instagram.com/p/DfxeEW0Eicy/",
+   "type": "carousel",
+   "classification": "showcase",
+   "topic_summary": "China travel carousel",
+   "skill_ids": [],
+   "metrics": {
+    "likes": 13077,
+    "comments": 79,
+    "play_count": null
+   },
+   "caption_summary": "China travel carousel",
+   "media_understanding": {
+    "available": false,
+    "transcript_available": null,
+    "on_screen_text_available": null,
+    "note": "carousel: no media-understanding run (videos only)"
+   }
+  },
+  {
+   "rank_latest": 51,
+   "date": "2026-11-15",
+   "datetime_returned": "2026-11-15 04:24:00",
+   "url": "https://www.instagram.com/reel/DfwwhKayXy9/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Upside-down hands location transition",
+   "skill_ids": [
+    "O5"
+   ],
+   "metrics": {
+    "likes": 19894,
+    "comments": 72,
+    "play_count": 1543485
+   },
+   "caption_summary": "Upside-down hands location transition",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 52,
+   "date": "2026-11-12",
+   "datetime_returned": "2026-11-12 11:29:37",
+   "url": "https://www.instagram.com/reel/Dfpzqlrycmd/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Reverse shoe-catch with activity stamp",
+   "skill_ids": [
+    "O15",
+    "N8",
+    "O16"
+   ],
+   "metrics": {
+    "likes": 34434,
+    "comments": 133,
+    "play_count": 2758209
+   },
+   "caption_summary": "Reverse shoe-catch with activity stamp",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 53,
+   "date": "2026-11-12",
+   "datetime_returned": "2026-11-12 01:55:13",
+   "url": "https://www.instagram.com/reel/DfoxnPVSzcJ/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "AI wrestler continuation from screenshot",
+   "skill_ids": [
+    "N2"
+   ],
+   "metrics": {
+    "likes": null,
+    "comments": 368,
+    "play_count": null
+   },
+   "caption_summary": "AI wrestler continuation from screenshot",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 54,
+   "date": "2026-11-10",
+   "datetime_returned": "2026-11-10 20:11:14",
+   "url": "https://www.instagram.com/reel/Dflln-hsED3/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Anime keeper pose-swipe football montage",
+   "skill_ids": [
+    "O24"
+   ],
+   "metrics": {
+    "likes": null,
+    "comments": 75,
+    "play_count": null
+   },
+   "caption_summary": "Anime keeper pose-swipe football montage",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 55,
+   "date": "2026-11-10",
+   "datetime_returned": "2026-11-10 04:42:48",
+   "url": "https://www.instagram.com/reel/Dfj63jbM0MH/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "AI chair-fall fly continuation",
+   "skill_ids": [
+    "N2"
+   ],
+   "metrics": {
+    "likes": null,
+    "comments": 1046,
+    "play_count": null
+   },
+   "caption_summary": "AI chair-fall fly continuation",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 56,
+   "date": "2026-11-09",
+   "datetime_returned": "2026-11-09 02:31:42",
+   "url": "https://www.instagram.com/reel/DfhHv3WRsOD/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Freeze-step toast with drawn outlines",
+   "skill_ids": [
+    "N4"
+   ],
+   "metrics": {
+    "likes": 16655,
+    "comments": 77,
+    "play_count": 1125611
+   },
+   "caption_summary": "Freeze-step toast with drawn outlines",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 57,
+   "date": "2026-11-08",
+   "datetime_returned": "2026-11-08 10:08:33",
+   "url": "https://www.instagram.com/reel/DffW35rxUSa/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Pinch-zoom small text",
+   "skill_ids": [
+    "O11"
+   ],
+   "metrics": {
+    "likes": 18079,
+    "comments": 113,
+    "play_count": 1466119
+   },
+   "caption_summary": "Pinch-zoom small text",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 58,
+   "date": "2026-11-08",
+   "datetime_returned": "2026-11-08 02:07:25",
+   "url": "https://www.instagram.com/reel/Dfef-0uxgdu/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "AI popcorn-pop logo/pet promo",
+   "skill_ids": [
+    "O3"
+   ],
+   "metrics": {
+    "likes": null,
+    "comments": 2013,
+    "play_count": null
+   },
+   "caption_summary": "AI popcorn-pop logo/pet promo",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 59,
+   "date": "2026-11-07",
+   "datetime_returned": "2026-11-07 06:09:57",
+   "url": "https://www.instagram.com/reel/DfcXIiWscUM/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Apple-shaped photo collage template",
+   "skill_ids": [
+    "O13"
+   ],
+   "metrics": {
+    "likes": null,
+    "comments": 23,
+    "play_count": null
+   },
+   "caption_summary": "Apple-shaped photo collage template",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 60,
+   "date": "2026-11-07",
+   "datetime_returned": "2026-11-07 02:28:33",
+   "url": "https://www.instagram.com/reel/Dfb9yKLxh9a/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Activity-stamp kick overlay",
+   "skill_ids": [
+    "N8"
+   ],
+   "metrics": {
+    "likes": 20423,
+    "comments": 77,
+    "play_count": 2286267
+   },
+   "caption_summary": "Activity-stamp kick overlay",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 61,
+   "date": "2026-11-06",
+   "datetime_returned": "2026-11-06 03:26:52",
+   "url": "https://www.instagram.com/reel/DfZfjspxJfq/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "AI motion-transfer elevator scene",
+   "skill_ids": [
+    "O2"
+   ],
+   "metrics": {
+    "likes": null,
+    "comments": 201,
+    "play_count": null
+   },
+   "caption_summary": "AI motion-transfer elevator scene",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 62,
+   "date": "2026-11-05",
+   "datetime_returned": "2026-11-05 12:02:30",
+   "url": "https://www.instagram.com/reel/DfX1tiFxk9v/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Spatial-scene 3D stars wiggle (repost)",
+   "skill_ids": [
+    "N6"
+   ],
+   "metrics": {
+    "likes": 35450,
+    "comments": 71,
+    "play_count": 1444078
+   },
+   "caption_summary": "Spatial-scene 3D stars wiggle (repost)",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 63,
+   "date": "2026-11-05",
+   "datetime_returned": "2026-11-05 07:02:35",
+   "url": "https://www.instagram.com/reel/DfXTbu1MWO-/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Through-glasses AI animal insert",
+   "skill_ids": [
+    "O20"
+   ],
+   "metrics": {
+    "likes": null,
+    "comments": 1020,
+    "play_count": null
+   },
+   "caption_summary": "Through-glasses AI animal insert",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 64,
+   "date": "2026-11-04",
+   "datetime_returned": "2026-11-04 09:04:51",
+   "url": "https://www.instagram.com/reel/DfU8ri-x_rD/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Eye-aligned childhood-photo birthday edit",
+   "skill_ids": [
+    "N5"
+   ],
+   "metrics": {
+    "likes": 52586,
+    "comments": 77,
+    "play_count": 1396188
+   },
+   "caption_summary": "Eye-aligned childhood-photo birthday edit",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 65,
+   "date": "2026-11-03",
+   "datetime_returned": "2026-11-03 07:44:27",
+   "url": "https://www.instagram.com/reel/DfSOxBZsgQp/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Drink-grab cutout pre-echo",
+   "skill_ids": [
+    "O22"
+   ],
+   "metrics": {
+    "likes": 16632,
+    "comments": 163,
+    "play_count": 1275705
+   },
+   "caption_summary": "Drink-grab cutout pre-echo",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 66,
+   "date": "2026-11-02",
+   "datetime_returned": "2026-11-02 07:42:05",
+   "url": "https://www.instagram.com/reel/DfPpcIJsU5A/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "AI motion-transfer cafe scene",
+   "skill_ids": [
+    "O2"
+   ],
+   "metrics": {
+    "likes": 10667,
+    "comments": 255,
+    "play_count": 1098037
+   },
+   "caption_summary": "AI motion-transfer cafe scene",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 67,
+   "date": "2026-10-31",
+   "datetime_returned": "2026-10-31 07:47:50",
+   "url": "https://www.instagram.com/reel/DfKZtqCMNqw/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "AI motion-transfer trending clip insert",
+   "skill_ids": [
+    "O2"
+   ],
+   "metrics": {
+    "likes": 19924,
+    "comments": 119,
+    "play_count": 1019889
+   },
+   "caption_summary": "AI motion-transfer trending clip insert",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 68,
+   "date": "2026-10-31",
+   "datetime_returned": "2026-10-31 04:26:39",
+   "url": "https://www.instagram.com/reel/DfKCtxQR3Jt/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Drop-scroll gallery-to-real items",
+   "skill_ids": [
+    "O23"
+   ],
+   "metrics": {
+    "likes": null,
+    "comments": 130,
+    "play_count": null
+   },
+   "caption_summary": "Drop-scroll gallery-to-real items",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 69,
+   "date": "2026-10-30",
+   "datetime_returned": "2026-10-30 05:38:23",
+   "url": "https://www.instagram.com/reel/DfHmXzosL-4/",
+   "type": "reel/video",
+   "classification": "showcase",
+   "topic_summary": "Windshield-ad comedy skit",
+   "skill_ids": [],
+   "metrics": {
+    "likes": 19987,
+    "comments": 224,
+    "play_count": 861142
+   },
+   "caption_summary": "Windshield-ad comedy skit",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": false,
+    "on_screen_text_available": true,
+    "note": "no transcript returned"
+   }
+  },
+  {
+   "rank_latest": 70,
+   "date": "2026-10-29",
+   "datetime_returned": "2026-10-29 03:57:37",
+   "url": "https://www.instagram.com/reel/DfE18gCxPdY/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "AI drift-car birthday scene from references",
+   "skill_ids": [
+    "O3"
+   ],
+   "metrics": {
+    "likes": 46878,
+    "comments": 34530,
+    "play_count": 3206777
+   },
+   "caption_summary": "AI drift-car birthday scene from references",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 71,
+   "date": "2026-10-28",
+   "datetime_returned": "2026-10-28 01:45:46",
+   "url": "https://www.instagram.com/reel/DfCCDf0RAh_/",
+   "type": "reel/video",
+   "classification": "showcase",
+   "topic_summary": "Social-circle comedy clip",
+   "skill_ids": [],
+   "metrics": {
+    "likes": 119273,
+    "comments": 940,
+    "play_count": 19537375
+   },
+   "caption_summary": "Social-circle comedy clip",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 72,
+   "date": "2026-10-27",
+   "datetime_returned": "2026-10-27 04:12:28",
+   "url": "https://www.instagram.com/reel/De_t7nxsMc8/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "AI motion-transfer character swap",
+   "skill_ids": [
+    "O2"
+   ],
+   "metrics": {
+    "likes": 86089,
+    "comments": 405,
+    "play_count": 2665855
+   },
+   "caption_summary": "AI motion-transfer character swap",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 73,
+   "date": "2026-10-27",
+   "datetime_returned": "2026-10-27 01:49:58",
+   "url": "https://www.instagram.com/reel/De_dzK1R8Jh/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Phone-screen playlist wall composite",
+   "skill_ids": [
+    "O21"
+   ],
+   "metrics": {
+    "likes": 39781,
+    "comments": 153,
+    "play_count": 1557990
+   },
+   "caption_summary": "Phone-screen playlist wall composite",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 74,
+   "date": "2026-10-26",
+   "datetime_returned": "2026-10-26 16:46:48",
+   "url": "https://www.instagram.com/reel/De-fpXYMTBp/",
+   "type": "reel/video",
+   "classification": "showcase",
+   "topic_summary": "Trust/bow performance clip",
+   "skill_ids": [],
+   "metrics": {
+    "likes": 58680,
+    "comments": 510,
+    "play_count": 2299170
+   },
+   "caption_summary": "Trust/bow performance clip",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": false,
+    "on_screen_text_available": true,
+    "note": "no transcript returned"
+   }
+  },
+  {
+   "rank_latest": 75,
+   "date": "2026-10-26",
+   "datetime_returned": "2026-10-26 03:10:28",
+   "url": "https://www.instagram.com/reel/De9CGxAsg9l/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Pinch-zoom small text (repost)",
+   "skill_ids": [
+    "O11"
+   ],
+   "metrics": {
+    "likes": 11479,
+    "comments": 70,
+    "play_count": 881256
+   },
+   "caption_summary": "Pinch-zoom small text (repost)",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 76,
+   "date": "2026-10-25",
+   "datetime_returned": "2026-10-25 05:17:40",
+   "url": "https://www.instagram.com/reel/De6rxk_MpIQ/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "CapCut camera-tracking workout",
+   "skill_ids": [
+    "O17"
+   ],
+   "metrics": {
+    "likes": 230276,
+    "comments": 257,
+    "play_count": 8895456
+   },
+   "caption_summary": "CapCut camera-tracking workout",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 77,
+   "date": "2026-10-24",
+   "datetime_returned": "2026-10-24 01:46:34",
+   "url": "https://www.instagram.com/reel/De3u1Tfxp_X/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "AI motion-transfer model-car to real car",
+   "skill_ids": [
+    "O2"
+   ],
+   "metrics": {
+    "likes": 108709,
+    "comments": 710,
+    "play_count": 3377666
+   },
+   "caption_summary": "AI motion-transfer model-car to real car",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 78,
+   "date": "2026-10-23",
+   "datetime_returned": "2026-10-23 02:16:53",
+   "url": "https://www.instagram.com/reel/De1Nr0ZRc6m/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Alternating-scene flicker edit",
+   "skill_ids": [
+    "N12"
+   ],
+   "metrics": {
+    "likes": 69726,
+    "comments": 154,
+    "play_count": 2107005
+   },
+   "caption_summary": "Alternating-scene flicker edit",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 79,
+   "date": "2026-10-22",
+   "datetime_returned": "2026-10-22 08:21:36",
+   "url": "https://www.instagram.com/reel/DezSQWqMtuY/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "AI motion-transfer dunk scene",
+   "skill_ids": [
+    "O2"
+   ],
+   "metrics": {
+    "likes": 23652,
+    "comments": 117,
+    "play_count": 1148096
+   },
+   "caption_summary": "AI motion-transfer dunk scene",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 80,
+   "date": "2026-10-22",
+   "datetime_returned": "2026-10-22 02:36:38",
+   "url": "https://www.instagram.com/reel/DeyrAIvsY1a/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "T-shirt-cover outfit-through transition",
+   "skill_ids": [
+    "O5"
+   ],
+   "metrics": {
+    "likes": null,
+    "comments": 62,
+    "play_count": null
+   },
+   "caption_summary": "T-shirt-cover outfit-through transition",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 81,
+   "date": "2026-10-21",
+   "datetime_returned": "2026-10-21 09:42:07",
+   "url": "https://www.instagram.com/reel/Dew2yfgMEa3/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "AI giant pet in city from photo",
+   "skill_ids": [
+    "O3"
+   ],
+   "metrics": {
+    "likes": null,
+    "comments": 2297,
+    "play_count": null
+   },
+   "caption_summary": "AI giant pet in city from photo",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 82,
+   "date": "2026-10-21",
+   "datetime_returned": "2026-10-21 03:57:49",
+   "url": "https://www.instagram.com/reel/DewPjk0sFpy/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Story-style carousel template (repost)",
+   "skill_ids": [
+    "O13"
+   ],
+   "metrics": {
+    "likes": null,
+    "comments": 37,
+    "play_count": null
+   },
+   "caption_summary": "Story-style carousel template (repost)",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 83,
+   "date": "2026-10-20",
+   "datetime_returned": "2026-10-20 07:38:28",
+   "url": "https://www.instagram.com/reel/DeuDxPQRQ3w/",
+   "type": "reel/video",
+   "classification": "showcase",
+   "topic_summary": "Subway 'what if' short story",
+   "skill_ids": [],
+   "metrics": {
+    "likes": 12645,
+    "comments": 287,
+    "play_count": 698985
+   },
+   "caption_summary": "Subway 'what if' short story",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": false,
+    "on_screen_text_available": true,
+    "note": "no transcript returned"
+   }
+  },
+  {
+   "rank_latest": 84,
+   "date": "2026-10-19",
+   "datetime_returned": "2026-10-19 08:22:07",
+   "url": "https://www.instagram.com/reel/DerkGUXs3A-/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "AI motion-transfer celebration recreation",
+   "skill_ids": [
+    "O2"
+   ],
+   "metrics": {
+    "likes": 29861,
+    "comments": 284,
+    "play_count": 1099138
+   },
+   "caption_summary": "AI motion-transfer celebration recreation",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 85,
+   "date": "2026-10-18",
+   "datetime_returned": "2026-10-18 16:28:13",
+   "url": "https://www.instagram.com/reel/Dep28ues8ST/",
+   "type": "reel/video",
+   "classification": "showcase",
+   "topic_summary": "Future-of-traffic comedy clip",
+   "skill_ids": [],
+   "metrics": {
+    "likes": 83177,
+    "comments": 814,
+    "play_count": 2555683
+   },
+   "caption_summary": "Future-of-traffic comedy clip",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 86,
+   "date": "2026-10-18",
+   "datetime_returned": "2026-10-18 03:33:16",
+   "url": "https://www.instagram.com/reel/DeoeV3qRfBX/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Drink photo swipe-up match cut",
+   "skill_ids": [
+    "O5"
+   ],
+   "metrics": {
+    "likes": null,
+    "comments": 65,
+    "play_count": null
+   },
+   "caption_summary": "Drink photo swipe-up match cut",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 87,
+   "date": "2026-10-17",
+   "datetime_returned": "2026-10-17 01:18:02",
+   "url": "https://www.instagram.com/reel/DelqLF1RqBK/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Freeze-frame video carousel template",
+   "skill_ids": [
+    "O14",
+    "O13"
+   ],
+   "metrics": {
+    "likes": 81301,
+    "comments": 128,
+    "play_count": 4382200
+   },
+   "caption_summary": "Freeze-frame video carousel template",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 88,
+   "date": "2026-10-16",
+   "datetime_returned": "2026-10-16 05:37:47",
+   "url": "https://www.instagram.com/reel/Deji7PFsKTe/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "AI motion-transfer character add to clip",
+   "skill_ids": [
+    "O2"
+   ],
+   "metrics": {
+    "likes": 44763,
+    "comments": 370,
+    "play_count": 1779734
+   },
+   "caption_summary": "AI motion-transfer character add to clip",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 89,
+   "date": "2026-10-15",
+   "datetime_returned": "2026-10-15 09:41:27",
+   "url": "https://www.instagram.com/reel/DehZ-uUsPh9/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "AI motion-transfer car/card trend",
+   "skill_ids": [
+    "O2"
+   ],
+   "metrics": {
+    "likes": 54749,
+    "comments": 429,
+    "play_count": 1690042
+   },
+   "caption_summary": "AI motion-transfer car/card trend",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 90,
+   "date": "2026-10-15",
+   "datetime_returned": "2026-10-15 06:11:56",
+   "url": "https://www.instagram.com/reel/DehBnWis4a7/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Finger-circle city transition",
+   "skill_ids": [
+    "O5"
+   ],
+   "metrics": {
+    "likes": 55969,
+    "comments": 105,
+    "play_count": 2749428
+   },
+   "caption_summary": "Finger-circle city transition",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 91,
+   "date": "2026-10-15",
+   "datetime_returned": "2026-10-15 02:00:16",
+   "url": "https://www.instagram.com/reel/DegkiPHRb_d/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "AI agent mixed-media paper-sketch restyle",
+   "skill_ids": [
+    "O4"
+   ],
+   "metrics": {
+    "likes": 10836,
+    "comments": 1751,
+    "play_count": 671951
+   },
+   "caption_summary": "AI agent mixed-media paper-sketch restyle",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 92,
+   "date": "2026-10-14",
+   "datetime_returned": "2026-10-14 09:04:04",
+   "url": "https://www.instagram.com/reel/Deev8KjMITH/",
+   "type": "reel/video",
+   "classification": "other",
+   "topic_summary": "Smart-glasses creator uses",
+   "skill_ids": [],
+   "metrics": {
+    "likes": null,
+    "comments": 42,
+    "play_count": null
+   },
+   "caption_summary": "Smart-glasses creator uses",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 93,
+   "date": "2026-10-13",
+   "datetime_returned": "2026-10-13 01:30:50",
+   "url": "https://www.instagram.com/reel/DebYcTrMjXb/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Animated goldfish sticker depth photo",
+   "skill_ids": [
+    "O19"
+   ],
+   "metrics": {
+    "likes": null,
+    "comments": 38,
+    "play_count": null
+   },
+   "caption_summary": "Animated goldfish sticker depth photo",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 94,
+   "date": "2026-10-12",
+   "datetime_returned": "2026-10-12 05:31:09",
+   "url": "https://www.instagram.com/reel/DeZPDadstLx/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "AI start/end-frame raven transition",
+   "skill_ids": [
+    "N2"
+   ],
+   "metrics": {
+    "likes": 69455,
+    "comments": 10492,
+    "play_count": 2480962
+   },
+   "caption_summary": "AI start/end-frame raven transition",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 95,
+   "date": "2026-10-12",
+   "datetime_returned": "2026-10-12 01:16:14",
+   "url": "https://www.instagram.com/reel/DeYx-urM9eu/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Multi-jump flash composite",
+   "skill_ids": [
+    "O18",
+    "O16"
+   ],
+   "metrics": {
+    "likes": 116967,
+    "comments": 142,
+    "play_count": 3189625
+   },
+   "caption_summary": "Multi-jump flash composite",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 96,
+   "date": "2026-10-11",
+   "datetime_returned": "2026-10-11 09:43:07",
+   "url": "https://www.instagram.com/reel/DeXHJ6QscMI/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "AI agent liquid car-logo transformation",
+   "skill_ids": [
+    "O4"
+   ],
+   "metrics": {
+    "likes": 52543,
+    "comments": 12643,
+    "play_count": 3363681
+   },
+   "caption_summary": "AI agent liquid car-logo transformation",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 97,
+   "date": "2026-10-11",
+   "datetime_returned": "2026-10-11 03:13:09",
+   "url": "https://www.instagram.com/reel/DeWahNPRUYh/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Pinch-zoom text (repost)",
+   "skill_ids": [
+    "O11"
+   ],
+   "metrics": {
+    "likes": 139707,
+    "comments": 602,
+    "play_count": 7146015
+   },
+   "caption_summary": "Pinch-zoom text (repost)",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 98,
+   "date": "2026-10-10",
+   "datetime_returned": "2026-10-10 10:29:49",
+   "url": "https://www.instagram.com/reel/DeUnkgTMnH_/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Card-swipe car reveal transition",
+   "skill_ids": [
+    "O5"
+   ],
+   "metrics": {
+    "likes": 159916,
+    "comments": 445,
+    "play_count": 4120623
+   },
+   "caption_summary": "Card-swipe car reveal transition",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 99,
+   "date": "2026-10-10",
+   "datetime_returned": "2026-10-10 00:57:58",
+   "url": "https://www.instagram.com/reel/DeTmPjAss48/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "Cut-out video/photo collage template",
+   "skill_ids": [
+    "O13",
+    "O14"
+   ],
+   "metrics": {
+    "likes": null,
+    "comments": 44,
+    "play_count": null
+   },
+   "caption_summary": "Cut-out video/photo collage template",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  },
+  {
+   "rank_latest": 100,
+   "date": "2026-10-09",
+   "datetime_returned": "2026-10-09 09:53:27",
+   "url": "https://www.instagram.com/reel/DeR-rpEMmWQ/",
+   "type": "reel/video",
+   "classification": "tutorial",
+   "topic_summary": "AI agent car-celebration scene",
+   "skill_ids": [
+    "O4",
+    "O3"
+   ],
+   "metrics": {
+    "likes": null,
+    "comments": 4210,
+    "play_count": null
+   },
+   "caption_summary": "AI agent car-celebration scene",
+   "media_understanding": {
+    "available": true,
+    "transcript_available": true,
+    "on_screen_text_available": true,
+    "note": "transcript + on-screen text returned"
+   }
+  }
+ ]
+}

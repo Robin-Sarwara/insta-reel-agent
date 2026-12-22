@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import re
 import subprocess
 import wave
 from pathlib import Path
@@ -115,12 +116,16 @@ def _render_camera_frame(
 
 
 def _compute_camera_pose(
-    cam_spec: dict[str, Any],
+    cam_spec: Any,
     prog: float,
     t_sec: float,
     sfx_times_in_scene: Sequence[float],
 ) -> tuple[float, float, float, float, float]:
     """Return `(scale, pan_x_norm, pan_y_norm, shake_x_px, shake_y_px)` for the current frame."""
+    if isinstance(cam_spec, str):
+        cam_spec = {"type": cam_spec}
+    elif not isinstance(cam_spec, dict):
+        cam_spec = {}
     c_type = str(cam_spec.get("type") or "slow_zoom_in").lower()
     s0 = float(cam_spec.get("scale_start", 1.0))
     s1 = float(cam_spec.get("scale_end", 1.10))
@@ -493,6 +498,157 @@ def _load_wav_mono_44k(ffmpeg_exe: str, src: Path, tmp_wav: Path) -> np.ndarray:
     return raw
 
 
+def _normalize_sfx_cues(raw_cues: Any, scene_start: float, scene_end: float) -> list[dict[str, Any]]:
+    """Normalize heterogeneous Gemini `sfx_cues` formats into `{"time_sec", "sfx", "volume_db"}` dicts.
+
+    Supports:
+    - Plain strings: `["howling_polar_wind", "snow_boots_crunch"]` (evenly spaced across the scene)
+    - Dicts with relative offsets: `{"offset_sec": 1.2, "sfx": "...", "volume_db": -8.0}` or `time_offset_sec`
+    - Dicts with absolute timestamps: `{"time_sec": 6.5, "sfx": "...", "volume_db": -12.0}`
+    """
+    if not raw_cues:
+        return []
+    if isinstance(raw_cues, str):
+        items: list[Any] = [raw_cues]
+    elif isinstance(raw_cues, (list, tuple)):
+        items = list(raw_cues)
+    else:
+        return []
+
+    str_positions = [i for i, it in enumerate(items) if isinstance(it, str) and it.strip()]
+    str_count = len(str_positions)
+    str_rank = {pos: rank for rank, pos in enumerate(str_positions)}
+    span_start = float(scene_start) + 0.15
+    span_end = max(span_start, float(scene_end) - 0.5)
+
+    out: list[dict[str, Any]] = []
+    for idx, cue in enumerate(items):
+        if isinstance(cue, str):
+            cue_name = cue.strip()
+            if not cue_name:
+                continue
+            if str_count <= 1:
+                cue_t = span_start
+            else:
+                frac = str_rank[idx] / float(str_count - 1)
+                cue_t = span_start + (span_end - span_start) * frac
+            out.append({"time_sec": round(max(0.0, cue_t), 3), "sfx": cue_name, "volume_db": -10.0})
+            continue
+
+        if not isinstance(cue, dict):
+            continue
+
+        cue_name = ""
+        for k in ("sfx", "name", "sound", "cue", "type"):
+            val = cue.get(k)
+            if isinstance(val, str) and val.strip():
+                cue_name = val.strip()
+                break
+        if not cue_name:
+            continue
+
+        cue_t: float | None = None
+        for k in ("time_sec", "time", "at_sec", "start_sec"):
+            if cue.get(k) is not None:
+                try:
+                    cue_t = float(cue[k])
+                    break
+                except (TypeError, ValueError):
+                    pass
+        if cue_t is None:
+            for k in ("offset_sec", "time_offset_sec"):
+                if cue.get(k) is not None:
+                    try:
+                        cue_t = float(scene_start) + float(cue[k])
+                        break
+                    except (TypeError, ValueError):
+                        pass
+        if cue_t is None:
+            cue_t = float(scene_start)
+
+        vol_db = -8.0
+        if cue.get("volume_db") is not None:
+            try:
+                vol_db = float(cue["volume_db"])
+            except (TypeError, ValueError):
+                vol_db = -8.0
+
+        out.append({"time_sec": round(max(0.0, cue_t), 3), "sfx": cue_name, "volume_db": vol_db})
+    return out
+
+
+def _normalize_transition_name(val: Any, default: str) -> str:
+    if isinstance(val, dict):
+        for k in ("type", "name"):
+            v = val.get(k)
+            if isinstance(v, str) and v.strip():
+                return v.strip()
+        return default
+    if isinstance(val, str) and val.strip():
+        return val.strip()
+    return default
+
+
+def normalize_story_timeline(timeline: Sequence[dict[str, Any]], total_dur: float) -> list[dict[str, Any]]:
+    """Normalize schema drift across Gemini-generated `integration_edit_script.json` timelines."""
+    out: list[dict[str, Any]] = []
+    cursor = 0.0
+    for i, raw_sc in enumerate(timeline):
+        sc = dict(raw_sc)
+        raw_sn = sc.get("scene_number") or sc.get("scene_index") or sc.get("panel_index") or (i + 1)
+        try:
+            sc["scene_number"] = int(raw_sn)
+        except (TypeError, ValueError):
+            sc["scene_number"] = i + 1
+
+        try:
+            start_sec = float(sc["start_sec"]) if sc.get("start_sec") is not None else cursor
+        except (TypeError, ValueError):
+            start_sec = cursor
+        if sc.get("end_sec") is not None:
+            try:
+                end_sec = float(sc["end_sec"])
+            except (TypeError, ValueError):
+                end_sec = start_sec + 5.0
+        elif sc.get("duration_sec") is not None:
+            try:
+                end_sec = start_sec + float(sc["duration_sec"])
+            except (TypeError, ValueError):
+                end_sec = start_sec + 5.0
+        else:
+            end_sec = total_dur if i == len(timeline) - 1 else start_sec + 5.0
+        if end_sec < start_sec:
+            end_sec = start_sec
+        sc["start_sec"] = round(start_sec, 3)
+        sc["end_sec"] = round(end_sec, 3)
+        sc["duration_sec"] = round(end_sec - start_sec, 3)
+        cursor = end_sec
+
+        cm = sc.get("camera_motion")
+        if isinstance(cm, str) and cm.strip():
+            sc["camera_motion"] = {
+                "type": cm.strip(),
+                "scale_start": 1.0,
+                "scale_end": 1.10,
+                "easing": "ease_in_out",
+            }
+        elif isinstance(cm, dict):
+            sc["camera_motion"] = dict(cm)
+        else:
+            sc["camera_motion"] = {
+                "type": "slow_zoom_in",
+                "scale_start": 1.0,
+                "scale_end": 1.10,
+                "easing": "ease_in_out",
+            }
+
+        sc["transition_in"] = _normalize_transition_name(sc.get("transition_in"), "hard_cut")
+        sc["transition_out"] = _normalize_transition_name(sc.get("transition_out"), "cross_dissolve")
+        sc["sfx_cues"] = _normalize_sfx_cues(sc.get("sfx_cues"), start_sec, end_sec)
+        out.append(sc)
+    return out
+
+
 def build_story_audio_mix(
     ffmpeg_exe: str,
     *,
@@ -527,15 +683,16 @@ def build_story_audio_mix(
     sfx_buf = np.zeros(n_total, dtype=np.float32)
     rng = np.random.default_rng(42)
     for sc in timeline:
-        for cue in sc.get("sfx_cues") or []:
-            cue_t = float(cue.get("time_sec", sc.get("start_sec", 0.0)))
-            cue_name = str(cue.get("sfx") or "")
-            vol_db = float(cue.get("volume_db", -8.0))
+        sc_start = float(sc.get("start_sec", 0.0))
+        sc_end = float(sc.get("end_sec", sc_start + 10.0))
+        for cue in _normalize_sfx_cues(sc.get("sfx_cues"), sc_start, sc_end):
+            cue_t = float(cue["time_sec"])
+            cue_name = str(cue["sfx"])
+            vol_db = float(cue["volume_db"])
             gain = min(0.95, 10.0 ** (vol_db / 20.0)) * 0.68
             if "rain" in cue_name.lower():
                 # Loop subtle rain gently across the opening atmospheric scene (up to 18s!)
                 rain_clip = _synth_sfx(cue_name, rng)
-                sc_end = float(sc.get("end_sec", cue_t + 10.0))
                 t_r = cue_t
                 rep_i = 0
                 while t_r < min(sc_end + 4.0, cue_t + 22.0):
@@ -801,10 +958,14 @@ def snap_timeline_to_spoken_scenes(
             first_by_scene[sn] = float(ph.start_sec)
 
     out = [dict(sc) for sc in timeline]
+    orig_bounds = [
+        (float(sc.get("start_sec", 0.0)), float(sc.get("end_sec", total_dur)))
+        for sc in out
+    ]
     out[0]["start_sec"] = 0.0
     prev_cut = 0.0
     for i in range(1, len(out)):
-        sn = int(out[i].get("scene_number") or (i + 1))
+        sn = int(out[i].get("scene_number") or out[i].get("scene_index") or out[i].get("panel_index") or (i + 1))
         orig_t = float(out[i].get("start_sec", prev_cut + 2.0))
         real_t = first_by_scene.get(sn)
         if real_t is not None and real_t > prev_cut + 1.2 and real_t < total_dur - 0.8 and abs(real_t - orig_t) <= 10.0:
@@ -817,6 +978,18 @@ def snap_timeline_to_spoken_scenes(
         prev_cut = new_cut
     out[-1]["end_sec"] = round(total_dur, 2)
     out[-1]["duration_sec"] = round(total_dur - float(out[-1]["start_sec"]), 2)
+
+    # Shift normalized SFX cue timestamps by each scene's cut delta so cues stay synced!
+    for sc, (orig_s, orig_e) in zip(out, orig_bounds):
+        new_s = float(sc["start_sec"])
+        new_e = float(sc["end_sec"])
+        delta = new_s - orig_s
+        norm_cues = _normalize_sfx_cues(sc.get("sfx_cues"), orig_s, orig_e)
+        shifted: list[dict[str, Any]] = []
+        for cue in norm_cues:
+            new_t = max(new_s, min(new_e, float(cue["time_sec"]) + delta))
+            shifted.append({**cue, "time_sec": round(new_t, 3)})
+        sc["sfx_cues"] = shifted
     return out
 
 
@@ -937,7 +1110,7 @@ def expand_long_scenes_with_subcuts(
 
         n_cuts = max(2, int(math.ceil(dur_s / 5.2)))
         cut_dur = dur_s / float(n_cuts)
-        sfx_all = list(sc.get("sfx_cues") or [])
+        sfx_all = _normalize_sfx_cues(sc.get("sfx_cues"), t0, t1)
         for ci in range(n_cuts):
             st = round(t0 + ci * cut_dur, 3)
             en = round(t1 if ci == n_cuts - 1 else (t0 + (ci + 1) * cut_dur), 3)
@@ -957,7 +1130,7 @@ def expand_long_scenes_with_subcuts(
             sub_sc["sfx_cues"] = [
                 c
                 for c in sfx_all
-                if (st - 0.01) <= float(c.get("time_sec", t0)) < (en + (0.05 if ci == n_cuts - 1 else -0.01))
+                if (st - 0.01) <= float(c["time_sec"]) < (en + (0.05 if ci == n_cuts - 1 else -0.01))
             ]
             expanded.append(sub_sc)
     return expanded
@@ -998,10 +1171,11 @@ def render_comic_story_part(
     output_mp4.parent.mkdir(parents=True, exist_ok=True)
 
     total_dur = float(meta.get("total_duration_sec") or timeline[-1].get("end_sec") or 30.0)
+    timeline = normalize_story_timeline(timeline, total_dur)
     total_frames = int(round(total_dur * fps))
-    bgm_db = float(meta.get("bgm_volume_db", -16.0))
-    sub_style = meta.get("subtitle_style") or {}
-    y_offset_pct = float(sub_style.get("y_offset_pct", 18.0))
+    bgm_db = float(meta.get("bgm_volume_db") if meta.get("bgm_volume_db") is not None else -16.0)
+    sub_style = meta.get("subtitle_style") if isinstance(meta.get("subtitle_style"), dict) else {}
+    y_offset_pct = float(sub_style.get("y_offset_pct") or 18.0)
     sub_y_top = max(0, min(STORY_H - 340, int(STORY_H * (1.0 - y_offset_pct / 100.0)) - 220))
 
     # 1. REAL verbatim transcription + 20ms MMS-300M CTC forced alignment + scene cut snapping!
@@ -1081,7 +1255,18 @@ def render_comic_story_part(
         if fname not in img_cache:
             img_p = part_dir / fname
             if not img_p.exists():
-                raise FileNotFoundError(f"Missing scene image: {img_p}")
+                m_pref = re.match(r"^(\d+)[_-]", fname)
+                fallback_matches: list[Path] = []
+                if m_pref:
+                    prefix = m_pref.group(1)
+                    for ext in ("png", "jpg", "jpeg", "webp"):
+                        fallback_matches.extend(sorted(part_dir.glob(f"{prefix}_*.{ext}")))
+                        fallback_matches.extend(sorted(part_dir.glob(f"{prefix}-*.{ext}")))
+                if fallback_matches:
+                    img_p = fallback_matches[0]
+                    logger.warning("Scene image '%s' missing; using prefix match '%s'.", fname, img_p.name)
+                else:
+                    raise FileNotFoundError(f"Missing scene image: {img_p}")
             img_cache[fname] = _load_supersampled_bgr(img_p, mult=1.28)
         scene_hi.append(img_cache[fname])
 
@@ -1129,7 +1314,7 @@ def render_comic_story_part(
         t0 = float(sc["start_sec"])
         t1 = float(sc["end_sec"])
         prog = max(0.0, min(1.0, (t_sec - t0) / max(0.1, t1 - t0)))
-        sfx_ts = [float(c.get("time_sec", t0)) for c in (sc.get("sfx_cues") or [])]
+        sfx_ts = [float(c["time_sec"]) for c in _normalize_sfx_cues(sc.get("sfx_cues"), t0, t1)]
         scale, px, py, sx, sy = _compute_camera_pose(sc.get("camera_motion") or {}, prog, t_sec, sfx_ts)
         return _render_camera_frame(scene_hi[s_idx], scale=scale, pan_x_norm=px, pan_y_norm=py, shake_x_px=sx, shake_y_px=sy)
 

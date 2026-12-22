@@ -1,0 +1,1953 @@
+{
+  "profile": "premiere_gal",
+  "posts_analysed": 100,
+  "date_range": [
+    "2025-04-24",
+    "2026-12-09"
+  ],
+  "note": "Latest 100 own public posts/Reels merged chronologically (95 Reels, 4 carousels, 1 image). Tagged/collab posts by other accounts and story highlights returned by the API were excluded. Dates are as returned by the API; no separate user_local field was present on post rows.",
+  "posts": [
+    {
+      "rank_latest_first": 1,
+      "date": "2026-12-09",
+      "datetime_as_returned": "2026-12-09 10:31:29",
+      "url": "https://www.instagram.com/reel/DgvOdXDp69V/",
+      "type": "reel",
+      "classification": "showcase",
+      "likes": 70,
+      "comments": 13,
+      "play_count": 4302,
+      "topic_summary": "Mirror-performance magic trick in costume; full tutorial offered by DM, not shown",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#marypoppins",
+        "#videoediting",
+        "#videoedits"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 2,
+      "date": "2026-11-12",
+      "datetime_as_returned": "2026-11-12 12:59:50",
+      "url": "https://www.instagram.com/reel/Dfp9_lMps_v/",
+      "type": "reel",
+      "classification": "showcase",
+      "likes": 612,
+      "comments": 34,
+      "play_count": 38817,
+      "topic_summary": "Adobe MAX sneak: audio event curve drives generated music-reactive video",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#AdobeMAX",
+        "#videoediting"
+      ],
+      "comment_keyword_cta": false
+    },
+    {
+      "rank_latest_first": 3,
+      "date": "2026-11-11",
+      "datetime_as_returned": "2026-11-11 19:51:22",
+      "url": "https://www.instagram.com/reel/DfoIPN5RtcC/",
+      "type": "reel",
+      "classification": "showcase",
+      "likes": 118,
+      "comments": 9,
+      "play_count": 5944,
+      "topic_summary": "Adobe MAX sneak: geometry-aware Photoshop brush wraps paint around 3D surfaces",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#adobemax"
+      ],
+      "comment_keyword_cta": false
+    },
+    {
+      "rank_latest_first": 4,
+      "date": "2026-11-11",
+      "datetime_as_returned": "2026-11-11 12:06:13",
+      "url": "https://www.instagram.com/reel/DfnSvSopwsC/",
+      "type": "reel",
+      "classification": "other",
+      "likes": 233,
+      "comments": 31,
+      "play_count": 18492,
+      "topic_summary": "NVIDIA booth: sketch-to-character local AI printed as collectible card",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#500",
+        "#ad",
+        "#adobemax",
+        "#nvidiapartner"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 5,
+      "date": "2026-11-11",
+      "datetime_as_returned": "2026-11-11 10:37:38",
+      "url": "https://www.instagram.com/reel/DfnI902J4fL/",
+      "type": "reel",
+      "classification": "tutorial",
+      "likes": 594,
+      "comments": 35,
+      "play_count": 14169,
+      "topic_summary": "Premiere v27 Effects panel live previews and drag-on glitch transition",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#AdobeMAX",
+        "#CommunityxAdobe",
+        "#Premiere"
+      ],
+      "comment_keyword_cta": false
+    },
+    {
+      "rank_latest_first": 6,
+      "date": "2026-11-06",
+      "datetime_as_returned": "2026-11-06 08:27:08",
+      "url": "https://www.instagram.com/reel/DfaAEIMJkza/",
+      "type": "reel",
+      "classification": "other",
+      "likes": 156,
+      "comments": 29,
+      "play_count": 20286,
+      "topic_summary": "Adobe MAX / NVIDIA laptop event promotion",
+      "media_understanding_flags": [],
+      "caption_hashtags": [],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 7,
+      "date": "2026-11-05",
+      "datetime_as_returned": "2026-11-05 09:39:29",
+      "url": "https://www.instagram.com/reel/DfXlMh-plwW/",
+      "type": "reel",
+      "classification": "tutorial",
+      "likes": 114,
+      "comments": 62,
+      "play_count": 6543,
+      "topic_summary": "Higgsfield plugin: AI reframe to landscape and time-of-day preset fix",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#higgsfieldcreator"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 8,
+      "date": "2026-10-28",
+      "datetime_as_returned": "2026-10-28 10:08:00",
+      "url": "https://www.instagram.com/reel/DfC7ergpAKN/",
+      "type": "reel",
+      "classification": "showcase",
+      "likes": 53,
+      "comments": 16,
+      "play_count": 2228,
+      "topic_summary": "Gal Toolkit Halloween transitions and animated stickers, layered for customising",
+      "media_understanding_flags": [],
+      "caption_hashtags": [],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 9,
+      "date": "2026-10-22",
+      "datetime_as_returned": "2026-10-22 09:12:25",
+      "url": "https://www.instagram.com/reel/DezX3usJnvD/",
+      "type": "reel",
+      "classification": "tutorial",
+      "likes": 81,
+      "comments": 13,
+      "play_count": 530592,
+      "topic_summary": "Generate a day-to-night timelapse from a reference frame inside Premiere",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#AdobePartner",
+        "#GenAi",
+        "#VideoEditing"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 10,
+      "date": "2026-10-14",
+      "datetime_as_returned": "2026-10-14 11:55:10",
+      "url": "https://www.instagram.com/reel/DefEdzfpKH7/",
+      "type": "reel",
+      "classification": "showcase",
+      "likes": 41,
+      "comments": 21,
+      "play_count": 2166,
+      "topic_summary": "Gal Toolkit update montage: object transitions, complex titles, social assets",
+      "media_understanding_flags": [],
+      "caption_hashtags": [],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 11,
+      "date": "2026-10-07",
+      "datetime_as_returned": "2026-10-07 11:17:30",
+      "url": "https://www.instagram.com/reel/DeM-YzAplSf/",
+      "type": "reel",
+      "classification": "tutorial",
+      "likes": 1291,
+      "comments": 196,
+      "play_count": 801470,
+      "topic_summary": "Generate Sound Effect from text prompt plus recorded voice guide",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#AdobePartner",
+        "#AdobePremiere",
+        "#PremiereGal",
+        "#SoundDesign",
+        "#ad"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 12,
+      "date": "2026-09-29",
+      "datetime_as_returned": "2026-09-29 09:49:15",
+      "url": "https://www.instagram.com/reel/Dd4OPuARNp1/",
+      "type": "reel",
+      "classification": "showcase",
+      "likes": 388,
+      "comments": 155,
+      "play_count": 13814,
+      "topic_summary": "Fictional export-button fantasy sequence made with AI visuals",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#videoediting"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 13,
+      "date": "2026-09-28",
+      "datetime_as_returned": "2026-09-28 10:56:19",
+      "url": "https://www.instagram.com/p/Dd1w7LIpeiE/",
+      "type": "image",
+      "classification": "other",
+      "likes": 215,
+      "comments": 34,
+      "play_count": null,
+      "topic_summary": "Premiere course enrolment announcement (image)",
+      "media_understanding_flags": [
+        "non-video: no media-understanding"
+      ],
+      "caption_hashtags": [],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 14,
+      "date": "2026-09-25",
+      "datetime_as_returned": "2026-09-25 08:44:01",
+      "url": "https://www.instagram.com/reel/Ddtzgqtpmyk/",
+      "type": "reel",
+      "classification": "other",
+      "likes": 218,
+      "comments": 109,
+      "play_count": 13567,
+      "topic_summary": "Course advertisement with water-splash hook",
+      "media_understanding_flags": [],
+      "caption_hashtags": [],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 15,
+      "date": "2026-09-23",
+      "datetime_as_returned": "2026-09-23 08:35:45",
+      "url": "https://www.instagram.com/reel/DdopG1SpgA4/",
+      "type": "reel",
+      "classification": "other",
+      "likes": 18,
+      "comments": 6,
+      "play_count": 4055,
+      "topic_summary": "Course advertisement with staged-fall hook",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#Premiere",
+        "#videoediting"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 16,
+      "date": "2026-09-21",
+      "datetime_as_returned": "2026-09-21 09:44:15",
+      "url": "https://www.instagram.com/reel/DdjnTFgJ3cH/",
+      "type": "reel",
+      "classification": "other",
+      "likes": 60,
+      "comments": 34,
+      "play_count": 6150,
+      "topic_summary": "Course advertisement with food-throw hook",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#Premiere",
+        "#VideoEditing"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 17,
+      "date": "2026-09-18",
+      "datetime_as_returned": "2026-09-18 08:21:47",
+      "url": "https://www.instagram.com/reel/DdbvWK0JKQa/",
+      "type": "reel",
+      "classification": "other",
+      "likes": 40,
+      "comments": 16,
+      "play_count": 2554,
+      "topic_summary": "Free workshop advertisement with BMX-crash metaphor",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#premiere",
+        "#videoediting"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 18,
+      "date": "2026-09-16",
+      "datetime_as_returned": "2026-09-16 07:51:18",
+      "url": "https://www.instagram.com/reel/DdWiUTgpnKg/",
+      "type": "reel",
+      "classification": "other",
+      "likes": 75,
+      "comments": 63,
+      "play_count": 4667,
+      "topic_summary": "Free workshop advertisement with suitcase-fall gag",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#videoediting"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 19,
+      "date": "2026-09-14",
+      "datetime_as_returned": "2026-09-14 07:53:12",
+      "url": "https://www.instagram.com/reel/DdRZJqMpQK_/",
+      "type": "reel",
+      "classification": "other",
+      "likes": 77,
+      "comments": 69,
+      "play_count": 5041,
+      "topic_summary": "Free workshop advertisement with horse-fall hook",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#videoediting"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 20,
+      "date": "2026-09-08",
+      "datetime_as_returned": "2026-09-08 08:40:21",
+      "url": "https://www.instagram.com/reel/DdCBRMhJGMG/",
+      "type": "reel",
+      "classification": "other",
+      "likes": 127,
+      "comments": 19,
+      "play_count": 4173,
+      "topic_summary": "Discussion debunking the five-second hook / retention-editing myth",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#creators",
+        "#videoediting"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 21,
+      "date": "2026-08-27",
+      "datetime_as_returned": "2026-08-27 14:57:11",
+      "url": "https://www.instagram.com/reel/DcjzChjh0wj/",
+      "type": "reel",
+      "classification": "other",
+      "likes": 47,
+      "comments": 7,
+      "play_count": 2292,
+      "topic_summary": "Course survey asking editors' biggest Premiere struggle",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#course",
+        "#premiere",
+        "#videoediting"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 22,
+      "date": "2026-08-25",
+      "datetime_as_returned": "2026-08-25 12:50:49",
+      "url": "https://www.instagram.com/reel/DcebMN7B-4d/",
+      "type": "reel",
+      "classification": "tutorial",
+      "likes": 172,
+      "comments": 19,
+      "play_count": 5643,
+      "topic_summary": "Transcript censored-words list with bleep/mute/custom audio replacement",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#premiere",
+        "#videoediting"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 23,
+      "date": "2026-08-14",
+      "datetime_as_returned": "2026-08-14 12:00:55",
+      "url": "https://www.instagram.com/reel/DcCAoOUJ9hG/",
+      "type": "reel",
+      "classification": "tutorial",
+      "likes": 81,
+      "comments": 24,
+      "play_count": 3908,
+      "topic_summary": "AI title animations via start/end frames and materialised text",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#animation",
+        "#artlistcreator",
+        "#motiongraphics",
+        "#video"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 24,
+      "date": "2026-08-13",
+      "datetime_as_returned": "2026-08-13 11:39:27",
+      "url": "https://www.instagram.com/reel/Db_ZTSgpxX4/",
+      "type": "reel",
+      "classification": "other",
+      "likes": 213,
+      "comments": 411,
+      "play_count": 7300,
+      "topic_summary": "Gal Toolkit free-plan announcement",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#Premiere",
+        "#VideoEditors",
+        "#aftereffects"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 25,
+      "date": "2026-08-11",
+      "datetime_as_returned": "2026-08-11 13:28:48",
+      "url": "https://www.instagram.com/reel/Db6cYhkS1o1/",
+      "type": "reel",
+      "classification": "tutorial",
+      "likes": 262,
+      "comments": 193,
+      "play_count": 21805,
+      "topic_summary": "AutoEdit/Claude plugin rough cut, silence cutter and paste-image tools",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#premiere",
+        "#videoediting"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 26,
+      "date": "2026-08-07",
+      "datetime_as_returned": "2026-08-07 20:12:53",
+      "url": "https://www.instagram.com/p/Dbw3u8LFE2f/",
+      "type": "carousel",
+      "classification": "other",
+      "likes": 259,
+      "comments": 33,
+      "play_count": null,
+      "topic_summary": "Personal carousel, no editing instruction",
+      "media_understanding_flags": [
+        "non-video: no media-understanding"
+      ],
+      "caption_hashtags": [],
+      "comment_keyword_cta": false
+    },
+    {
+      "rank_latest_first": 27,
+      "date": "2026-08-06",
+      "datetime_as_returned": "2026-08-06 10:32:01",
+      "url": "https://www.instagram.com/reel/DbtP-dJJwbN/",
+      "type": "reel",
+      "classification": "tutorial",
+      "likes": 198,
+      "comments": 31,
+      "play_count": 66553,
+      "topic_summary": "Premiere Color Mode: colour-shift controls, object mask, style presets",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#adobepartner",
+        "#colormode",
+        "#premiere"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 28,
+      "date": "2026-08-04",
+      "datetime_as_returned": "2026-08-04 16:11:03",
+      "url": "https://www.instagram.com/reel/DbotW05JbAa/",
+      "type": "reel",
+      "classification": "tutorial",
+      "likes": 203,
+      "comments": 171,
+      "play_count": 7331,
+      "topic_summary": "Project Sorter script auto-files a messy Project panel by asset type",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#AfterEffects",
+        "#Premiere",
+        "#videoediting"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 29,
+      "date": "2026-07-30",
+      "datetime_as_returned": "2026-07-30 15:22:33",
+      "url": "https://www.instagram.com/reel/Dbbv3iXBgyG/",
+      "type": "reel",
+      "classification": "tutorial",
+      "likes": 569,
+      "comments": 669,
+      "play_count": 286009,
+      "topic_summary": "Krotos video-to-sound: auto ambience plus riser/impact transitions",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#premiere",
+        "#sound",
+        "#sounddesign",
+        "#videoediting"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 30,
+      "date": "2026-07-28",
+      "datetime_as_returned": "2026-07-28 13:06:42",
+      "url": "https://www.instagram.com/reel/DbWWkuqhR22/",
+      "type": "reel",
+      "classification": "tutorial",
+      "likes": 1096,
+      "comments": 192,
+      "play_count": 2128975,
+      "topic_summary": "Object-mask tracked exposure fix inside Color Mode, feathering, before/after key",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#Premiere",
+        "#color",
+        "#videoediting"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 31,
+      "date": "2026-07-15",
+      "datetime_as_returned": "2026-07-15 13:04:52",
+      "url": "https://www.instagram.com/reel/Da04PWahTPZ/",
+      "type": "reel",
+      "classification": "tutorial",
+      "likes": 278,
+      "comments": 43,
+      "play_count": 7288,
+      "topic_summary": "Music Remix tool retimes a track to exact duration with natural ending",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#premiere",
+        "#videoediting"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 32,
+      "date": "2026-07-09",
+      "datetime_as_returned": "2026-07-09 09:04:02",
+      "url": "https://www.instagram.com/reel/Dak_nTXpGNR/",
+      "type": "reel",
+      "classification": "tutorial",
+      "likes": 254,
+      "comments": 49,
+      "play_count": 7522,
+      "topic_summary": "Artlist one-click AI Apps: glam title, super zoom, car-crash effect",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#ad",
+        "#artlistcreator",
+        "#videocreator"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 33,
+      "date": "2026-07-06",
+      "datetime_as_returned": "2026-07-06 12:28:42",
+      "url": "https://www.instagram.com/reel/DadoaHePQ9V/",
+      "type": "reel",
+      "classification": "tutorial",
+      "likes": 71,
+      "comments": 12,
+      "play_count": 2848,
+      "topic_summary": "Search and import free stock inside Gal Toolkit at chosen resolution",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#aftereffects",
+        "#footage",
+        "#premiere",
+        "#videoediting"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 34,
+      "date": "2026-06-30",
+      "datetime_as_returned": "2026-06-30 09:41:13",
+      "url": "https://www.instagram.com/reel/DaN48YBJpqZ/",
+      "type": "reel",
+      "classification": "tutorial",
+      "likes": 180,
+      "comments": 64,
+      "play_count": 14065,
+      "topic_summary": "Copy Pasta: paste a copied web image straight onto the timeline",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#premiere",
+        "#videoediting"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 35,
+      "date": "2026-06-17",
+      "datetime_as_returned": "2026-06-17 13:14:30",
+      "url": "https://www.instagram.com/reel/DZszBmpSLYr/",
+      "type": "reel",
+      "classification": "showcase",
+      "likes": 65,
+      "comments": 20,
+      "play_count": 2428,
+      "topic_summary": "Yoga pose match cuts across AI-generated locations",
+      "media_understanding_flags": [],
+      "caption_hashtags": [],
+      "comment_keyword_cta": false
+    },
+    {
+      "rank_latest_first": 36,
+      "date": "2026-05-29",
+      "datetime_as_returned": "2026-05-29 10:04:47",
+      "url": "https://www.instagram.com/reel/DY7iB5ep38c/",
+      "type": "reel",
+      "classification": "tutorial",
+      "likes": 107,
+      "comments": 23,
+      "play_count": 3833,
+      "topic_summary": "AI avatar pickup lines and multilingual delivery from still plus voice clone",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#ArtlistPartner",
+        "#ContentCreator",
+        "#VideoEditing",
+        "#ad"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 37,
+      "date": "2026-05-18",
+      "datetime_as_returned": "2026-05-18 13:12:59",
+      "url": "https://www.instagram.com/reel/DYfjGFGh-1O/",
+      "type": "reel",
+      "classification": "showcase",
+      "likes": 134,
+      "comments": 62,
+      "play_count": 4663,
+      "topic_summary": "Gal Toolkit MAX launch: searchable effects, stock and scripts",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#aftereffects",
+        "#effects",
+        "#premiere",
+        "#videoediting"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 38,
+      "date": "2026-05-05",
+      "datetime_as_returned": "2026-05-05 09:32:46",
+      "url": "https://www.instagram.com/reel/DX9rgWkJHQr/",
+      "type": "reel",
+      "classification": "tutorial",
+      "likes": 236,
+      "comments": 245,
+      "play_count": 6308,
+      "topic_summary": "Color Mode overview: clip/group/sequence-level adjustments, presets and LUTs",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#color",
+        "#premiere",
+        "#videoediting"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 39,
+      "date": "2026-04-22",
+      "datetime_as_returned": "2026-04-22 13:04:46",
+      "url": "https://www.instagram.com/reel/DXcllqmEv3l/",
+      "type": "reel",
+      "classification": "other",
+      "likes": 97,
+      "comments": 9,
+      "play_count": 1245,
+      "topic_summary": "Personal creator-life dance clip",
+      "media_understanding_flags": [
+        "no transcript returned"
+      ],
+      "caption_hashtags": [
+        "#contentcreator"
+      ],
+      "comment_keyword_cta": false
+    },
+    {
+      "rank_latest_first": 40,
+      "date": "2026-04-21",
+      "datetime_as_returned": "2026-04-21 13:33:53",
+      "url": "https://www.instagram.com/reel/DXaD3eHEi-q/",
+      "type": "reel",
+      "classification": "showcase",
+      "likes": 60,
+      "comments": 18,
+      "play_count": 2042,
+      "topic_summary": "Artlist Studio AI scene generation with characters and dialogue",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#aitools",
+        "#contentcreation",
+        "#filmmaking",
+        "#videocreator",
+        "#videoediting"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 41,
+      "date": "2026-04-02",
+      "datetime_as_returned": "2026-04-02 09:47:27",
+      "url": "https://www.instagram.com/reel/DWou8GHieHd/",
+      "type": "reel",
+      "classification": "other",
+      "likes": 452,
+      "comments": 21,
+      "play_count": 3533,
+      "topic_summary": "AI music / stick-horse promotional clip; no transcript or on-screen text returned",
+      "media_understanding_flags": [
+        "no transcript returned",
+        "no on-screen text returned",
+        "no narrative summary returned"
+      ],
+      "caption_hashtags": [
+        "#ai",
+        "#music"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 42,
+      "date": "2026-03-27",
+      "datetime_as_returned": "2026-03-27 20:08:34",
+      "url": "https://www.instagram.com/reel/DWaZZZMCXlj/",
+      "type": "reel",
+      "classification": "other",
+      "likes": 63,
+      "comments": 6,
+      "play_count": 2613,
+      "topic_summary": "Nostalgic childhood photo montage",
+      "media_understanding_flags": [
+        "no transcript returned"
+      ],
+      "caption_hashtags": [],
+      "comment_keyword_cta": false
+    },
+    {
+      "rank_latest_first": 43,
+      "date": "2026-03-19",
+      "datetime_as_returned": "2026-03-19 10:19:50",
+      "url": "https://www.instagram.com/reel/DWEvcg_ifkc/",
+      "type": "reel",
+      "classification": "tutorial",
+      "likes": 135,
+      "comments": 17,
+      "play_count": 4696,
+      "topic_summary": "Edit an archival childhood photo, then animate it into missing B-roll",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#aiart",
+        "#contentcreation",
+        "#generativeai",
+        "#premiere",
+        "#videoediting"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 44,
+      "date": "2026-03-13",
+      "datetime_as_returned": "2026-03-13 09:04:52",
+      "url": "https://www.instagram.com/reel/DV1JXWgieqG/",
+      "type": "reel",
+      "classification": "other",
+      "likes": 67,
+      "comments": 17,
+      "play_count": 2941,
+      "topic_summary": "Premiere course enrolment announcement",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#learn",
+        "#premiere",
+        "#premierecourse",
+        "#videoediting"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 45,
+      "date": "2026-02-22",
+      "datetime_as_returned": "2026-02-22 09:44:08",
+      "url": "https://www.instagram.com/reel/DVEaLHUCRj3/",
+      "type": "reel",
+      "classification": "showcase",
+      "likes": 49,
+      "comments": 14,
+      "play_count": 2151,
+      "topic_summary": "Stick-horse mockumentary character piece",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#mockumentary",
+        "#videoediting"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 46,
+      "date": "2026-02-20",
+      "datetime_as_returned": "2026-02-20 10:05:13",
+      "url": "https://www.instagram.com/reel/DU_TOLFAVnU/",
+      "type": "reel",
+      "classification": "tutorial",
+      "likes": 45,
+      "comments": 25,
+      "play_count": 3245,
+      "topic_summary": "Eddie AI prompt-based rough cut with automatic B-roll placement, then Premiere polish",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#hobbyhorse",
+        "#mockumentary",
+        "#stickhorse",
+        "#videoediting"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 47,
+      "date": "2026-02-13",
+      "datetime_as_returned": "2026-02-13 11:23:35",
+      "url": "https://www.instagram.com/reel/DUtaQ0EksOU/",
+      "type": "reel",
+      "classification": "other",
+      "likes": 50,
+      "comments": 14,
+      "play_count": 2483,
+      "topic_summary": "Editing-competition promotion",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#videoediting"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 48,
+      "date": "2026-02-10",
+      "datetime_as_returned": "2026-02-10 13:09:46",
+      "url": "https://www.instagram.com/reel/DUl4Y7_kxsM/",
+      "type": "reel",
+      "classification": "other",
+      "likes": 96,
+      "comments": 72,
+      "play_count": 3039,
+      "topic_summary": "Course early-adopter announcement",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#premiere",
+        "#videoediting"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 49,
+      "date": "2026-02-09",
+      "datetime_as_returned": "2026-02-09 12:30:27",
+      "url": "https://www.instagram.com/reel/DUjPDNYkspb/",
+      "type": "reel",
+      "classification": "other",
+      "likes": 57,
+      "comments": 3,
+      "play_count": 3864,
+      "topic_summary": "Super Bowl ad editing competition promotion; no transcript returned",
+      "media_understanding_flags": [
+        "no transcript returned",
+        "no on-screen text returned",
+        "no narrative summary returned"
+      ],
+      "caption_hashtags": [],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 50,
+      "date": "2026-01-26",
+      "datetime_as_returned": "2026-01-26 09:34:01",
+      "url": "https://www.instagram.com/reel/DT-3fJ5CYH7/",
+      "type": "reel",
+      "classification": "tutorial",
+      "likes": 152,
+      "comments": 54,
+      "play_count": 12891,
+      "topic_summary": "Add a giant creature to a city photo, then animate it as first frame",
+      "media_understanding_flags": [],
+      "caption_hashtags": [],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 51,
+      "date": "2026-01-15",
+      "datetime_as_returned": "2026-01-15 15:24:11",
+      "url": "https://www.instagram.com/p/DTjLZTzkp7q/",
+      "type": "carousel",
+      "classification": "other",
+      "likes": 102,
+      "comments": 9,
+      "play_count": null,
+      "topic_summary": "Studio-setup then-vs-now carousel",
+      "media_understanding_flags": [
+        "non-video: no media-understanding"
+      ],
+      "caption_hashtags": [],
+      "comment_keyword_cta": false
+    },
+    {
+      "rank_latest_first": 52,
+      "date": "2026-01-01",
+      "datetime_as_returned": "2026-01-01 09:35:54",
+      "url": "https://www.instagram.com/reel/DS-gMTiD5XA/",
+      "type": "reel",
+      "classification": "other",
+      "likes": 145,
+      "comments": 37,
+      "play_count": 5245,
+      "topic_summary": "New Year song recap; no transcript returned",
+      "media_understanding_flags": [
+        "no transcript returned",
+        "no on-screen text returned",
+        "no narrative summary returned"
+      ],
+      "caption_hashtags": [
+        "#CreatorTools",
+        "#EditingCommunity",
+        "#NewYear2025",
+        "#PremierePro",
+        "#VideoEditing"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 53,
+      "date": "2025-12-19",
+      "datetime_as_returned": "2025-12-19 13:52:34",
+      "url": "https://www.instagram.com/reel/DSdfUFNki_f/",
+      "type": "reel",
+      "classification": "showcase",
+      "likes": 120,
+      "comments": 30,
+      "play_count": 17174,
+      "topic_summary": "Wireless podcast microphone demonstration for voiceover and singing",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#audiotips",
+        "#contentcreators",
+        "#podcastmic",
+        "#premierepro",
+        "#videocreator"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 54,
+      "date": "2025-12-17",
+      "datetime_as_returned": "2025-12-17 11:07:11",
+      "url": "https://www.instagram.com/reel/DSYCesjkjqd/",
+      "type": "reel",
+      "classification": "showcase",
+      "likes": 118,
+      "comments": 52,
+      "play_count": 5227,
+      "topic_summary": "Laptop benchmark for Premiere AI features and playback/render speed",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#geforcertx",
+        "#nvidia",
+        "#premierepro",
+        "#rtx5060",
+        "#videoediting"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 55,
+      "date": "2025-12-15",
+      "datetime_as_returned": "2025-12-15 14:04:57",
+      "url": "https://www.instagram.com/reel/DSTM2s3Ek_u/",
+      "type": "reel",
+      "classification": "tutorial",
+      "likes": 240,
+      "comments": 39,
+      "play_count": 6738,
+      "topic_summary": "AI first/last-frame bridge transition, time remapping and directional blur",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#ArtlistCreator",
+        "#PremierePro",
+        "#videoeditingtips"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 56,
+      "date": "2025-12-11",
+      "datetime_as_returned": "2025-12-11 15:07:06",
+      "url": "https://www.instagram.com/reel/DSJA-X8EkAC/",
+      "type": "reel",
+      "classification": "other",
+      "likes": 475,
+      "comments": 94,
+      "play_count": 11745,
+      "topic_summary": "Client-approval meme; tips video offered by DM",
+      "media_understanding_flags": [
+        "no transcript returned"
+      ],
+      "caption_hashtags": [
+        "#contentcreator",
+        "#creators",
+        "#videoedit",
+        "#videoediting"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 57,
+      "date": "2025-12-08",
+      "datetime_as_returned": "2025-12-08 12:47:50",
+      "url": "https://www.instagram.com/reel/DSBCEjNE-TR/",
+      "type": "reel",
+      "classification": "other",
+      "likes": 189,
+      "comments": 35,
+      "play_count": 5044,
+      "topic_summary": "Human-versus-AI editing livestream recap",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#ai",
+        "#creativity",
+        "#videoediting"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 58,
+      "date": "2025-12-01",
+      "datetime_as_returned": "2025-12-01 13:16:34",
+      "url": "https://www.instagram.com/reel/DRvE-_VEo_3/",
+      "type": "reel",
+      "classification": "other",
+      "likes": 97,
+      "comments": 28,
+      "play_count": 3136,
+      "topic_summary": "Human-versus-AI live event promotion",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#TeamHuman",
+        "#VideoEditing",
+        "#creator"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 59,
+      "date": "2025-11-29",
+      "datetime_as_returned": "2025-11-29 10:28:04",
+      "url": "https://www.instagram.com/p/DRpoJcIgVMj/",
+      "type": "carousel",
+      "classification": "other",
+      "likes": 184,
+      "comments": 26,
+      "play_count": null,
+      "topic_summary": "Community gratitude carousel",
+      "media_understanding_flags": [
+        "non-video: no media-understanding"
+      ],
+      "caption_hashtags": [],
+      "comment_keyword_cta": false
+    },
+    {
+      "rank_latest_first": 60,
+      "date": "2025-11-26",
+      "datetime_as_returned": "2025-11-26 08:02:29",
+      "url": "https://www.instagram.com/reel/DRhonGBCdeq/",
+      "type": "reel",
+      "classification": "showcase",
+      "likes": 65,
+      "comments": 22,
+      "play_count": 3505,
+      "topic_summary": "Firefly image edits turning clothing into tennis-ball textures",
+      "media_understanding_flags": [
+        "no transcript returned",
+        "no narrative summary returned"
+      ],
+      "caption_hashtags": [
+        "#AdobePartner",
+        "#Firefly",
+        "#GenAi"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 61,
+      "date": "2025-11-24",
+      "datetime_as_returned": "2025-11-24 08:53:12",
+      "url": "https://www.instagram.com/reel/DRckuM_DwXQ/",
+      "type": "reel",
+      "classification": "tutorial",
+      "likes": 100,
+      "comments": 19,
+      "play_count": 3002,
+      "topic_summary": "Character-consistent image-to-image relocation, upscale and animate with sound",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#artlistcreator",
+        "#nanobanana",
+        "#photo",
+        "#photoediting"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 62,
+      "date": "2025-11-21",
+      "datetime_as_returned": "2025-11-21 18:52:32",
+      "url": "https://www.instagram.com/reel/DRV638mEbl1/",
+      "type": "reel",
+      "classification": "tutorial",
+      "likes": 71,
+      "comments": 4,
+      "play_count": 2684,
+      "topic_summary": "Photoshop generative-fill clothing change; whole-image selection strategy",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#NanoBanana",
+        "#photos",
+        "#photoshop"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 63,
+      "date": "2025-11-13",
+      "datetime_as_returned": "2025-11-13 09:14:18",
+      "url": "https://www.instagram.com/reel/DRASh21ift9/",
+      "type": "reel",
+      "classification": "tutorial",
+      "likes": 190,
+      "comments": 54,
+      "play_count": 4556,
+      "topic_summary": "Rapid tips: rounded crop, Alpha background removal, text animator, music/voice tools",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#Premiere",
+        "#artlistcreator",
+        "#tips",
+        "#videoediting"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 64,
+      "date": "2025-11-11",
+      "datetime_as_returned": "2025-11-11 16:25:06",
+      "url": "https://www.instagram.com/reel/DQ76eU6gdhG/",
+      "type": "reel",
+      "classification": "tutorial",
+      "likes": 1098,
+      "comments": 129,
+      "play_count": 23210,
+      "topic_summary": "Generative-fill camera-angle variants of a finished thumbnail for A/B testing",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#photo",
+        "#photoediting",
+        "#thumbnail",
+        "#youtube"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 65,
+      "date": "2025-11-04",
+      "datetime_as_returned": "2025-11-04 14:53:13",
+      "url": "https://www.instagram.com/reel/DQpuVuCEnNw/",
+      "type": "reel",
+      "classification": "tutorial",
+      "likes": 415,
+      "comments": 75,
+      "play_count": 15138,
+      "topic_summary": "Harmonize lighting, then generative-fill composite a person into a scene",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#graphicdesign",
+        "#nanobanana",
+        "#photoshop"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 66,
+      "date": "2025-10-30",
+      "datetime_as_returned": "2025-10-30 16:00:35",
+      "url": "https://www.instagram.com/reel/DQc3bK0kqtM/",
+      "type": "reel",
+      "classification": "tutorial",
+      "likes": 111,
+      "comments": 33,
+      "play_count": 3002,
+      "topic_summary": "LucidLink remote-team filespace workflow with Adobe apps",
+      "media_understanding_flags": [
+        "no transcript returned",
+        "no narrative summary returned"
+      ],
+      "caption_hashtags": [
+        "#adobemax",
+        "#lucidlinkpartner",
+        "#premierepro",
+        "#videoediting"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 67,
+      "date": "2025-10-30",
+      "datetime_as_returned": "2025-10-30 09:58:37",
+      "url": "https://www.instagram.com/reel/DQcNQyQiaox/",
+      "type": "reel",
+      "classification": "other",
+      "likes": 376,
+      "comments": 46,
+      "play_count": 20721,
+      "topic_summary": "Adobe MAX social singing clip",
+      "media_understanding_flags": [
+        "no transcript returned"
+      ],
+      "caption_hashtags": [
+        "#AdobeMax",
+        "#videoediting"
+      ],
+      "comment_keyword_cta": false
+    },
+    {
+      "rank_latest_first": 68,
+      "date": "2025-10-29",
+      "datetime_as_returned": "2025-10-29 14:21:25",
+      "url": "https://www.instagram.com/reel/DQaF2i2CWmz/",
+      "type": "reel",
+      "classification": "other",
+      "likes": 115,
+      "comments": 18,
+      "play_count": 6071,
+      "topic_summary": "Crowd-edited music video at a conference booth",
+      "media_understanding_flags": [
+        "no narrative summary returned"
+      ],
+      "caption_hashtags": [
+        "#AdobeMAX",
+        "#AdobeVideo",
+        "#MadeWithRTX",
+        "#MusicVideo",
+        "#NVIDIAPartner",
+        "#VideoEditing",
+        "#adobemax"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 69,
+      "date": "2025-10-29",
+      "datetime_as_returned": "2025-10-29 08:03:30",
+      "url": "https://www.instagram.com/reel/DQZbmJViZzk/",
+      "type": "reel",
+      "classification": "other",
+      "likes": 135,
+      "comments": 40,
+      "play_count": 5780,
+      "topic_summary": "LucidLink/Frame.io integration promotion",
+      "media_understanding_flags": [
+        "no transcript returned"
+      ],
+      "caption_hashtags": [
+        "#adobemax",
+        "#premiere",
+        "#videoediting"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 70,
+      "date": "2025-10-28",
+      "datetime_as_returned": "2025-10-28 17:04:02",
+      "url": "https://www.instagram.com/reel/DQX0Oz4iWuC/",
+      "type": "reel",
+      "classification": "showcase",
+      "likes": 206,
+      "comments": 67,
+      "play_count": 7874,
+      "topic_summary": "Hardware for intensive 4K 10-bit codecs and timeline lag",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#AdobeMax",
+        "#MadewithRTX",
+        "#NVIDIApartner",
+        "#Premiere",
+        "#VideoEditing"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 71,
+      "date": "2025-10-21",
+      "datetime_as_returned": "2025-10-21 12:17:30",
+      "url": "https://www.instagram.com/reel/DQFSmHAkg6a/",
+      "type": "reel",
+      "classification": "tutorial",
+      "likes": 125,
+      "comments": 47,
+      "play_count": 7336,
+      "topic_summary": "Spooky title stack: Wiggle, Grow scale and Echo Glow in Premiere",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#halloween",
+        "#premierepro",
+        "#videoediting"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 72,
+      "date": "2025-10-16",
+      "datetime_as_returned": "2025-10-16 09:56:11",
+      "url": "https://www.instagram.com/reel/DP4KJSBEViZ/",
+      "type": "reel",
+      "classification": "tutorial",
+      "likes": 70,
+      "comments": 11,
+      "play_count": 3734,
+      "topic_summary": "Remote editing team setup using LucidLink cloud storage",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#AdobeMax",
+        "#premierepro",
+        "#videoediting"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 73,
+      "date": "2025-10-14",
+      "datetime_as_returned": "2025-10-14 14:25:37",
+      "url": "https://www.instagram.com/reel/DPzfiaTkks5/",
+      "type": "reel",
+      "classification": "showcase",
+      "likes": 57,
+      "comments": 21,
+      "play_count": 2819,
+      "topic_summary": "OpusClip automated short-form editor demonstration",
+      "media_understanding_flags": [
+        "no transcript returned",
+        "no narrative summary returned"
+      ],
+      "caption_hashtags": [
+        "#reels",
+        "#shorts",
+        "#videoediting"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 74,
+      "date": "2025-10-06",
+      "datetime_as_returned": "2025-10-06 10:25:38",
+      "url": "https://www.instagram.com/reel/DPed9wXifX-/",
+      "type": "reel",
+      "classification": "tutorial",
+      "likes": 253,
+      "comments": 70,
+      "play_count": 7742,
+      "topic_summary": "Premiere mobile workflow: split, zoom, transitions, Enhance Speech, captions, desktop handoff",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#Premiere",
+        "#videoediting",
+        "#videoeditor"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 75,
+      "date": "2025-09-25",
+      "datetime_as_returned": "2025-09-25 10:56:14",
+      "url": "https://www.instagram.com/reel/DPCMiImgXMV/",
+      "type": "reel",
+      "classification": "other",
+      "likes": 84,
+      "comments": 55,
+      "play_count": 3666,
+      "topic_summary": "Shortcut keyboard-cover launch and giveaway",
+      "media_understanding_flags": [
+        "no transcript returned",
+        "no on-screen text returned"
+      ],
+      "caption_hashtags": [
+        "#keyboard",
+        "#keyboardcover",
+        "#macbookair",
+        "#macbookpro",
+        "#premierepro",
+        "#videoediting",
+        "#videoeditor"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 76,
+      "date": "2025-09-22",
+      "datetime_as_returned": "2025-09-22 10:44:11",
+      "url": "https://www.instagram.com/reel/DO6cxEYCYO9/",
+      "type": "reel",
+      "classification": "showcase",
+      "likes": 116,
+      "comments": 130,
+      "play_count": 5726,
+      "topic_summary": "Scene rebuilt with sound effects only, no music",
+      "media_understanding_flags": [
+        "no narrative summary returned"
+      ],
+      "caption_hashtags": [
+        "#Premiere",
+        "#audio",
+        "#videoediting"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 77,
+      "date": "2025-09-12",
+      "datetime_as_returned": "2025-09-12 09:41:56",
+      "url": "https://www.instagram.com/reel/DOglh96CRL6/",
+      "type": "reel",
+      "classification": "showcase",
+      "likes": 1300,
+      "comments": 705,
+      "play_count": 70040,
+      "topic_summary": "Film Impact effects/transitions now native in Premiere, incl. Camera Wiggle and Surprise Me",
+      "media_understanding_flags": [
+        "no transcript returned",
+        "no on-screen text returned"
+      ],
+      "caption_hashtags": [
+        "#adobepartner",
+        "#videoediting"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 78,
+      "date": "2025-09-04",
+      "datetime_as_returned": "2025-09-04 11:23:49",
+      "url": "https://www.instagram.com/reel/DOMLFdVAeRq/",
+      "type": "reel",
+      "classification": "tutorial",
+      "likes": 308,
+      "comments": 32,
+      "play_count": 9916,
+      "topic_summary": "Giant-at-carnival composite: expand stock, animate, Ultra Key, grade/grain, SFX",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#ArtlistCreator",
+        "#BigEffect",
+        "#Greenscreen",
+        "#PremierePro",
+        "#VideoEditing"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 79,
+      "date": "2025-08-29",
+      "datetime_as_returned": "2025-08-29 09:37:40",
+      "url": "https://www.instagram.com/reel/DN8h4qEEYYT/",
+      "type": "reel",
+      "classification": "tutorial",
+      "likes": 109,
+      "comments": 67,
+      "play_count": 4485,
+      "topic_summary": "Consistent character images across locations with Nano Banana model",
+      "media_understanding_flags": [
+        "no transcript returned",
+        "no on-screen text returned"
+      ],
+      "caption_hashtags": [
+        "#artlistcreator",
+        "#gemini",
+        "#nanobanana",
+        "#photo"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 80,
+      "date": "2025-08-19",
+      "datetime_as_returned": "2025-08-19 14:58:09",
+      "url": "https://www.instagram.com/reel/DNjWsMcN8mq/",
+      "type": "reel",
+      "classification": "tutorial",
+      "likes": 1887,
+      "comments": 1345,
+      "play_count": 37274,
+      "topic_summary": "After Effects 3D camera script: target layers, autofocus and shake presets",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#aftereffects",
+        "#animation",
+        "#camera",
+        "#titles"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 81,
+      "date": "2025-08-12",
+      "datetime_as_returned": "2025-08-12 07:14:34",
+      "url": "https://www.instagram.com/reel/DNQgI2AMy5W/",
+      "type": "reel",
+      "classification": "other",
+      "likes": 184,
+      "comments": 157,
+      "play_count": 8076,
+      "topic_summary": "Skit teasing a video-team process breakdown",
+      "media_understanding_flags": [
+        "no transcript returned"
+      ],
+      "caption_hashtags": [
+        "#creator",
+        "#videoediting",
+        "#videoeditor",
+        "#videoedits"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 82,
+      "date": "2025-08-01",
+      "datetime_as_returned": "2025-08-01 07:57:49",
+      "url": "https://www.instagram.com/reel/DM0QeTXtTAA/",
+      "type": "reel",
+      "classification": "tutorial",
+      "likes": 110,
+      "comments": 17,
+      "play_count": 3146,
+      "topic_summary": "Distant PA-speaker voice with GuitarSuite, lowpass filter and Studio Reverb",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#airport",
+        "#audio",
+        "#effects",
+        "#premiere",
+        "#sound",
+        "#speaker"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 83,
+      "date": "2025-07-24",
+      "datetime_as_returned": "2025-07-24 12:16:45",
+      "url": "https://www.instagram.com/reel/DMgHvyItk1j/",
+      "type": "reel",
+      "classification": "tutorial",
+      "likes": 106,
+      "comments": 5,
+      "play_count": 3542,
+      "topic_summary": "Monster voice chain: pitch shift, distortion, limiter and flanger",
+      "media_understanding_flags": [
+        "no transcript returned",
+        "no on-screen text returned",
+        "no narrative summary returned"
+      ],
+      "caption_hashtags": [
+        "#PremierePro",
+        "#audio",
+        "#sfx",
+        "#sound",
+        "#sounddesign",
+        "#videoediting"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 84,
+      "date": "2025-07-16",
+      "datetime_as_returned": "2025-07-16 14:37:14",
+      "url": "https://www.instagram.com/reel/DMLxcwWNiVd/",
+      "type": "reel",
+      "classification": "showcase",
+      "likes": 190,
+      "comments": 174,
+      "play_count": 6187,
+      "topic_summary": "AI baby-and-dog podcast skit",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#podcast"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 85,
+      "date": "2025-07-14",
+      "datetime_as_returned": "2025-07-14 12:43:23",
+      "url": "https://www.instagram.com/reel/DMGaxe3N42j/",
+      "type": "reel",
+      "classification": "tutorial",
+      "likes": 1107,
+      "comments": 60,
+      "play_count": 23044,
+      "topic_summary": "Zoning-out effect: keyframed lowpass cutoff and reverb wet/dry",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#audio",
+        "#effects",
+        "#premierepro",
+        "#sound"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 86,
+      "date": "2025-07-10",
+      "datetime_as_returned": "2025-07-10 13:51:24",
+      "url": "https://www.instagram.com/reel/DL8PZDWNDuC/",
+      "type": "reel",
+      "classification": "tutorial",
+      "likes": 483,
+      "comments": 49,
+      "play_count": 15242,
+      "topic_summary": "Voice-to-voice conversion and text-to-speech voice design controls",
+      "media_understanding_flags": [
+        "no narrative summary returned"
+      ],
+      "caption_hashtags": [
+        "#artlistcreator",
+        "#creator",
+        "#voice",
+        "#voiceover"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 87,
+      "date": "2025-07-08",
+      "datetime_as_returned": "2025-07-08 07:04:46",
+      "url": "https://www.instagram.com/reel/DL2XK29Nf25/",
+      "type": "reel",
+      "classification": "other",
+      "likes": 134,
+      "comments": 48,
+      "play_count": 4726,
+      "topic_summary": "Shortcut keyboard-cover waitlist",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#keyboard",
+        "#macbookpro",
+        "#premierepro",
+        "#shortcuts"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 88,
+      "date": "2025-06-27",
+      "datetime_as_returned": "2025-06-27 06:32:30",
+      "url": "https://www.instagram.com/reel/DLZ92LjuSL7/",
+      "type": "reel",
+      "classification": "tutorial",
+      "likes": 191,
+      "comments": 97,
+      "play_count": 7610,
+      "topic_summary": "Liquid-glass look: blur/mask limits in Premiere versus templates/After Effects",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#apple",
+        "#design",
+        "#glass",
+        "#motiongraphics",
+        "#templates",
+        "#title"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 89,
+      "date": "2025-06-26",
+      "datetime_as_returned": "2025-06-26 11:45:10",
+      "url": "https://www.instagram.com/reel/DLX9c-6Oh_q/",
+      "type": "reel",
+      "classification": "tutorial",
+      "likes": 889,
+      "comments": 516,
+      "play_count": 20663,
+      "topic_summary": "Voice-guided generative foley for stock footage",
+      "media_understanding_flags": [
+        "no transcript returned",
+        "no narrative summary returned"
+      ],
+      "caption_hashtags": [
+        "#foley",
+        "#generativesfx",
+        "#sound",
+        "#sounddesign"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 90,
+      "date": "2025-06-24",
+      "datetime_as_returned": "2025-06-24 07:14:23",
+      "url": "https://www.instagram.com/reel/DLSVL7Gtk-w/",
+      "type": "reel",
+      "classification": "other",
+      "likes": 59,
+      "comments": 8,
+      "play_count": 3616,
+      "topic_summary": "Tech-support skit teasing a troubleshooting guide",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#premierepro",
+        "#tips",
+        "#videoediting"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 91,
+      "date": "2025-06-11",
+      "datetime_as_returned": "2025-06-11 05:18:11",
+      "url": "https://www.instagram.com/reel/DKwpl1ONGu0/",
+      "type": "reel",
+      "classification": "other",
+      "likes": 81,
+      "comments": 81,
+      "play_count": 5002,
+      "topic_summary": "MOGRT customisation webinar promotion",
+      "media_understanding_flags": [],
+      "caption_hashtags": [],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 92,
+      "date": "2025-05-29",
+      "datetime_as_returned": "2025-05-29 07:09:11",
+      "url": "https://www.instagram.com/reel/DKPXaNaM68S/",
+      "type": "reel",
+      "classification": "tutorial",
+      "likes": 71,
+      "comments": 13,
+      "play_count": 3169,
+      "topic_summary": "Upload a still mockup and animate it image-to-video at 1080p",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#ArtlistCreator",
+        "#aivideo"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 93,
+      "date": "2025-05-27",
+      "datetime_as_returned": "2025-05-27 11:55:33",
+      "url": "https://www.instagram.com/p/DKKvb7itUlx/",
+      "type": "carousel",
+      "classification": "tutorial",
+      "likes": 328,
+      "comments": 133,
+      "play_count": null,
+      "topic_summary": "AI thumbnail sketch ideation handed to a designer for the final",
+      "media_understanding_flags": [
+        "non-video: no media-understanding"
+      ],
+      "caption_hashtags": [
+        "#design",
+        "#thumbnail",
+        "#youtube"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 94,
+      "date": "2025-05-27",
+      "datetime_as_returned": "2025-05-27 07:14:28",
+      "url": "https://www.instagram.com/reel/DKKO_EqspOw/",
+      "type": "reel",
+      "classification": "tutorial",
+      "likes": 47,
+      "comments": 41,
+      "play_count": 2831,
+      "topic_summary": "Retro filmstrip split screen with frame overlays, dust, nesting, grade and projector SFX",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#effects",
+        "#premierepro",
+        "#videoedit",
+        "#videoediting"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 95,
+      "date": "2025-05-23",
+      "datetime_as_returned": "2025-05-23 08:06:13",
+      "url": "https://www.instagram.com/reel/DKAB0T4McxB/",
+      "type": "reel",
+      "classification": "other",
+      "likes": 47,
+      "comments": 42,
+      "play_count": 4379,
+      "topic_summary": "Motion-graphics tips series teaser",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#motiondesign",
+        "#motiongraphics",
+        "#videoediting"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 96,
+      "date": "2025-05-21",
+      "datetime_as_returned": "2025-05-21 06:30:22",
+      "url": "https://www.instagram.com/reel/DJ6tDq8s-Go/",
+      "type": "reel",
+      "classification": "tutorial",
+      "likes": 533,
+      "comments": 75,
+      "play_count": 11982,
+      "topic_summary": "Hide jump cuts with adjustment-layer Transform motion blur and lateral push",
+      "media_understanding_flags": [
+        "no narrative summary returned"
+      ],
+      "caption_hashtags": [
+        "#videoedit",
+        "#videoediting"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 97,
+      "date": "2025-05-12",
+      "datetime_as_returned": "2025-05-12 08:39:11",
+      "url": "https://www.instagram.com/reel/DJjwrj8Mzua/",
+      "type": "reel",
+      "classification": "other",
+      "likes": 147,
+      "comments": 5,
+      "play_count": 5204,
+      "topic_summary": "History of a famous scream sound effect",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#meme",
+        "#sfx",
+        "#sound",
+        "#wilhelm"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 98,
+      "date": "2025-05-03",
+      "datetime_as_returned": "2025-05-03 09:25:51",
+      "url": "https://www.instagram.com/reel/DJMrCiKN9zi/",
+      "type": "reel",
+      "classification": "other",
+      "likes": 108,
+      "comments": 8,
+      "play_count": 11433,
+      "topic_summary": "History of a viral goat-scream sound effect",
+      "media_understanding_flags": [
+        "no transcript returned",
+        "no on-screen text returned"
+      ],
+      "caption_hashtags": [
+        "#goat",
+        "#meme",
+        "#sfx",
+        "#sound",
+        "#videoedit"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 99,
+      "date": "2025-04-29",
+      "datetime_as_returned": "2025-04-29 07:45:04",
+      "url": "https://www.instagram.com/reel/DJCL2-Ot_5a/",
+      "type": "reel",
+      "classification": "tutorial",
+      "likes": 56,
+      "comments": 13,
+      "play_count": 3185,
+      "topic_summary": "Artlist text-to-image then image-to-video cinematic B-roll",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#aivideo",
+        "#aivideogenerator",
+        "#artlistcreator",
+        "#creativity"
+      ],
+      "comment_keyword_cta": true
+    },
+    {
+      "rank_latest_first": 100,
+      "date": "2025-04-24",
+      "datetime_as_returned": "2025-04-24 10:39:51",
+      "url": "https://www.instagram.com/reel/DI1oNZUNvy7/",
+      "type": "reel",
+      "classification": "tutorial",
+      "likes": 358,
+      "comments": 31,
+      "play_count": 1878674,
+      "topic_summary": "Firefly Generate Video from a product mockup, 1080p and three aspect ratios",
+      "media_understanding_flags": [],
+      "caption_hashtags": [
+        "#adobefirefly"
+      ],
+      "comment_keyword_cta": true
+    }
+  ]
+}

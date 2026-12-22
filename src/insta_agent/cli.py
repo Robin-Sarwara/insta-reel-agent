@@ -543,15 +543,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             sync_subtitles=not bool(args.no_sync),
         )
         shutil.rmtree(work_dir, ignore_errors=True)
-        stories_db.record_drive_edit(
-            folder_id=item.part_folder_id,
-            folder_name=f"{item.story_title} - {item.part_label}",
-            category_name="Comic Stories",
-            edit_style="comic_story",
-            destination="telegram" if args.dry_run else "stories",
-            music_title=item.story_title,
-            video_path=str(out_mp4),
-        )
         if args.dry_run:
             console.print(f"[bold green]Comic Story dry-run finished -> {out_mp4}[/bold green]")
             console.print(render_res)
@@ -577,6 +568,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         if up_res.get("status") not in {"PUBLISHED", "UPLOADED"}:
             console.print("[bold red]Live IG publish did not complete for Katha Noir![/bold red]")
             return 1
+        stories_db.record_drive_edit(
+            folder_id=item.part_folder_id,
+            folder_name=f"{item.story_title} - {item.part_label}",
+            category_name="Comic Stories",
+            edit_style="comic_story",
+            destination="stories",
+            music_title=item.story_title,
+            video_path=str(out_mp4),
+        )
         console.print("[bold green]auto-story-publish finished for KATHA NOIR![/bold green]")
         return 0
 

@@ -104,7 +104,7 @@ jobs:
           python -m insta_agent auto-story-publish "${ARGS[@]}"
 
       - name: Push updated SQLite DB for Katha Noir to Cloudflare R2
-        if: always() && steps.pull_state.outcome == 'success'
+        if: always() && steps.pull_state.outcome == 'success' && inputs.dry_run != true
         run: |
           python -m insta_agent sync-state --account stories --direction push
 
