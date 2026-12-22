@@ -344,6 +344,19 @@ def _build_parser() -> argparse.ArgumentParser:
     p_story.add_argument("--no-sync", action="store_true", help="Skip MMS-300M forced alignment subtitle sync")
     p_story.add_argument("--no-telegram", action="store_true", help="Disable Telegram alerts")
 
+    p_skill = sub.add_parser(
+        "skill-edit",
+        help="Run the modular Phase 1 editing skill engine (selective Gemini planner + executor + validator)",
+    )
+    p_skill.add_argument("--input", required=True, help="Input video path")
+    p_skill.add_argument("--prompt", default="Beat-sync edit with colour grade and QC pass", help="Edit request prompt")
+    p_skill.add_argument("--skills", default="", help="Optional comma-separated skill slugs")
+    p_skill.add_argument("--output-dir", default="", help="Output folder path")
+    p_skill.add_argument("--duration", type=float, default=8.0, help="Target duration in seconds")
+    p_skill.add_argument("--title", default="", help="Optional title text")
+    p_skill.add_argument("--caption", default="", help="Optional caption text")
+    p_skill.add_argument("--mock", action="store_true", help="Use deterministic offline planner")
+
     return parser
 
 
@@ -940,6 +953,54 @@ def main(argv: Sequence[str] | None = None) -> int:
         console.print("[bold green]Upload Reel finished![/bold green]")
         console.print(result)
         return 0
+
+    if args.command == "skill-edit":
+        from datetime import datetime, timezone
+        from insta_agent.editing_skills import SkillRegistry, execute_skill_plan, plan_edit_with_gemini
+        from insta_agent.upload_reel import _probe_video_streams
+
+        src = Path(args.input)
+        if not src.exists():
+            console.print(f"[bold red]Input video not found:[/bold red] {src}")
+            return 1
+        out_dir = Path(args.output_dir) if args.output_dir else (
+            base_settings.output_dir / f"skill_edit_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}"
+        )
+        req_slugs = [s.strip() for s in str(args.skills or "").split(",") if s.strip()]
+        ff = resolve_ffmpeg_exe(base_settings)
+        v_meta = _probe_video_streams(ff, src)
+        reg = SkillRegistry()
+        plan_res = plan_edit_with_gemini(
+            base_settings,
+            reg,
+            user_prompt=str(args.prompt),
+            video_meta=v_meta,
+            requested_slugs=req_slugs,
+            target_duration_sec=float(args.duration or 8.0),
+            title_text=str(args.title or ""),
+            caption_text=str(args.caption or ""),
+            mock=bool(args.mock),
+        )
+        exec_res = execute_skill_plan(
+            base_settings,
+            input_video=src,
+            plan=plan_res.plan,
+            output_dir=out_dir,
+            plan_result=plan_res,
+        )
+        console.print(
+            {
+                "passed": exec_res.passed,
+                "output_mp4": str(exec_res.output_mp4),
+                "repair_attempted": exec_res.repair_attempted,
+                "repaired": exec_res.repaired,
+                "elapsed_sec": exec_res.elapsed_sec,
+                "planner_tokens": (plan_res.input_tokens, plan_res.output_tokens),
+                "estimated_cost_usd": plan_res.estimated_cost_usd,
+                "checks": [(c.name, c.passed, c.detail) for c in exec_res.validation.checks],
+            }
+        )
+        return 0 if exec_res.passed else 1
 
     return 1
 
