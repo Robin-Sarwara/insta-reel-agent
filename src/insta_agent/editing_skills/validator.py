@@ -317,6 +317,57 @@ def validate_edit_output(
             sfd = float(meta.get("seam_frame_diff") if meta.get("seam_frame_diff") is not None else 999.0)
             ok = lcf >= 6 and sfd <= 18.0
             checks.append(ValidationCheck("skill:seamless-loop-engineering", ok, f"xfade_frames={lcf}, seam_frame_diff={sfd:.2f}"))
+        # --- Phase 3 skill checklists ---
+        elif slug == "movie-carousel-curved-panels":
+            pc = int(meta.get("panel_count") or 0)
+            hr = bool(meta.get("has_reflection"))
+            ok = pc >= 3 and hr
+            checks.append(ValidationCheck("skill:movie-carousel-curved-panels", ok, f"panel_count={pc}, has_reflection={hr}"))
+        elif slug == "chroma-key-green-screen":
+            kp = float(meta.get("keyed_pixels_pct") or 0.0)
+            sc = bool(meta.get("spill_cleaned"))
+            ok = kp > 1.0 and sc
+            checks.append(ValidationCheck("skill:chroma-key-green-screen", ok, f"keyed_pixels_pct={kp:.2f}%, spill_cleaned={sc}"))
+        elif slug == "reverse-boomerang-utility":
+            rf = int(meta.get("reversed_frames") or 0)
+            ok = rf >= 30
+            checks.append(ValidationCheck("skill:reverse-boomerang-utility", ok, f"reversed_frames={rf} (need >=30)"))
+        elif slug == "scrolling-strip-calendar-template":
+            sp = int(meta.get("strip_panels") or 0)
+            ok = sp >= 3
+            checks.append(ValidationCheck("skill:scrolling-strip-calendar-template", ok, f"strip_panels={sp} (need >=3)"))
+        elif slug == "pixel-stretch-effect":
+            swp = float(meta.get("strip_width_pct") or 0.0)
+            md = float(meta.get("mean_rgb_delta") or 0.0)
+            ok = 0.5 <= swp <= 6.0 and md >= 3.0
+            checks.append(ValidationCheck("skill:pixel-stretch-effect", ok, f"strip_width_pct={swp}, rgb_delta={md}"))
+        elif slug == "light-simulation-halation-leaks":
+            ha = bool(meta.get("halation_applied"))
+            gp = float(meta.get("grain_pct") or 0.0)
+            md = float(meta.get("mean_rgb_delta") or 0.0)
+            ok = ha and gp > 0.0 and md >= 1.5
+            checks.append(ValidationCheck("skill:light-simulation-halation-leaks", ok, f"halation={ha}, grain={gp}%, rgb_delta={md}"))
+        elif slug == "focus-blur-bokeh-tilt-shift":
+            fp = int(meta.get("focus_pull_frames") or 0)
+            fe = int(meta.get("feather") or 0)
+            ok = fp >= 20 and fe >= 40
+            checks.append(ValidationCheck("skill:focus-blur-bokeh-tilt-shift", ok, f"focus_pull_frames={fp}, feather={fe}"))
+        elif slug == "halftone-pop-art-batch":
+            dc = int(meta.get("dot_cell_px") or 0)
+            ef = int(meta.get("effective_fps") or 99)
+            md = float(meta.get("mean_rgb_delta") or 0.0)
+            ok = dc >= 4 and ef <= 15 and md >= 5.0
+            checks.append(ValidationCheck("skill:halftone-pop-art-batch", ok, f"dot_cell={dc}px, eff_fps={ef}, rgb_delta={md}"))
+        elif slug == "split-screen-rounded-borders":
+            pc = int(meta.get("panel_count") or 0)
+            cr = int(meta.get("corner_radius_px") or 0)
+            ok = pc >= 2 and cr >= 12
+            checks.append(ValidationCheck("skill:split-screen-rounded-borders", ok, f"panel_count={pc}, corner_radius={cr}px"))
+        elif slug == "impact-shake-trend-rhythm":
+            sh = int(meta.get("shake_hits") or 0)
+            ps = float(meta.get("pre_scale") or 0.0)
+            ok = sh >= 4 and ps >= 1.05
+            checks.append(ValidationCheck("skill:impact-shake-trend-rhythm", ok, f"shake_hits={sh}, pre_scale={ps}"))
 
     passed = all(c.passed for c in checks)
     return ValidationReport(passed=passed, checks=checks, repair_hints=list(dict.fromkeys(hints)))
