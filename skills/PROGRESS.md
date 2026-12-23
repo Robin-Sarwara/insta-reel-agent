@@ -7,7 +7,7 @@ Source of truth: [SKILL_INDEX.md](../editing-agent-master-pack-v3/editing-agent-
 - **pending**: not yet started
 - **not_implemented**: explicitly deferred with reason
 
-Phase 2 Summary: `18` done · `0` in-progress · `109` pending · `0` not_implemented (total: `127`)
+Phase 3 Summary: `18` done · `10` in-progress · `99` pending · `0` not_implemented (total: `127`)
 
 | # | Skill | Slug | Difficulty | Implementability | Status | Notes |
 |---:|---|---|---|---|---|---|
@@ -20,14 +20,14 @@ Phase 2 Summary: `18` done · `0` in-progress · `109` pending · `0` not_implem
 | 7 | Video-inside-text (text as a mask) | [video-inside-text](editing/video-inside-text.md) | Intermediate | High | done | Verified 2026-12-23 on Jesko: `03_video_inside_text.mp4` (96 mask frames, safe bbox) + combined |
 | 8 | Text-bar strip reveal | [text-bar-strip-reveal](editing/text-bar-strip-reveal.md) | Beginner | High | done | Verified 2026-12-23 on Jesko: `04_text_bar_strip_reveal.mp4` (10 strips, 66 reveal frames) |
 | 9 | Slide, zoom and photo-movement animation | [slide-zoom-photo-movement](editing/slide-zoom-photo-movement.md) | Beginner | High | done | Verified 2026-12-23 on Jesko: `05_slide_zoom_photo_movement.mp4` (4 zoom segments, 16px diary border) |
-| 10 | Movie carousel and curved panel compositions | `movie-carousel-and-curved-panel-compositions` | Intermediate | High | pending |  |
+| 10 | Movie carousel and curved panel compositions | [movie-carousel-curved-panels](editing/movie-carousel-curved-panels.md) | Intermediate | High | in-progress | Phase 3 target |
 | 11 | Cutout, background removal/replacement and stroke outlines | `cutout-background-removal-replacement-and-stroke` | Intermediate | Medium | pending |  |
 | 12 | Privacy face-blur that follows the subject | `privacy-face-blur-that-follows-the-subject` | Intermediate | Medium | pending |  |
 | 13 | Clone / dual-video effect | `clone-dual-video-effect` | Intermediate | Medium | pending |  |
 | 14 | Eye-masking composite | `eye-masking-composite` | Advanced | Medium | pending |  |
-| 15 | Chroma key (green-screen removal) | `chroma-key-green-screen-removal` | Intermediate | High | pending |  |
+| 15 | Chroma key (green-screen removal) | [chroma-key-green-screen](editing/chroma-key-green-screen.md) | Intermediate | High | in-progress | Phase 3 target |
 | 16 | Motion blur | [motion-blur-polish](editing/motion-blur-polish.md) | Beginner | High | done | Verified 2026-12-23 on Jesko: `06_motion_blur_polish.mp4` (300 frames, delta=1.68, blur=50/blend=20) |
-| 17 | Reverse and unlink utilities | `reverse-and-unlink-utilities` | Beginner | High | pending |  |
+| 17 | Reverse and unlink utilities | [reverse-boomerang-utility](editing/reverse-boomerang-utility.md) | Beginner | High | in-progress | Phase 3 target |
 | 18 | Speed ramping and smooth slow motion | [speed-ramping-slow-motion](editing/speed-ramping-slow-motion.md) | Intermediate | High | done | Verified 2026-12-22: `04_speed_ramping_slow_motion.mp4` (0.35x-1.75x smoothstep curve) |
 | 19 | Colour grading, filters, glow and curves | [colour-grading-glow-curves](editing/colour-grading-glow-curves.md) | Intermediate | High | done | Verified 2026-12-22: `05_colour_grading_glow_curves.mp4` (black_gold, RGB delta=12.19) |
 | 20 | Export quality and AI enhancement/upscaling | `export-quality-and-ai-enhancement-upscaling` | Beginner | Medium | pending |  |
@@ -35,21 +35,21 @@ Phase 2 Summary: `18` done · `0` in-progress · `109` pending · `0` not_implem
 | 22 | AI auto-editing tool workflow | `ai-auto-editing-tool-workflow` | Beginner | Medium | pending |  |
 | 23 | Lyrics and kinetic-typography edits | [lyrics-kinetic-typography](editing/lyrics-kinetic-typography.md) | Intermediate | High | done | Verified 2026-12-23 on Jesko: `07_lyrics_kinetic_typography.mp4` (3 phrases, safe bbox; optional y polish note) |
 | 24 | Depth-graph silhouette effect | `depth-graph-silhouette-effect` | Advanced | Medium | pending |  |
-| 25 | Scrolling-strip, blind and calendar-intro templates | `scrolling-strip-blind-and-calendar-intro-templat` | Intermediate | High | pending |  |
+| 25 | Scrolling-strip, blind and calendar-intro templates | [scrolling-strip-calendar-template](editing/scrolling-strip-calendar-template.md) | Intermediate | High | in-progress | Phase 3 target |
 | 26 | Procedural transition library | [procedural-transitions](editing/procedural-transitions.md) | Intermediate | High | done | Verified 2026-12-22: `06_procedural_transitions.mp4` (3 transitions: whip_pan, glitch_cut, flash_white) |
 | 27 | Strobe and invert-flash editing | [strobe-invert-flash](editing/strobe-invert-flash.md) | Beginner | High | done | Verified 2026-12-23 on Jesko: `08_strobe_invert_flash.mp4` (26 frames, ratio=0.087) + combined |
-| 28 | Pixel-stretch effect | `pixel-stretch-effect` | Intermediate | High | pending |  |
-| 29 | Light simulation: halation, light leaks and glint | `light-simulation-halation-light-leaks-and-glint` | Intermediate | High | pending |  |
+| 28 | Pixel-stretch effect | [pixel-stretch-effect](editing/pixel-stretch-effect.md) | Intermediate | High | in-progress | Phase 3 target |
+| 29 | Light simulation: halation, light leaks and glint | [light-simulation-halation-leaks](editing/light-simulation-halation-leaks.md) | Intermediate | High | in-progress | Phase 3 target |
 | 30 | RGB split, chromatic aberration and CRT/mosaic animation | [rgb-split-chromatic-crt](editing/rgb-split-chromatic-crt.md) | Intermediate | High | done | Verified 2026-12-23 on Jesko: `09_rgb_split_chromatic_crt.mp4` (12px beat shift, 0.16 scanlines, delta=23.39) + combined |
-| 31 | Focus blur, bokeh and tilt-shift | `focus-blur-bokeh-and-tilt-shift` | Intermediate | High | pending |  |
+| 31 | Focus blur, bokeh and tilt-shift | [focus-blur-bokeh-tilt-shift](editing/focus-blur-bokeh-tilt-shift.md) | Intermediate | High | in-progress | Phase 3 target |
 | 32 | AI Object Mask tracking | `ai-object-mask-tracking` | Intermediate | Medium | pending |  |
 | 33 | Double-exposure silhouette | `double-exposure-silhouette` | Intermediate | Medium | pending |  |
-| 34 | Halftone pop-art and batch frame processing | `halftone-pop-art-and-batch-frame-processing` | Intermediate | High | pending |  |
+| 34 | Halftone pop-art and batch frame processing | [halftone-pop-art-batch](editing/halftone-pop-art-batch.md) | Intermediate | High | in-progress | Phase 3 target |
 | 35 | Procedural motion graphics (Wiggle, Clone, Spacer) | `procedural-motion-graphics-wiggle-clone-spacer` | Intermediate | High | pending |  |
 | 36 | Audio design: low-pass muffle and voiceover workflow | `audio-design-low-pass-muffle-and-voiceover-workf` | Intermediate | High | pending |  |
 | 37 | Word-by-word auto captions | [word-by-word-auto-captions](editing/word-by-word-auto-captions.md) | Beginner | High | done | Verified 2026-12-22: `07_word_by_word_auto_captions.mp4` (8 words in safe zone; note: plan_text fallback on instrumental clip) |
 | 38 | Premiere workflow system | `premiere-workflow-system` | Beginner | High | pending |  |
-| 39 | Split-screen and rounded-border layouts | `split-screen-and-rounded-border-layouts` | Beginner | High | pending |  |
+| 39 | Split-screen and rounded-border layouts | [split-screen-rounded-borders](editing/split-screen-rounded-borders.md) | Beginner | High | in-progress | Phase 3 target |
 | 40 | GTA-style sliver track-matte intro | `gta-style-sliver-track-matte-intro` | Advanced | Medium | pending |  |
 | 41 | Professional colour system (LOG/LUT/scopes) | `professional-colour-system-log-lut-scopes` | Advanced | High | pending |  |
 | 42 | AI image workflows | `ai-image-workflows` | Intermediate | Medium | pending |  |
@@ -131,7 +131,7 @@ Phase 2 Summary: `18` done · `0` in-progress · `109` pending · `0` not_implem
 | 118 | Action-sequence freeze composite | `action-sequence-freeze-composite` | Intermediate | Medium | pending |  |
 | 119 | Gesture-matched transition system | `gesture-matched-transition-system` | Intermediate | High | pending |  |
 | 120 | Template-code distribution workflow | `template-code-distribution-workflow` | Beginner | High | pending |  |
-| 121 | Impact shake and trend-rhythm editing | `impact-shake-and-trend-rhythm-editing` | Beginner | High | pending |  |
+| 121 | Impact shake and trend-rhythm editing | [impact-shake-trend-rhythm](editing/impact-shake-trend-rhythm.md) | Beginner | High | in-progress | Phase 3 target |
 | 122 | Motion Sketch recorded-path animation | `motion-sketch-recorded-path-animation` | Intermediate | Medium | pending |  |
 | 123 | DaVinci Resolve node-tree colour pipeline | `davinci-resolve-node-tree-colour-pipeline` | Intermediate–Advanced | Medium | pending |  |
 | 124 | Hand-tracked projectile / web VFX composite | `hand-tracked-projectile-web-vfx-composite` | Advanced | Medium | pending |  |
