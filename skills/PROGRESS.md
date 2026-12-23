@@ -7,40 +7,40 @@ Source of truth: [SKILL_INDEX.md](../editing-agent-master-pack-v3/editing-agent-
 - **pending**: not yet started
 - **not_implemented**: explicitly deferred with reason
 
-Phase 1 Summary: `8` done · `0` in-progress · `119` pending · `0` not_implemented (total: `127`)
+Phase 2 Summary: `8` done · `10` in-progress · `109` pending · `0` not_implemented (total: `127`)
 
 | # | Skill | Slug | Difficulty | Implementability | Status | Notes |
 |---:|---|---|---|---|---|---|
 | 1 | CapCut timeline basics and project workflow | `capcut-timeline-basics-and-project-workflow` | Beginner | High | pending |  |
-| 2 | Keyframe animation and easing graphs | `keyframe-animation-and-easing-graphs` | Beginner | High | pending |  |
+| 2 | Keyframe animation and easing graphs | [keyframe-easing-graphs](editing/keyframe-easing-graphs.md) | Beginner | High | in-progress | Phase 2 target |
 | 3 | Beat-sync editing and rapid montage | [beat-sync-montage](editing/beat-sync-montage.md) | Beginner | High | done | Verified 2026-12-22: `01_beat_sync_montage.mp4` (26 cuts, 7.93s) + `09_combined_gemini_plan.mp4` (30 cuts) |
 | 4 | Masking and feathered reveals | [masking-feathered-reveals](editing/masking-feathered-reveals.md) | Intermediate | High | done | Verified 2026-12-22: `02_masking_feathered_reveals.mp4` (feather=70px, 152 reveal frames) |
-| 5 | Splice/blend modes and opacity transitions | `splice-blend-modes-and-opacity-transitions` | Beginner | High | pending |  |
+| 5 | Splice/blend modes and opacity transitions | [splice-blend-opacity-transitions](editing/splice-blend-opacity-transitions.md) | Beginner | High | in-progress | Phase 2 target |
 | 6 | Text animation presets | [text-animation-presets](editing/text-animation-presets.md) | Beginner | High | done | Verified 2026-12-22: `03_text_animation_presets.mp4` (jumping_note, safe-zone bbox verified) |
-| 7 | Video-inside-text (text as a mask) | `video-inside-text-text-as-a-mask` | Intermediate | High | pending |  |
-| 8 | Text-bar strip reveal | `text-bar-strip-reveal` | Beginner | High | pending |  |
-| 9 | Slide, zoom and photo-movement animation | `slide-zoom-and-photo-movement-animation` | Beginner | High | pending |  |
+| 7 | Video-inside-text (text as a mask) | [video-inside-text](editing/video-inside-text.md) | Intermediate | High | in-progress | Phase 2 target |
+| 8 | Text-bar strip reveal | [text-bar-strip-reveal](editing/text-bar-strip-reveal.md) | Beginner | High | in-progress | Phase 2 target |
+| 9 | Slide, zoom and photo-movement animation | [slide-zoom-photo-movement](editing/slide-zoom-photo-movement.md) | Beginner | High | in-progress | Phase 2 target |
 | 10 | Movie carousel and curved panel compositions | `movie-carousel-and-curved-panel-compositions` | Intermediate | High | pending |  |
 | 11 | Cutout, background removal/replacement and stroke outlines | `cutout-background-removal-replacement-and-stroke` | Intermediate | Medium | pending |  |
 | 12 | Privacy face-blur that follows the subject | `privacy-face-blur-that-follows-the-subject` | Intermediate | Medium | pending |  |
 | 13 | Clone / dual-video effect | `clone-dual-video-effect` | Intermediate | Medium | pending |  |
 | 14 | Eye-masking composite | `eye-masking-composite` | Advanced | Medium | pending |  |
 | 15 | Chroma key (green-screen removal) | `chroma-key-green-screen-removal` | Intermediate | High | pending |  |
-| 16 | Motion blur | `motion-blur` | Beginner | High | pending |  |
+| 16 | Motion blur | [motion-blur-polish](editing/motion-blur-polish.md) | Beginner | High | in-progress | Phase 2 target |
 | 17 | Reverse and unlink utilities | `reverse-and-unlink-utilities` | Beginner | High | pending |  |
 | 18 | Speed ramping and smooth slow motion | [speed-ramping-slow-motion](editing/speed-ramping-slow-motion.md) | Intermediate | High | done | Verified 2026-12-22: `04_speed_ramping_slow_motion.mp4` (0.35x-1.75x smoothstep curve) |
 | 19 | Colour grading, filters, glow and curves | [colour-grading-glow-curves](editing/colour-grading-glow-curves.md) | Intermediate | High | done | Verified 2026-12-22: `05_colour_grading_glow_curves.mp4` (black_gold, RGB delta=12.19) |
 | 20 | Export quality and AI enhancement/upscaling | `export-quality-and-ai-enhancement-upscaling` | Beginner | Medium | pending |  |
 | 21 | AI object/person replacement and generation | `ai-object-person-replacement-and-generation` | Intermediate | Medium | pending |  |
 | 22 | AI auto-editing tool workflow | `ai-auto-editing-tool-workflow` | Beginner | Medium | pending |  |
-| 23 | Lyrics and kinetic-typography edits | `lyrics-and-kinetic-typography-edits` | Intermediate | High | pending |  |
+| 23 | Lyrics and kinetic-typography edits | [lyrics-kinetic-typography](editing/lyrics-kinetic-typography.md) | Intermediate | High | in-progress | Phase 2 target |
 | 24 | Depth-graph silhouette effect | `depth-graph-silhouette-effect` | Advanced | Medium | pending |  |
 | 25 | Scrolling-strip, blind and calendar-intro templates | `scrolling-strip-blind-and-calendar-intro-templat` | Intermediate | High | pending |  |
 | 26 | Procedural transition library | [procedural-transitions](editing/procedural-transitions.md) | Intermediate | High | done | Verified 2026-12-22: `06_procedural_transitions.mp4` (3 transitions: whip_pan, glitch_cut, flash_white) |
-| 27 | Strobe and invert-flash editing | `strobe-and-invert-flash-editing` | Beginner | High | pending |  |
+| 27 | Strobe and invert-flash editing | [strobe-invert-flash](editing/strobe-invert-flash.md) | Beginner | High | in-progress | Phase 2 target |
 | 28 | Pixel-stretch effect | `pixel-stretch-effect` | Intermediate | High | pending |  |
 | 29 | Light simulation: halation, light leaks and glint | `light-simulation-halation-light-leaks-and-glint` | Intermediate | High | pending |  |
-| 30 | RGB split, chromatic aberration and CRT/mosaic animation | `rgb-split-chromatic-aberration-and-crt-mosaic-an` | Intermediate | High | pending |  |
+| 30 | RGB split, chromatic aberration and CRT/mosaic animation | [rgb-split-chromatic-crt](editing/rgb-split-chromatic-crt.md) | Intermediate | High | in-progress | Phase 2 target |
 | 31 | Focus blur, bokeh and tilt-shift | `focus-blur-bokeh-and-tilt-shift` | Intermediate | High | pending |  |
 | 32 | AI Object Mask tracking | `ai-object-mask-tracking` | Intermediate | Medium | pending |  |
 | 33 | Double-exposure silhouette | `double-exposure-silhouette` | Intermediate | Medium | pending |  |
@@ -135,6 +135,6 @@ Phase 1 Summary: `8` done · `0` in-progress · `119` pending · `0` not_impleme
 | 122 | Motion Sketch recorded-path animation | `motion-sketch-recorded-path-animation` | Intermediate | Medium | pending |  |
 | 123 | DaVinci Resolve node-tree colour pipeline | `davinci-resolve-node-tree-colour-pipeline` | Intermediate–Advanced | Medium | pending |  |
 | 124 | Hand-tracked projectile / web VFX composite | `hand-tracked-projectile-web-vfx-composite` | Advanced | Medium | pending |  |
-| 125 | Seamless loop engineering | `seamless-loop-engineering` | Intermediate | High | pending |  |
+| 125 | Seamless loop engineering | [seamless-loop-engineering](editing/seamless-loop-engineering.md) | Intermediate | High | in-progress | Phase 2 target |
 | 126 | Final polish and QC pass | [final-polish-qc-pass](editing/final-polish-qc-pass.md) | Beginner | High | done | Verified 2026-12-22: `08_final_polish_qc_pass.mp4` (-13.47 LUFS, cover extracted, 1080x1920) |
 | 127 | Viral tutorial packaging system | `viral-tutorial-packaging-system` | Beginner–Intermediate | High | pending |  |

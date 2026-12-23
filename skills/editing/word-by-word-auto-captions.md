@@ -46,4 +46,4 @@ triggers:
 - Skill-specific: `word_count >= 3` and `caption_bboxes` non-empty & inside safe zone bounds.
 
 ## Source Reel Links
-- Pending Justin report read (Phase 2); implemented with standard practice (reusing `comic_story._render_subtitle_chunk_rgba` and `audio._force_align_words_mms_onnx`).
+- https://www.instagram.com/reel/DQj7YTHCfuQ/ (2 Nov 2025 — @justinodisho word-by-word text captions, 13K plays)

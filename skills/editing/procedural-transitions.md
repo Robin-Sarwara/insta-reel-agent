@@ -51,4 +51,8 @@ triggers:
 - Skill-specific: `transition_count >= 2`.
 
 ## Source Reel Links
-- Pending Justin report read (Phase 2); implemented with standard practice (reusing `comic_story._render_transition` patterns where compatible).
+- https://www.instagram.com/reel/De9jFceoJQb/ (26 Oct 2026 — @justinodisho clock wipe transition, 61K plays)
+- https://www.instagram.com/reel/DVZP70OEo0L/ (2 Mar 2026 — @justinodisho dissolve variants & blur dissolve, 37K plays)
+- https://www.instagram.com/reel/DTI71MAiUsK/ (5 Jan 2026 — @justinodisho VHS damage transition, 24K plays)
+- https://www.instagram.com/reel/DS3IMuLkkee/ (29 Dec 2025 — @justinodisho 90s/2000s flash impact transition, 19K plays)
+- https://www.instagram.com/reel/DcbXT9xoCxZ/ (24 Aug 2026 — @justinodisho transition-as-effect, 25K plays)
