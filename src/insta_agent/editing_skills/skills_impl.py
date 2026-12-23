@@ -1142,3 +1142,8 @@ SKILL_RUNNERS = {
     "word-by-word-auto-captions": run_word_by_word_auto_captions,
     "final-polish-qc-pass": run_final_polish_qc_pass,
 }
+
+# Register Phase 2 skill runners cleanly without touching any legacy viral_vfx.py code
+from insta_agent.editing_skills.phase2_skills import PHASE2_SKILL_RUNNERS  # noqa: E402
+
+SKILL_RUNNERS.update(PHASE2_SKILL_RUNNERS)

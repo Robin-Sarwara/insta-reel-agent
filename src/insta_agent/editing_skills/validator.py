@@ -262,6 +262,61 @@ def validate_edit_output(
             )
             if not lufs_ok:
                 hints.append("fix_audio_loudnorm")
+        # --- Phase 2 skill checklists ---
+        elif slug == "keyframe-easing-graphs":
+            kc = int(meta.get("keyframe_count") or 0)
+            msd = float(meta.get("max_scale_delta") or 0.0)
+            mpan = float(meta.get("max_pan_px") or 0.0)
+            ok = kc >= 3 and (msd >= 0.05 or mpan >= 15.0)
+            checks.append(ValidationCheck("skill:keyframe-easing-graphs", ok, f"keyframes={kc}, scale_delta={msd}, max_pan={mpan}"))
+        elif slug == "splice-blend-opacity-transitions":
+            st = int(meta.get("splice_transitions") or 0)
+            ok = st >= 2
+            checks.append(ValidationCheck("skill:splice-blend-opacity-transitions", ok, f"splice_transitions={st} (need >=2)"))
+        elif slug == "video-inside-text":
+            mf = int(meta.get("mask_frames") or 0)
+            bb_ok, bb_det = _check_bboxes_safe(meta.get("text_bboxes"))
+            ok = mf >= 15 and bb_ok
+            checks.append(ValidationCheck("skill:video-inside-text", ok, f"mask_frames={mf}; {bb_det}"))
+            if not bb_ok:
+                hints.append("fix_safe_zones")
+        elif slug == "text-bar-strip-reveal":
+            bc = int(meta.get("bar_count") or 0)
+            rf = int(meta.get("reveal_frames") or 0)
+            ok = bc >= 8 and rf >= 15
+            checks.append(ValidationCheck("skill:text-bar-strip-reveal", ok, f"bar_count={bc}, reveal_frames={rf}"))
+        elif slug == "slide-zoom-photo-movement":
+            zs = int(meta.get("zoom_segments") or 0)
+            ok = zs >= 3
+            checks.append(ValidationCheck("skill:slide-zoom-photo-movement", ok, f"zoom_segments={zs} (need >=3)"))
+        elif slug == "motion-blur-polish":
+            pf = int(meta.get("processed_frames") or 0)
+            mfd = float(meta.get("mean_frame_delta") or 0.0)
+            ok = pf >= 60 and mfd >= 0.3
+            checks.append(ValidationCheck("skill:motion-blur-polish", ok, f"processed_frames={pf}, mean_frame_delta={mfd}"))
+        elif slug == "lyrics-kinetic-typography":
+            pc = int(meta.get("phrase_count") or 0)
+            bb_ok, bb_det = _check_bboxes_safe(meta.get("text_bboxes"))
+            ok = pc >= 3 and bb_ok
+            checks.append(ValidationCheck("skill:lyrics-kinetic-typography", ok, f"phrase_count={pc}; {bb_det}"))
+            if not bb_ok:
+                hints.append("fix_safe_zones")
+        elif slug == "strobe-invert-flash":
+            sf = int(meta.get("strobe_frames") or 0)
+            sr = float(meta.get("strobe_ratio") if meta.get("strobe_ratio") is not None else 1.0)
+            ok = sf >= 4 and sr <= 0.30
+            checks.append(ValidationCheck("skill:strobe-invert-flash", ok, f"strobe_frames={sf}, strobe_ratio={sr:.3f}"))
+        elif slug == "rgb-split-chromatic-crt":
+            mx = int(meta.get("max_channel_shift_px") or 0)
+            so = float(meta.get("scanline_opacity") if meta.get("scanline_opacity") is not None else 1.0)
+            md = float(meta.get("mean_rgb_delta") or 0.0)
+            ok = mx >= 4 and so <= 0.30 and md >= 1.5
+            checks.append(ValidationCheck("skill:rgb-split-chromatic-crt", ok, f"max_shift={mx}px, scanline={so}, rgb_delta={md}"))
+        elif slug == "seamless-loop-engineering":
+            lcf = int(meta.get("loop_crossfade_frames") or 0)
+            sfd = float(meta.get("seam_frame_diff") if meta.get("seam_frame_diff") is not None else 999.0)
+            ok = lcf >= 6 and sfd <= 18.0
+            checks.append(ValidationCheck("skill:seamless-loop-engineering", ok, f"xfade_frames={lcf}, seam_frame_diff={sfd:.2f}"))
 
     passed = all(c.passed for c in checks)
     return ValidationReport(passed=passed, checks=checks, repair_hints=list(dict.fromkeys(hints)))
