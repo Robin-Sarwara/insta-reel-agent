@@ -7,40 +7,40 @@ Source of truth: [SKILL_INDEX.md](../editing-agent-master-pack-v3/editing-agent-
 - **pending**: not yet started
 - **not_implemented**: explicitly deferred with reason
 
-Phase 2 Summary: `8` done · `10` in-progress · `109` pending · `0` not_implemented (total: `127`)
+Phase 2 Summary: `18` done · `0` in-progress · `109` pending · `0` not_implemented (total: `127`)
 
 | # | Skill | Slug | Difficulty | Implementability | Status | Notes |
 |---:|---|---|---|---|---|---|
 | 1 | CapCut timeline basics and project workflow | `capcut-timeline-basics-and-project-workflow` | Beginner | High | pending |  |
-| 2 | Keyframe animation and easing graphs | [keyframe-easing-graphs](editing/keyframe-easing-graphs.md) | Beginner | High | in-progress | Phase 2 target |
+| 2 | Keyframe animation and easing graphs | [keyframe-easing-graphs](editing/keyframe-easing-graphs.md) | Beginner | High | done | Verified 2026-12-23 on Jesko: `01_keyframe_easing_graphs.mp4` (4 keyframes, scale_delta=0.14, pan=48.9px) |
 | 3 | Beat-sync editing and rapid montage | [beat-sync-montage](editing/beat-sync-montage.md) | Beginner | High | done | Verified 2026-12-22: `01_beat_sync_montage.mp4` (26 cuts, 7.93s) + `09_combined_gemini_plan.mp4` (30 cuts) |
 | 4 | Masking and feathered reveals | [masking-feathered-reveals](editing/masking-feathered-reveals.md) | Intermediate | High | done | Verified 2026-12-22: `02_masking_feathered_reveals.mp4` (feather=70px, 152 reveal frames) |
-| 5 | Splice/blend modes and opacity transitions | [splice-blend-opacity-transitions](editing/splice-blend-opacity-transitions.md) | Beginner | High | in-progress | Phase 2 target |
+| 5 | Splice/blend modes and opacity transitions | [splice-blend-opacity-transitions](editing/splice-blend-opacity-transitions.md) | Beginner | High | done | Verified 2026-12-23 on Jesko: `02_splice_blend_opacity_transitions.mp4` (screen blend, 3 transitions, 0.9s) |
 | 6 | Text animation presets | [text-animation-presets](editing/text-animation-presets.md) | Beginner | High | done | Verified 2026-12-22: `03_text_animation_presets.mp4` (jumping_note, safe-zone bbox verified) |
-| 7 | Video-inside-text (text as a mask) | [video-inside-text](editing/video-inside-text.md) | Intermediate | High | in-progress | Phase 2 target |
-| 8 | Text-bar strip reveal | [text-bar-strip-reveal](editing/text-bar-strip-reveal.md) | Beginner | High | in-progress | Phase 2 target |
-| 9 | Slide, zoom and photo-movement animation | [slide-zoom-photo-movement](editing/slide-zoom-photo-movement.md) | Beginner | High | in-progress | Phase 2 target |
+| 7 | Video-inside-text (text as a mask) | [video-inside-text](editing/video-inside-text.md) | Intermediate | High | done | Verified 2026-12-23 on Jesko: `03_video_inside_text.mp4` (96 mask frames, safe bbox) + combined |
+| 8 | Text-bar strip reveal | [text-bar-strip-reveal](editing/text-bar-strip-reveal.md) | Beginner | High | done | Verified 2026-12-23 on Jesko: `04_text_bar_strip_reveal.mp4` (10 strips, 66 reveal frames) |
+| 9 | Slide, zoom and photo-movement animation | [slide-zoom-photo-movement](editing/slide-zoom-photo-movement.md) | Beginner | High | done | Verified 2026-12-23 on Jesko: `05_slide_zoom_photo_movement.mp4` (4 zoom segments, 16px diary border) |
 | 10 | Movie carousel and curved panel compositions | `movie-carousel-and-curved-panel-compositions` | Intermediate | High | pending |  |
 | 11 | Cutout, background removal/replacement and stroke outlines | `cutout-background-removal-replacement-and-stroke` | Intermediate | Medium | pending |  |
 | 12 | Privacy face-blur that follows the subject | `privacy-face-blur-that-follows-the-subject` | Intermediate | Medium | pending |  |
 | 13 | Clone / dual-video effect | `clone-dual-video-effect` | Intermediate | Medium | pending |  |
 | 14 | Eye-masking composite | `eye-masking-composite` | Advanced | Medium | pending |  |
 | 15 | Chroma key (green-screen removal) | `chroma-key-green-screen-removal` | Intermediate | High | pending |  |
-| 16 | Motion blur | [motion-blur-polish](editing/motion-blur-polish.md) | Beginner | High | in-progress | Phase 2 target |
+| 16 | Motion blur | [motion-blur-polish](editing/motion-blur-polish.md) | Beginner | High | done | Verified 2026-12-23 on Jesko: `06_motion_blur_polish.mp4` (300 frames, delta=1.68, blur=50/blend=20) |
 | 17 | Reverse and unlink utilities | `reverse-and-unlink-utilities` | Beginner | High | pending |  |
 | 18 | Speed ramping and smooth slow motion | [speed-ramping-slow-motion](editing/speed-ramping-slow-motion.md) | Intermediate | High | done | Verified 2026-12-22: `04_speed_ramping_slow_motion.mp4` (0.35x-1.75x smoothstep curve) |
 | 19 | Colour grading, filters, glow and curves | [colour-grading-glow-curves](editing/colour-grading-glow-curves.md) | Intermediate | High | done | Verified 2026-12-22: `05_colour_grading_glow_curves.mp4` (black_gold, RGB delta=12.19) |
 | 20 | Export quality and AI enhancement/upscaling | `export-quality-and-ai-enhancement-upscaling` | Beginner | Medium | pending |  |
 | 21 | AI object/person replacement and generation | `ai-object-person-replacement-and-generation` | Intermediate | Medium | pending |  |
 | 22 | AI auto-editing tool workflow | `ai-auto-editing-tool-workflow` | Beginner | Medium | pending |  |
-| 23 | Lyrics and kinetic-typography edits | [lyrics-kinetic-typography](editing/lyrics-kinetic-typography.md) | Intermediate | High | in-progress | Phase 2 target |
+| 23 | Lyrics and kinetic-typography edits | [lyrics-kinetic-typography](editing/lyrics-kinetic-typography.md) | Intermediate | High | done | Verified 2026-12-23 on Jesko: `07_lyrics_kinetic_typography.mp4` (3 phrases, safe bbox; optional y polish note) |
 | 24 | Depth-graph silhouette effect | `depth-graph-silhouette-effect` | Advanced | Medium | pending |  |
 | 25 | Scrolling-strip, blind and calendar-intro templates | `scrolling-strip-blind-and-calendar-intro-templat` | Intermediate | High | pending |  |
 | 26 | Procedural transition library | [procedural-transitions](editing/procedural-transitions.md) | Intermediate | High | done | Verified 2026-12-22: `06_procedural_transitions.mp4` (3 transitions: whip_pan, glitch_cut, flash_white) |
-| 27 | Strobe and invert-flash editing | [strobe-invert-flash](editing/strobe-invert-flash.md) | Beginner | High | in-progress | Phase 2 target |
+| 27 | Strobe and invert-flash editing | [strobe-invert-flash](editing/strobe-invert-flash.md) | Beginner | High | done | Verified 2026-12-23 on Jesko: `08_strobe_invert_flash.mp4` (26 frames, ratio=0.087) + combined |
 | 28 | Pixel-stretch effect | `pixel-stretch-effect` | Intermediate | High | pending |  |
 | 29 | Light simulation: halation, light leaks and glint | `light-simulation-halation-light-leaks-and-glint` | Intermediate | High | pending |  |
-| 30 | RGB split, chromatic aberration and CRT/mosaic animation | [rgb-split-chromatic-crt](editing/rgb-split-chromatic-crt.md) | Intermediate | High | in-progress | Phase 2 target |
+| 30 | RGB split, chromatic aberration and CRT/mosaic animation | [rgb-split-chromatic-crt](editing/rgb-split-chromatic-crt.md) | Intermediate | High | done | Verified 2026-12-23 on Jesko: `09_rgb_split_chromatic_crt.mp4` (12px beat shift, 0.16 scanlines, delta=23.39) + combined |
 | 31 | Focus blur, bokeh and tilt-shift | `focus-blur-bokeh-and-tilt-shift` | Intermediate | High | pending |  |
 | 32 | AI Object Mask tracking | `ai-object-mask-tracking` | Intermediate | Medium | pending |  |
 | 33 | Double-exposure silhouette | `double-exposure-silhouette` | Intermediate | Medium | pending |  |
@@ -135,6 +135,6 @@ Phase 2 Summary: `8` done · `10` in-progress · `109` pending · `0` not_implem
 | 122 | Motion Sketch recorded-path animation | `motion-sketch-recorded-path-animation` | Intermediate | Medium | pending |  |
 | 123 | DaVinci Resolve node-tree colour pipeline | `davinci-resolve-node-tree-colour-pipeline` | Intermediate–Advanced | Medium | pending |  |
 | 124 | Hand-tracked projectile / web VFX composite | `hand-tracked-projectile-web-vfx-composite` | Advanced | Medium | pending |  |
-| 125 | Seamless loop engineering | [seamless-loop-engineering](editing/seamless-loop-engineering.md) | Intermediate | High | in-progress | Phase 2 target |
+| 125 | Seamless loop engineering | [seamless-loop-engineering](editing/seamless-loop-engineering.md) | Intermediate | High | done | Verified 2026-12-23 on Jesko: `10_seamless_loop_engineering.mp4` (seam=2.49) + combined (seam=0.60) |
 | 126 | Final polish and QC pass | [final-polish-qc-pass](editing/final-polish-qc-pass.md) | Beginner | High | done | Verified 2026-12-22: `08_final_polish_qc_pass.mp4` (-13.47 LUFS, cover extracted, 1080x1920) |
 | 127 | Viral tutorial packaging system | `viral-tutorial-packaging-system` | Beginner–Intermediate | High | pending |  |
