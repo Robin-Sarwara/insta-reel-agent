@@ -56,9 +56,9 @@ def _make_sample_video(ffmpeg_exe: str, out_mp4: Path, *, duration_sec: float = 
     return out_mp4
 
 
-def test_registry_loads_18_skills_and_retrieves_selectively() -> None:
+def test_registry_loads_28_skills_and_retrieves_selectively() -> None:
     reg = SkillRegistry()
-    assert len(reg.all_skills()) == 18
+    assert len(reg.all_skills()) == 28
     hits = reg.retrieve("beat sync montage with rapid cuts", max_skills=2)
     slugs = [s.slug for s in hits]
     assert "beat-sync-montage" in slugs
@@ -76,6 +76,15 @@ def test_registry_loads_18_skills_and_retrieves_selectively() -> None:
 
     loop_hits = reg.retrieve("seamless loop replay seam", max_skills=1)
     assert [s.slug for s in loop_hits] == ["seamless-loop-engineering"]
+
+    ps_hits = reg.retrieve("pixel stretch light streaks", max_skills=1)
+    assert [s.slug for s in ps_hits] == ["pixel-stretch-effect"]
+
+    hal_hits = reg.retrieve("film halation light leaks", max_skills=1)
+    assert [s.slug for s in hal_hits] == ["light-simulation-halation-leaks"]
+
+    shk_hits = reg.retrieve("impact shake beat shake", max_skills=1)
+    assert [s.slug for s in shk_hits] == ["impact-shake-trend-rhythm"]
 
 
 def test_planner_schema_and_mock_plan_uses_only_retrieved_skills() -> None:
@@ -200,6 +209,56 @@ def test_combined_multi_skill_edit_passes_validation(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "slug,params",
     [
+        ("movie-carousel-curved-panels", {"panel_count": 3, "has_reflection": True}),
+        ("chroma-key-green-screen", {}),
+        ("reverse-boomerang-utility", {"mode": "boomerang"}),
+        ("scrolling-strip-calendar-template", {"template_mode": "scrolling_strip", "strip_panels": 4}),
+        ("pixel-stretch-effect", {"strip_width_pct": 2.0}),
+        ("light-simulation-halation-leaks", {"halation_strength": 0.55, "grain_pct": 4.5}),
+        ("focus-blur-bokeh-tilt-shift", {"focus_pull_sec": 1.6, "feather": 88}),
+        ("halftone-pop-art-batch", {"dot_cell_px": 8, "effective_fps": 10}),
+        ("split-screen-rounded-borders", {"panel_count": 3, "corner_radius_px": 34}),
+        ("impact-shake-trend-rhythm", {"pre_scale": 1.07, "punch_scale": 1.13}),
+    ],
+)
+def test_each_of_10_phase3_skills_renders_and_passes_validation(tmp_path: Path, slug: str, params: dict) -> None:
+    settings = Settings()
+    ff = resolve_ffmpeg_exe(settings)
+    src = _make_sample_video(ff, tmp_path / "src.mp4", duration_sec=6.0)
+    plan = EditingSkillPlan(
+        goal=f"Test Phase 3 skill {slug}",
+        target_duration_sec=5.0,
+        title_text="UTOPIA",
+        steps=[SkillStepPlan(skill_slug=slug, params=params)],
+    )
+    res = execute_skill_plan(settings, input_video=src, plan=plan, output_dir=tmp_path / f"p3_{slug}")
+    assert res.output_mp4.exists()
+    assert res.passed is True, [(c.name, c.passed, c.detail) for c in res.validation.checks if not c.passed]
+
+
+def test_phase3_combined_chain_passes_validation(tmp_path: Path) -> None:
+    settings = Settings()
+    ff = resolve_ffmpeg_exe(settings)
+    src = _make_sample_video(ff, tmp_path / "src.mp4", duration_sec=7.0)
+    plan = EditingSkillPlan(
+        goal="Phase 3 combined: bokeh focus-pull + film halation + impact shake + QC",
+        target_duration_sec=5.5,
+        title_text="UTOPIA",
+        steps=[
+            SkillStepPlan(skill_slug="focus-blur-bokeh-tilt-shift", params={"focus_pull_sec": 1.5, "feather": 88}),
+            SkillStepPlan(skill_slug="light-simulation-halation-leaks", params={"halation_strength": 0.55, "grain_pct": 4.5}),
+            SkillStepPlan(skill_slug="impact-shake-trend-rhythm", params={"pre_scale": 1.07, "punch_scale": 1.13}),
+            SkillStepPlan(skill_slug="final-polish-qc-pass", params={"target_lufs": -14.0}),
+        ],
+    )
+    res = execute_skill_plan(settings, input_video=src, plan=plan, output_dir=tmp_path / "p3_combined")
+    assert res.passed is True, [(c.name, c.passed, c.detail) for c in res.validation.checks if not c.passed]
+    assert len(res.step_metadata) == 4
+
+
+@pytest.mark.parametrize(
+    "slug,params",
+    [
         ("keyframe-easing-graphs", {"easing": "ease_in_out"}),
         ("splice-blend-opacity-transitions", {"blend_mode": "screen", "overlap_sec": 0.9}),
         ("video-inside-text", {"hold_sec": 2.0, "zoom_sec": 0.9}),
@@ -244,5 +303,55 @@ def test_phase2_combined_chain_passes_validation(tmp_path: Path) -> None:
         ],
     )
     res = execute_skill_plan(settings, input_video=src, plan=plan, output_dir=tmp_path / "p2_combined")
+    assert res.passed is True, [(c.name, c.passed, c.detail) for c in res.validation.checks if not c.passed]
+    assert len(res.step_metadata) == 4
+
+
+@pytest.mark.parametrize(
+    "slug,params",
+    [
+        ("movie-carousel-curved-panels", {"panel_count": 3, "has_reflection": True}),
+        ("chroma-key-green-screen", {}),
+        ("reverse-boomerang-utility", {"mode": "boomerang"}),
+        ("scrolling-strip-calendar-template", {"template_mode": "scrolling_strip", "strip_panels": 4}),
+        ("pixel-stretch-effect", {"strip_width_pct": 2.0}),
+        ("light-simulation-halation-leaks", {"halation_strength": 0.55, "grain_pct": 4.5}),
+        ("focus-blur-bokeh-tilt-shift", {"focus_pull_sec": 1.6, "feather": 88}),
+        ("halftone-pop-art-batch", {"dot_cell_px": 8, "effective_fps": 10}),
+        ("split-screen-rounded-borders", {"panel_count": 3, "corner_radius_px": 34}),
+        ("impact-shake-trend-rhythm", {"pre_scale": 1.07, "punch_scale": 1.13}),
+    ],
+)
+def test_each_of_10_phase3_skills_renders_and_passes_validation(tmp_path: Path, slug: str, params: dict) -> None:
+    settings = Settings()
+    ff = resolve_ffmpeg_exe(settings)
+    src = _make_sample_video(ff, tmp_path / "src.mp4", duration_sec=6.0)
+    plan = EditingSkillPlan(
+        goal=f"Test Phase 3 skill {slug}",
+        target_duration_sec=5.0,
+        title_text="UTOPIA",
+        steps=[SkillStepPlan(skill_slug=slug, params=params)],
+    )
+    res = execute_skill_plan(settings, input_video=src, plan=plan, output_dir=tmp_path / f"p3_{slug}")
+    assert res.output_mp4.exists()
+    assert res.passed is True, [(c.name, c.passed, c.detail) for c in res.validation.checks if not c.passed]
+
+
+def test_phase3_combined_chain_passes_validation(tmp_path: Path) -> None:
+    settings = Settings()
+    ff = resolve_ffmpeg_exe(settings)
+    src = _make_sample_video(ff, tmp_path / "src.mp4", duration_sec=7.0)
+    plan = EditingSkillPlan(
+        goal="Phase 3 combined: bokeh focus-pull + film halation + impact shake + QC",
+        target_duration_sec=5.5,
+        title_text="UTOPIA",
+        steps=[
+            SkillStepPlan(skill_slug="focus-blur-bokeh-tilt-shift", params={"focus_pull_sec": 1.5, "feather": 88}),
+            SkillStepPlan(skill_slug="light-simulation-halation-leaks", params={"halation_strength": 0.55, "grain_pct": 4.5}),
+            SkillStepPlan(skill_slug="impact-shake-trend-rhythm", params={"pre_scale": 1.07, "punch_scale": 1.13}),
+            SkillStepPlan(skill_slug="final-polish-qc-pass", params={"target_lufs": -14.0}),
+        ],
+    )
+    res = execute_skill_plan(settings, input_video=src, plan=plan, output_dir=tmp_path / "p3_combined")
     assert res.passed is True, [(c.name, c.passed, c.detail) for c in res.validation.checks if not c.passed]
     assert len(res.step_metadata) == 4
