@@ -56,9 +56,9 @@ def _make_sample_video(ffmpeg_exe: str, out_mp4: Path, *, duration_sec: float = 
     return out_mp4
 
 
-def test_registry_loads_8_skills_and_retrieves_selectively() -> None:
+def test_registry_loads_18_skills_and_retrieves_selectively() -> None:
     reg = SkillRegistry()
-    assert len(reg.all_skills()) == 8
+    assert len(reg.all_skills()) == 18
     hits = reg.retrieve("beat sync montage with rapid cuts", max_skills=2)
     slugs = [s.slug for s in hits]
     assert "beat-sync-montage" in slugs
@@ -67,6 +67,15 @@ def test_registry_loads_8_skills_and_retrieves_selectively() -> None:
 
     cap_hits = reg.retrieve("word by word captions", max_skills=1)
     assert [s.slug for s in cap_hits] == ["word-by-word-auto-captions"]
+
+    vit_hits = reg.retrieve("video inside text matte title", max_skills=1)
+    assert [s.slug for s in vit_hits] == ["video-inside-text"]
+
+    strobe_hits = reg.retrieve("strobe invert flash burst", max_skills=1)
+    assert [s.slug for s in strobe_hits] == ["strobe-invert-flash"]
+
+    loop_hits = reg.retrieve("seamless loop replay seam", max_skills=1)
+    assert [s.slug for s in loop_hits] == ["seamless-loop-engineering"]
 
 
 def test_planner_schema_and_mock_plan_uses_only_retrieved_skills() -> None:
@@ -184,5 +193,56 @@ def test_combined_multi_skill_edit_passes_validation(tmp_path: Path) -> None:
         ],
     )
     res = execute_skill_plan(settings, input_video=src, plan=plan, output_dir=tmp_path / "out_combined")
+    assert res.passed is True, [(c.name, c.passed, c.detail) for c in res.validation.checks if not c.passed]
+    assert len(res.step_metadata) == 4
+
+
+@pytest.mark.parametrize(
+    "slug,params",
+    [
+        ("keyframe-easing-graphs", {"easing": "ease_in_out"}),
+        ("splice-blend-opacity-transitions", {"blend_mode": "screen", "overlap_sec": 0.9}),
+        ("video-inside-text", {"hold_sec": 2.0, "zoom_sec": 0.9}),
+        ("text-bar-strip-reveal", {"bar_count": 10, "reveal_preset": "wave_cascade"}),
+        ("slide-zoom-photo-movement", {"border_px": 16, "overlap_sec": 0.4}),
+        ("motion-blur-polish", {"blur_strength": 50, "blend_amount": 20}),
+        ("lyrics-kinetic-typography", {"accent_color_hex": "#FF3B30"}),
+        ("strobe-invert-flash", {"strobe_duration_sec": 0.10, "strobe_period_sec": 0.20}),
+        ("rgb-split-chromatic-crt", {"base_shift_px": 6, "beat_shift_px": 12, "scanline_opacity": 0.16}),
+        ("seamless-loop-engineering", {"crossfade_frames": 14}),
+    ],
+)
+def test_each_of_10_phase2_skills_renders_and_passes_validation(tmp_path: Path, slug: str, params: dict) -> None:
+    settings = Settings()
+    ff = resolve_ffmpeg_exe(settings)
+    src = _make_sample_video(ff, tmp_path / "src.mp4", duration_sec=6.0)
+    plan = EditingSkillPlan(
+        goal=f"Test Phase 2 skill {slug}",
+        target_duration_sec=5.0,
+        title_text="JESKO",
+        caption_text="SILENT POWER. UNSTOPPABLE SPEED. PURE ADRENALINE.",
+        steps=[SkillStepPlan(skill_slug=slug, params=params)],
+    )
+    res = execute_skill_plan(settings, input_video=src, plan=plan, output_dir=tmp_path / f"p2_{slug}")
+    assert res.output_mp4.exists()
+    assert res.passed is True, [(c.name, c.passed, c.detail) for c in res.validation.checks if not c.passed]
+
+
+def test_phase2_combined_chain_passes_validation(tmp_path: Path) -> None:
+    settings = Settings()
+    ff = resolve_ffmpeg_exe(settings)
+    src = _make_sample_video(ff, tmp_path / "src.mp4", duration_sec=7.0)
+    plan = EditingSkillPlan(
+        goal="Phase 2 combined: video-inside-text + rgb-split + seamless loop + QC",
+        target_duration_sec=5.5,
+        title_text="JESKO",
+        steps=[
+            SkillStepPlan(skill_slug="video-inside-text", params={"hold_sec": 1.8, "zoom_sec": 0.8}),
+            SkillStepPlan(skill_slug="rgb-split-chromatic-crt", params={"base_shift_px": 6, "beat_shift_px": 12}),
+            SkillStepPlan(skill_slug="seamless-loop-engineering", params={"crossfade_frames": 12}),
+            SkillStepPlan(skill_slug="final-polish-qc-pass", params={"target_lufs": -14.0}),
+        ],
+    )
+    res = execute_skill_plan(settings, input_video=src, plan=plan, output_dir=tmp_path / "p2_combined")
     assert res.passed is True, [(c.name, c.passed, c.detail) for c in res.validation.checks if not c.passed]
     assert len(res.step_metadata) == 4
