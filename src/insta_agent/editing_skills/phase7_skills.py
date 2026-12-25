@@ -277,7 +277,13 @@ def run_kishotenketsu_four_part_story(
         "04 · KETSU — PAYOFF",
     ]
     custom_labels = params.get("act_labels")
-    labels = [str(x).upper()[:28] for x in custom_labels[:4]] if isinstance(custom_labels, list) and len(custom_labels) >= 4 else default_labels
+    if isinstance(custom_labels, list) and len(custom_labels) >= 4:
+        labels = []
+        for idx, x in enumerate(custom_labels[:4]):
+            s = str(x).strip().upper()[:28]
+            labels.append(default_labels[idx] if len(s) <= 6 else s)
+    else:
+        labels = default_labels
     act_keys = ["ki", "sho", "ten", "ketsu"]
     accent_colors = [
         (255, 204, 92, 255),   # warm gold setup
@@ -1125,7 +1131,7 @@ def run_template_code_distribution_workflow(
     frames = _load_frames_subset(input_video, max_frames=int(round(target_dur * FPS)))
     total_f = len(frames)
 
-    clean_tok = re.sub(r"[^A-Z0-9]+", "", _clean_subject(plan, "REEL"))[:8] or "REEL"
+    clean_tok = re.sub(r"[^A-Z0-9]+", "", _clean_subject(plan, "REEL"))[:12] or "REEL"
     template_code = str(params.get("template_code") or f"APX-{clean_tok}-9X16").strip().upper()
     raw_kw = str(params.get("cta_keyword") or "TEMPLATE").strip().upper().split()
     cta_keyword = re.sub(r"[^A-Z0-9]+", "", raw_kw[0] if raw_kw else "TEMPLATE") or "TEMPLATE"

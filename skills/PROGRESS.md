@@ -7,7 +7,7 @@ Source of truth: [SKILL_INDEX.md](../editing-agent-master-pack-v3/editing-agent-
 - **pending**: not yet started
 - **not_implemented**: explicitly deferred with reason
 
-Phase 7 Summary: `58` done · `9` in-progress · `60` pending · `0` not_implemented (total: `127`)
+Phase 7 Summary: `67` done · `0` in-progress · `60` pending · `0` not_implemented (total: `127`) — 100% of High-implementability skills complete!
 
 | # | Skill | Slug | Difficulty | Implementability | Status | Notes |
 |---:|---|---|---|---|---|---|
@@ -74,7 +74,7 @@ Phase 7 Summary: `58` done · `9` in-progress · `60` pending · `0` not_impleme
 | 61 | Automatic project-panel sorting by asset type | [auto-project-panel-sorter](editing/auto-project-panel-sorter.md) | Beginner | High | done | Verified 2026-12-25 on McLaren P1: `04_auto_project_panel_sorter.mp4` (manifest JSON + frosted HUD in safe zone) |
 | 62 | Video-to-sound automatic ambience and transition SFX | `video-to-sound-automatic-ambience-and-transition` | Beginner | Medium | pending |  |
 | 63 | Music Remix to exact duration with natural ending | `music-remix-to-exact-duration-with-natural-endin` | Beginner | Medium | pending |  |
-| 64 | Clipboard image paste straight to timeline | [clipboard-image-paste-timeline](editing/clipboard-image-paste-timeline.md) | Beginner | High | in-progress | Phase 7 |
+| 64 | Clipboard image paste straight to timeline | [clipboard-image-paste-timeline](editing/clipboard-image-paste-timeline.md) | Beginner | High | done | Verified 2026-12-25 on Ferrari LaFerrari: `01_clipboard_image_paste_timeline.mp4` (tilted Polaroid card, safe bbox, manifest JSON) |
 | 65 | Pose match-cut across changing locations | `pose-match-cut-across-changing-locations` | Intermediate | Medium | pending |  |
 | 66 | AI avatar pickup lines and multilingual dub | `ai-avatar-pickup-lines-and-multilingual-dub` | Intermediate | Low | pending |  |
 | 67 | Generative-fill selection strategy and preserve prompts | `generative-fill-selection-strategy-and-preserve` | Beginner | Medium | pending |  |
@@ -89,15 +89,15 @@ Phase 7 Summary: `58` done · `9` in-progress · `60` pending · `0` not_impleme
 | 76 | Voice-to-voice conversion and TTS voice design | `voice-to-voice-conversion-and-tts-voice-design` | Beginner | Medium | pending |  |
 | 77 | Liquid-glass UI/title look | [liquid-glass-ui-title](editing/liquid-glass-ui-title.md) | Intermediate | High | done | Verified 2026-12-25 on Revuelto: `05_liquid_glass_ui_title.mp4` (blur=18.0, refract=10px, safe bbox) + combined |
 | 78 | AI thumbnail sketch-to-designer handoff | `ai-thumbnail-sketch-to-designer-handoff` | Beginner | Medium | pending |  |
-| 79 | Kishotenketsu four-part story structure | [kishotenketsu-four-part-story](editing/kishotenketsu-four-part-story.md) | Beginner | High | in-progress | Phase 7 |
+| 79 | Kishotenketsu four-part story structure | [kishotenketsu-four-part-story](editing/kishotenketsu-four-part-story.md) | Beginner | High | done | Verified 2026-12-25 on Ferrari LaFerrari: `02_kishotenketsu_four_part_story.mp4` (4 acts, twist @5.2s, contrast=32.03; bare-label expand fix after QC) + combined |
 | 80 | Kuleshov-effect juxtaposition editing | `kuleshov-effect-juxtaposition-editing` | Intermediate | Medium | pending |  |
-| 81 | Emotion-led hook + five-person clarity test | [emotion-led-hook-clarity-test](editing/emotion-led-hook-clarity-test.md) | Beginner | High | in-progress | Phase 7 |
-| 82 | BENS hook formula (Big, Easy, New, Safe) | [bens-hook-formula](editing/bens-hook-formula.md) | Beginner | High | in-progress | Phase 7 |
-| 83 | Scriptwriting system: structure, one-line spacing, readability, rest | [scriptwriting-readability-system](editing/scriptwriting-readability-system.md) | Beginner | High | in-progress | Phase 7 |
-| 84 | Storyboarding and shot-list previsualisation | [storyboarding-shot-list-previz](editing/storyboarding-shot-list-previz.md) | Beginner | High | in-progress | Phase 7 |
-| 85 | Topic-Concept-Idea diagnostic | [topic-concept-idea-diagnostic](editing/topic-concept-idea-diagnostic.md) | Beginner | High | in-progress | Phase 7 |
+| 81 | Emotion-led hook + five-person clarity test | [emotion-led-hook-clarity-test](editing/emotion-led-hook-clarity-test.md) | Beginner | High | done | Verified 2026-12-25 on Ferrari LaFerrari: `03_emotion_led_hook_clarity_test.mp4` (curiosity, 5/5 clarity, divergent hook, safe bbox) |
+| 82 | BENS hook formula (Big, Easy, New, Safe) | [bens-hook-formula](editing/bens-hook-formula.md) | Beginner | High | done | Verified 2026-12-25 on Ferrari LaFerrari: `04_bens_hook_formula.mp4` (4/4 pillars, sequential gold sweep, safe bbox) + combined |
+| 83 | Scriptwriting system: structure, one-line spacing, readability, rest | [scriptwriting-readability-system](editing/scriptwriting-readability-system.md) | Beginner | High | done | Verified 2026-12-25 on Ferrari LaFerrari: `05_scriptwriting_readability_system.mp4` (4 beats, Flesch=72.6, grade=4.4, safe bbox) |
+| 84 | Storyboarding and shot-list previsualisation | [storyboarding-shot-list-previz](editing/storyboarding-shot-list-previz.md) | Beginner | High | done | Verified 2026-12-25 on Ferrari LaFerrari: `06_storyboarding_shot_list_previz.mp4` (6 shots, crisp 2x3 `storyboard_sheet.png`, shot list JSON) |
+| 85 | Topic-Concept-Idea diagnostic | [topic-concept-idea-diagnostic](editing/topic-concept-idea-diagnostic.md) | Beginner | High | done | Verified 2026-12-25 on Ferrari LaFerrari: `07_topic_concept_idea_diagnostic.mp4` (T=5, C=3, I=4, weak=concept, frosted HUD) |
 | 86 | Idea-generation research system | `idea-generation-research-system` | Beginner | Medium | pending |  |
-| 87 | Logline: Problem-Intention-Obstacle-Solution | [logline-problem-intention-obstacle-solution](editing/logline-problem-intention-obstacle-solution.md) | Intermediate | High | in-progress | Phase 7 |
+| 87 | Logline: Problem-Intention-Obstacle-Solution | [logline-problem-intention-obstacle-solution](editing/logline-problem-intention-obstacle-solution.md) | Intermediate | High | done | Verified 2026-12-25 on Ferrari LaFerrari: `08_logline_pios_roadmap.mp4` (4 quarter pills, compiled logline JSON, safe bbox) |
 | 88 | Dual-story braid (personal + process) | `dual-story-braid-personal-process` | Intermediate | Medium | pending |  |
 | 89 | Music restructuring: duplicate section + riser to hit the hook | [music-restructure-riser-hook](editing/music-restructure-riser-hook.md) | Intermediate | High | done | Verified 2026-12-25 on Revuelto: `06_music_restructure_riser_hook.mp4` (hook=2.50s, riser=1.40s, dup=1.00s) |
 | 90 | Automatic silence/pause removal (DaVinci, CapCut, Premiere) | [auto-silence-pause-removal](editing/auto-silence-pause-removal.md) | Beginner | High | done | Verified 2026-12-25 on McLaren P1: `07_auto_silence_pause_removal.mp4` (3 kept, 0.57s removed, 100ms handles) |
@@ -130,7 +130,7 @@ Phase 7 Summary: `58` done · `9` in-progress · `60` pending · `0` not_impleme
 | 117 | AI motion / performance transfer | `ai-motion-performance-transfer` | Intermediate | Medium | pending |  |
 | 118 | Action-sequence freeze composite | `action-sequence-freeze-composite` | Intermediate | Medium | pending |  |
 | 119 | Gesture-matched transition system | [gesture-matched-transition-system](editing/gesture-matched-transition-system.md) | Intermediate | High | done | Verified 2026-12-25 on Chiron: `10_gesture_matched_transition_system.mp4` (2 transitions, rgb_delta=21.58) |
-| 120 | Template-code distribution workflow | [template-code-distribution-workflow](editing/template-code-distribution-workflow.md) | Beginner | High | in-progress | Phase 7 |
+| 120 | Template-code distribution workflow | [template-code-distribution-workflow](editing/template-code-distribution-workflow.md) | Beginner | High | done | Verified 2026-12-25 on Ferrari LaFerrari: `09_template_code_distribution_workflow.mp4` (`APX-LAFERRARI-9X16`, 4 slots, V12 CTA; token len fix after QC) + combined |
 | 121 | Impact shake and trend-rhythm editing | [impact-shake-trend-rhythm](editing/impact-shake-trend-rhythm.md) | Beginner | High | done | Verified 2026-12-23 on Pagani Utopia: `10_impact_shake_trend_rhythm.mp4` (14 beat shake hits, pre_scale=1.07) + combined |
 | 122 | Motion Sketch recorded-path animation | `motion-sketch-recorded-path-animation` | Intermediate | Medium | pending |  |
 | 123 | DaVinci Resolve node-tree colour pipeline | `davinci-resolve-node-tree-colour-pipeline` | Intermediate–Advanced | Medium | pending |  |
