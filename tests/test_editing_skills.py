@@ -56,9 +56,9 @@ def _make_sample_video(ffmpeg_exe: str, out_mp4: Path, *, duration_sec: float = 
     return out_mp4
 
 
-def test_registry_loads_58_skills_and_retrieves_selectively() -> None:
+def test_registry_loads_67_skills_and_retrieves_selectively() -> None:
     reg = SkillRegistry()
-    assert len(reg.all_skills()) == 58
+    assert len(reg.all_skills()) == 67
     hits = reg.retrieve("beat sync montage with rapid cuts", max_skills=2)
     slugs = [s.slug for s in hits]
     assert "beat-sync-montage" in slugs
@@ -118,6 +118,18 @@ def test_registry_loads_58_skills_and_retrieves_selectively() -> None:
 
     sl_hits = reg.retrieve("replace media photo montage slot cloning", max_skills=1)
     assert [s.slug for s in sl_hits] == ["replace-media-slot-cloning-montage"]
+
+    ks_hits = reg.retrieve("kishotenketsu four part story", max_skills=1)
+    assert [s.slug for s in ks_hits] == ["kishotenketsu-four-part-story"]
+
+    bn_hits = reg.retrieve("bens hook big easy new safe", max_skills=1)
+    assert [s.slug for s in bn_hits] == ["bens-hook-formula"]
+
+    sb_hits = reg.retrieve("storyboard shot list previz", max_skills=1)
+    assert [s.slug for s in sb_hits] == ["storyboarding-shot-list-previz"]
+
+    tc_hits = reg.retrieve("template code distribution", max_skills=1)
+    assert [s.slug for s in tc_hits] == ["template-code-distribution-workflow"]
 
     vp_hits = reg.retrieve("viral tutorial packaging comment keyword cta", max_skills=1)
     assert [s.slug for s in vp_hits] == ["viral-tutorial-packaging-system"]
@@ -289,6 +301,57 @@ def test_phase4_combined_chain_passes_validation(tmp_path: Path) -> None:
         ],
     )
     res = execute_skill_plan(settings, input_video=src, plan=plan, output_dir=tmp_path / "p4_combined")
+    assert res.passed is True, [(c.name, c.passed, c.detail) for c in res.validation.checks if not c.passed]
+    assert len(res.step_metadata) == 5
+
+
+@pytest.mark.parametrize(
+    "slug,params",
+    [
+        ("clipboard-image-paste-timeline", {"insert_at_sec": 0.6, "hold_sec": 2.2}),
+        ("kishotenketsu-four-part-story", {}),
+        ("emotion-led-hook-clarity-test", {"emotion": "curiosity", "hook_sec": 2.2}),
+        ("bens-hook-formula", {"hook_sec": 2.4}),
+        ("scriptwriting-readability-system", {"max_words_per_line": 7}),
+        ("storyboarding-shot-list-previz", {"shot_count": 6, "preview_sec": 1.8}),
+        ("topic-concept-idea-diagnostic", {"topic_score": 5, "concept_score": 3, "idea_score": 4}),
+        ("logline-problem-intention-obstacle-solution", {}),
+        ("template-code-distribution-workflow", {"cta_keyword": "CODE", "slot_count": 4}),
+    ],
+)
+def test_each_of_9_phase7_skills_renders_and_passes_validation(tmp_path: Path, slug: str, params: dict) -> None:
+    settings = Settings()
+    ff = resolve_ffmpeg_exe(settings)
+    src = _make_sample_video(ff, tmp_path / "src.mp4", duration_sec=6.0)
+    plan = EditingSkillPlan(
+        goal=f"Test Phase 7 skill {slug}",
+        target_duration_sec=5.0,
+        title_text="LAFERRARI",
+        caption_text="Watch the LaFerrari roll in. Clean cuts hold attention. One idea per line.",
+        steps=[SkillStepPlan(skill_slug=slug, params=params)],
+    )
+    res = execute_skill_plan(settings, input_video=src, plan=plan, output_dir=tmp_path / f"p7_{slug}")
+    assert res.output_mp4.exists()
+    assert res.passed is True, [(c.name, c.passed, c.detail) for c in res.validation.checks if not c.passed]
+
+
+def test_phase7_combined_chain_passes_validation(tmp_path: Path) -> None:
+    settings = Settings()
+    ff = resolve_ffmpeg_exe(settings)
+    src = _make_sample_video(ff, tmp_path / "src.mp4", duration_sec=7.0)
+    plan = EditingSkillPlan(
+        goal="Phase 7 combined: bens hook + kishotenketsu + storyboard + template code + QC",
+        target_duration_sec=5.5,
+        title_text="LAFERRARI",
+        steps=[
+            SkillStepPlan(skill_slug="bens-hook-formula", params={"hook_sec": 2.2}),
+            SkillStepPlan(skill_slug="kishotenketsu-four-part-story", params={}),
+            SkillStepPlan(skill_slug="storyboarding-shot-list-previz", params={"shot_count": 6, "preview_sec": 1.8}),
+            SkillStepPlan(skill_slug="template-code-distribution-workflow", params={"cta_keyword": "V12", "slot_count": 4}),
+            SkillStepPlan(skill_slug="final-polish-qc-pass", params={"target_lufs": -14.0}),
+        ],
+    )
+    res = execute_skill_plan(settings, input_video=src, plan=plan, output_dir=tmp_path / "p7_combined")
     assert res.passed is True, [(c.name, c.passed, c.detail) for c in res.validation.checks if not c.passed]
     assert len(res.step_metadata) == 5
 
@@ -544,5 +607,56 @@ def test_phase4_combined_chain_passes_validation(tmp_path: Path) -> None:
         ],
     )
     res = execute_skill_plan(settings, input_video=src, plan=plan, output_dir=tmp_path / "p4_combined")
+    assert res.passed is True, [(c.name, c.passed, c.detail) for c in res.validation.checks if not c.passed]
+    assert len(res.step_metadata) == 5
+
+
+@pytest.mark.parametrize(
+    "slug,params",
+    [
+        ("clipboard-image-paste-timeline", {"insert_at_sec": 0.6, "hold_sec": 2.2}),
+        ("kishotenketsu-four-part-story", {}),
+        ("emotion-led-hook-clarity-test", {"emotion": "curiosity", "hook_sec": 2.2}),
+        ("bens-hook-formula", {"hook_sec": 2.4}),
+        ("scriptwriting-readability-system", {"max_words_per_line": 7}),
+        ("storyboarding-shot-list-previz", {"shot_count": 6, "preview_sec": 1.8}),
+        ("topic-concept-idea-diagnostic", {"topic_score": 5, "concept_score": 3, "idea_score": 4}),
+        ("logline-problem-intention-obstacle-solution", {}),
+        ("template-code-distribution-workflow", {"cta_keyword": "CODE", "slot_count": 4}),
+    ],
+)
+def test_each_of_9_phase7_skills_renders_and_passes_validation(tmp_path: Path, slug: str, params: dict) -> None:
+    settings = Settings()
+    ff = resolve_ffmpeg_exe(settings)
+    src = _make_sample_video(ff, tmp_path / "src.mp4", duration_sec=6.0)
+    plan = EditingSkillPlan(
+        goal=f"Test Phase 7 skill {slug}",
+        target_duration_sec=5.0,
+        title_text="LAFERRARI",
+        caption_text="Watch the LaFerrari roll in. Clean cuts hold attention. One idea per line.",
+        steps=[SkillStepPlan(skill_slug=slug, params=params)],
+    )
+    res = execute_skill_plan(settings, input_video=src, plan=plan, output_dir=tmp_path / f"p7_{slug}")
+    assert res.output_mp4.exists()
+    assert res.passed is True, [(c.name, c.passed, c.detail) for c in res.validation.checks if not c.passed]
+
+
+def test_phase7_combined_chain_passes_validation(tmp_path: Path) -> None:
+    settings = Settings()
+    ff = resolve_ffmpeg_exe(settings)
+    src = _make_sample_video(ff, tmp_path / "src.mp4", duration_sec=7.0)
+    plan = EditingSkillPlan(
+        goal="Phase 7 combined: bens hook + kishotenketsu + storyboard + template code + QC",
+        target_duration_sec=5.5,
+        title_text="LAFERRARI",
+        steps=[
+            SkillStepPlan(skill_slug="bens-hook-formula", params={"hook_sec": 2.2}),
+            SkillStepPlan(skill_slug="kishotenketsu-four-part-story", params={}),
+            SkillStepPlan(skill_slug="storyboarding-shot-list-previz", params={"shot_count": 6, "preview_sec": 1.8}),
+            SkillStepPlan(skill_slug="template-code-distribution-workflow", params={"cta_keyword": "V12", "slot_count": 4}),
+            SkillStepPlan(skill_slug="final-polish-qc-pass", params={"target_lufs": -14.0}),
+        ],
+    )
+    res = execute_skill_plan(settings, input_video=src, plan=plan, output_dir=tmp_path / "p7_combined")
     assert res.passed is True, [(c.name, c.passed, c.detail) for c in res.validation.checks if not c.passed]
     assert len(res.step_metadata) == 5
