@@ -368,6 +368,63 @@ def validate_edit_output(
             ps = float(meta.get("pre_scale") or 0.0)
             ok = sh >= 4 and ps >= 1.05
             checks.append(ValidationCheck("skill:impact-shake-trend-rhythm", ok, f"shake_hits={sh}, pre_scale={ps}"))
+        # --- Phase 4 skill checklists ---
+        elif slug == "procedural-motion-graphics":
+            cc = int(meta.get("clone_count") or 0)
+            bb_ok, bb_det = _check_bboxes_safe(meta.get("text_bboxes"))
+            ok = cc >= 2 and bb_ok
+            checks.append(ValidationCheck("skill:procedural-motion-graphics", ok, f"clone_count={cc}; {bb_det}"))
+            if not bb_ok:
+                hints.append("fix_safe_zones")
+        elif slug == "audio-lowpass-muffle-transition":
+            sw = bool(meta.get("sweep_applied"))
+            cf = float(meta.get("cutoff_hz") or 0.0)
+            ms = float(meta.get("muffle_sec") or 0.0)
+            ok = sw and (200.0 <= cf <= 1500.0) and ms >= 0.8
+            checks.append(ValidationCheck("skill:audio-lowpass-muffle-transition", ok, f"sweep={sw}, cutoff={cf:.0f}Hz, muffle={ms:.2f}s"))
+        elif slug == "professional-colour-log-lut-scopes":
+            sc = bool(meta.get("scopes_checked"))
+            md = float(meta.get("mean_rgb_delta") or 0.0)
+            ok = sc and md >= 4.0
+            checks.append(ValidationCheck("skill:professional-colour-log-lut-scopes", ok, f"scopes={sc}, rgb_delta={md}"))
+        elif slug == "audio-event-curve-reactive":
+            pk = int(meta.get("peak_count") or 0)
+            md = float(meta.get("mean_rgb_delta") or 0.0)
+            ok = pk >= 4 and md >= 1.5
+            checks.append(ValidationCheck("skill:audio-event-curve-reactive", ok, f"peak_count={pk}, rgb_delta={md}"))
+        elif slug == "liquid-glass-ui-title":
+            gb = float(meta.get("glass_blur_sigma") or 0.0)
+            bb_ok, bb_det = _check_bboxes_safe(meta.get("text_bboxes"))
+            ok = gb >= 10.0 and bb_ok
+            checks.append(ValidationCheck("skill:liquid-glass-ui-title", ok, f"blur_sigma={gb}; {bb_det}"))
+            if not bb_ok:
+                hints.append("fix_safe_zones")
+        elif slug == "music-restructure-riser-hook":
+            ra = bool(meta.get("riser_applied"))
+            ds = float(meta.get("duplicated_section_sec") or 0.0)
+            hs = float(meta.get("hook_sec") or 0.0)
+            ok = ra and ds >= 0.4 and hs >= 1.0
+            checks.append(ValidationCheck("skill:music-restructure-riser-hook", ok, f"riser={ra}, dup={ds:.2f}s, hook={hs:.2f}s"))
+        elif slug == "infinite-echo-motion-trail":
+            ec = int(meta.get("echo_count") or 0)
+            md = float(meta.get("mean_rgb_delta") or 0.0)
+            ok = ec >= 3 and md >= 2.0
+            checks.append(ValidationCheck("skill:infinite-echo-motion-trail", ok, f"echo_count={ec}, rgb_delta={md}"))
+        elif slug == "localized-detail-isolation-enhance":
+            sf = int(meta.get("sweep_frames") or 0)
+            md = float(meta.get("mean_rgb_delta") or 0.0)
+            ok = sf >= 20 and md >= 2.0
+            checks.append(ValidationCheck("skill:localized-detail-isolation-enhance", ok, f"sweep_frames={sf}, rgb_delta={md}"))
+        elif slug == "scan-outline-tracing-holoscan":
+            ss = int(meta.get("scan_sweeps") or 0)
+            md = float(meta.get("mean_rgb_delta") or 0.0)
+            ok = ss >= 1 and md >= 2.5
+            checks.append(ValidationCheck("skill:scan-outline-tracing-holoscan", ok, f"scan_sweeps={ss}, rgb_delta={md}"))
+        elif slug == "particle-environment-vfx":
+            pc = int(meta.get("particle_count") or 0)
+            md = float(meta.get("mean_rgb_delta") or 0.0)
+            ok = pc >= 30 and md >= 1.5
+            checks.append(ValidationCheck("skill:particle-environment-vfx", ok, f"particle_count={pc}, rgb_delta={md}"))
 
     passed = all(c.passed for c in checks)
     return ValidationReport(passed=passed, checks=checks, repair_hints=list(dict.fromkeys(hints)))
