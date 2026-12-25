@@ -56,9 +56,9 @@ def _make_sample_video(ffmpeg_exe: str, out_mp4: Path, *, duration_sec: float = 
     return out_mp4
 
 
-def test_registry_loads_48_skills_and_retrieves_selectively() -> None:
+def test_registry_loads_58_skills_and_retrieves_selectively() -> None:
     reg = SkillRegistry()
-    assert len(reg.all_skills()) == 48
+    assert len(reg.all_skills()) == 58
     hits = reg.retrieve("beat sync montage with rapid cuts", max_skills=2)
     slugs = [s.slug for s in hits]
     assert "beat-sync-montage" in slugs
@@ -109,6 +109,18 @@ def test_registry_loads_48_skills_and_retrieves_selectively() -> None:
 
     sfx_hits = reg.retrieve("sfx spotting whoosh transition", max_skills=1)
     assert [s.slug for s in sfx_hits] == ["sfx-spotting-sync-transitions"]
+
+    pf_hits = reg.retrieve("profanity bleep censor audio", max_skills=1)
+    assert [s.slug for s in pf_hits] == ["transcript-profanity-censor"]
+
+    pa_hits = reg.retrieve("airport pa speaker voice", max_skills=1)
+    assert [s.slug for s in pa_hits] == ["distant-pa-speaker-voice-chain"]
+
+    sl_hits = reg.retrieve("replace media photo montage slot cloning", max_skills=1)
+    assert [s.slug for s in sl_hits] == ["replace-media-slot-cloning-montage"]
+
+    vp_hits = reg.retrieve("viral tutorial packaging comment keyword cta", max_skills=1)
+    assert [s.slug for s in vp_hits] == ["viral-tutorial-packaging-system"]
 
 
 def test_planner_schema_and_mock_plan_uses_only_retrieved_skills() -> None:
@@ -429,6 +441,58 @@ def test_phase5_combined_chain_passes_validation(tmp_path: Path) -> None:
         ],
     )
     res = execute_skill_plan(settings, input_video=src, plan=plan, output_dir=tmp_path / "p5_combined")
+    assert res.passed is True, [(c.name, c.passed, c.detail) for c in res.validation.checks if not c.passed]
+    assert len(res.step_metadata) == 5
+
+
+@pytest.mark.parametrize(
+    "slug,params",
+    [
+        ("capcut-timeline-basics-workflow", {"split_segments": 3, "entrance_sec": 0.5}),
+        ("premiere-workflow-system", {"nested_clips": 2, "show_guides": True}),
+        ("transcript-profanity-censor", {"censor_mode": "bleep", "bleep_hz": 1000.0}),
+        ("auto-project-panel-sorter", {"hud_sec": 2.4}),
+        ("distant-pa-speaker-voice-chain", {"highpass_hz": 380.0, "lowpass_hz": 3200.0}),
+        ("monster-demon-voice-chain", {"pitch_semitones": -6.0, "limiter_ceiling": 0.85}),
+        ("auto-silence-pause-removal", {"silence_threshold_db": -32.0, "handle_ms": 100}),
+        ("template-pre-conditioning-crop-trim", {"pre_crop_ratio": "3:4", "border_px": 3}),
+        ("replace-media-slot-cloning-montage", {"slot_count": 6, "overlap_ratio": 0.5}),
+        ("viral-tutorial-packaging-system", {"hook_text": "WAIT FOR THIS RESULT", "cta_keyword": "EDIT"}),
+    ],
+)
+def test_each_of_10_phase6_skills_renders_and_passes_validation(tmp_path: Path, slug: str, params: dict) -> None:
+    settings = Settings()
+    ff = resolve_ffmpeg_exe(settings)
+    src = _make_sample_video(ff, tmp_path / "src.mp4", duration_sec=6.0)
+    plan = EditingSkillPlan(
+        goal=f"Test Phase 6 skill {slug}",
+        target_duration_sec=5.0,
+        title_text="MCLAREN P1",
+        caption_text="That damn transition hits hard every single time.",
+        steps=[SkillStepPlan(skill_slug=slug, params=params)],
+    )
+    res = execute_skill_plan(settings, input_video=src, plan=plan, output_dir=tmp_path / f"p6_{slug}")
+    assert res.output_mp4.exists()
+    assert res.passed is True, [(c.name, c.passed, c.detail) for c in res.validation.checks if not c.passed]
+
+
+def test_phase6_combined_chain_passes_validation(tmp_path: Path) -> None:
+    settings = Settings()
+    ff = resolve_ffmpeg_exe(settings)
+    src = _make_sample_video(ff, tmp_path / "src.mp4", duration_sec=7.0)
+    plan = EditingSkillPlan(
+        goal="Phase 6 combined: 3:4 pre-crop + slot cloning + PA speaker + viral packaging + QC",
+        target_duration_sec=5.5,
+        title_text="MCLAREN P1",
+        steps=[
+            SkillStepPlan(skill_slug="template-pre-conditioning-crop-trim", params={"pre_crop_ratio": "3:4"}),
+            SkillStepPlan(skill_slug="replace-media-slot-cloning-montage", params={"slot_count": 6, "overlap_ratio": 0.5}),
+            SkillStepPlan(skill_slug="distant-pa-speaker-voice-chain", params={"lowpass_hz": 3200.0}),
+            SkillStepPlan(skill_slug="viral-tutorial-packaging-system", params={"hook_text": "WAIT FOR THIS RESULT", "cta_keyword": "P1"}),
+            SkillStepPlan(skill_slug="final-polish-qc-pass", params={"target_lufs": -14.0}),
+        ],
+    )
+    res = execute_skill_plan(settings, input_video=src, plan=plan, output_dir=tmp_path / "p6_combined")
     assert res.passed is True, [(c.name, c.passed, c.detail) for c in res.validation.checks if not c.passed]
     assert len(res.step_metadata) == 5
 

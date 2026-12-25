@@ -628,7 +628,7 @@ def run_monster_demon_voice_chain(
     monster_wav.parent.mkdir(parents=True, exist_ok=True)
     af = (
         f"asetrate=44100*{ratio:.5f},aresample=44100,atempo={inv_tempo:.5f},"
-        "aflanger=delay=4:depth=5:regen=35:speed=1.6:shape=sin,"
+        "flanger=delay=4:depth=5:regen=35:speed=1.6:shape=sinusoidal,"
         f"volume=2.0,alimiter=limit={ceil:.2f}:attack=1:release=40"
     )
     cmd = [
