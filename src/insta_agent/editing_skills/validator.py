@@ -643,6 +643,76 @@ def validate_edit_output(
             checks.append(ValidationCheck("skill:template-code-distribution-workflow", ok, f"code={tc}, slots={sc}, kw_w={kw_n}, pkg={pp}; {bb_det}"))
             if not bb_ok:
                 hints.append("fix_safe_zones")
+        # --- Phase 8 skill checklists (first 10 Medium VFX & compositing skills) ---
+        elif slug == "cutout-background-stroke-outline":
+            cov = float(meta.get("fg_coverage_pct") or 0.0)
+            sw = int(meta.get("stroke_width_px") or 0)
+            md = float(meta.get("mean_rgb_delta") or 0.0)
+            ok = cov >= 8.0 and sw >= 3 and md >= 8.0
+            checks.append(ValidationCheck("skill:cutout-background-stroke-outline", ok, f"fg={cov:.1f}%, stroke={sw}px, delta={md:.2f}"))
+        elif slug == "privacy-face-blur-tracking":
+            tf = int(meta.get("tracked_frames") or 0)
+            tm = str(meta.get("tracking_mode") or "")
+            br = float(meta.get("roi_blur_ratio") or 0.0)
+            ok = tf >= 30 and tm in {"haar_face", "tracked_roi"} and br >= 1.8
+            checks.append(ValidationCheck("skill:privacy-face-blur-tracking", ok, f"frames={tf}, mode={tm}, blur_ratio={br:.2f}"))
+        elif slug == "clone-dual-video-effect":
+            cc = int(meta.get("clone_count") or 0)
+            ca = float(meta.get("clone_area_pct") or 0.0)
+            md = float(meta.get("mean_rgb_delta") or 0.0)
+            ok = cc >= 2 and ca >= 5.0 and md >= 3.0
+            checks.append(ValidationCheck("skill:clone-dual-video-effect", ok, f"clones={cc}, area={ca:.1f}%, delta={md:.2f}"))
+        elif slug == "eye-masking-composite":
+            pr = int(meta.get("pupil_radius_px") or 0)
+            inf = int(meta.get("insert_frames") or 0)
+            gr = bool(meta.get("golden_rays_applied"))
+            md = float(meta.get("mean_rgb_delta") or 0.0)
+            ok = pr >= 80 and inf >= 30 and gr and md >= 6.0
+            checks.append(ValidationCheck("skill:eye-masking-composite", ok, f"r={pr}px, frames={inf}, rays={gr}, delta={md:.2f}"))
+        elif slug == "depth-graph-silhouette":
+            sc = float(meta.get("silhouette_coverage_pct") or 0.0)
+            sm = bool(meta.get("smoke_applied"))
+            fc = int(meta.get("flash_count") or 0)
+            cr = float(meta.get("contrast_ratio") or 0.0)
+            ok = sc >= 8.0 and sm and fc >= 2 and cr >= 3.0
+            checks.append(ValidationCheck("skill:depth-graph-silhouette", ok, f"sil={sc:.1f}%, smoke={sm}, flashes={fc}, cr={cr:.2f}"))
+        elif slug == "double-exposure-silhouette":
+            sp = float(meta.get("silhouette_pct") or 0.0)
+            ff = int(meta.get("fill_frames") or 0)
+            md = float(meta.get("mean_rgb_delta") or 0.0)
+            ok = sp >= 8.0 and ff >= 30 and md >= 8.0
+            checks.append(ValidationCheck("skill:double-exposure-silhouette", ok, f"sil={sp:.1f}%, frames={ff}, delta={md:.2f}"))
+        elif slug == "gta-sliver-track-matte-intro":
+            sc = int(meta.get("sliver_count") or 0)
+            hk = bool(meta.get("hold_keyframes_used"))
+            bb_ok, bb_det = _check_bboxes_safe(meta.get("text_bboxes"))
+            ok = (5 <= sc <= 9) and hk and bb_ok
+            checks.append(ValidationCheck("skill:gta-sliver-track-matte-intro", ok, f"slivers={sc}, hold={hk}; {bb_det}"))
+            if not bb_ok:
+                hints.append("fix_safe_zones")
+        elif slug == "puzzle-shatter-glass-transition":
+            tc = int(meta.get("transition_count") or 0)
+            sh = int(meta.get("shard_count") or 0)
+            sfx = bool(meta.get("glass_sfx_spotted"))
+            md = float(meta.get("mean_rgb_delta") or 0.0)
+            ok = tc >= 2 and sh >= 12 and sfx and md >= 1.0
+            checks.append(ValidationCheck("skill:puzzle-shatter-glass-transition", ok, f"cuts={tc}, shards={sh}, sfx={sfx}, delta={md:.2f}"))
+        elif slug == "invisible-liquid-refraction-subject":
+            rs = float(meta.get("refraction_strength_px") or 0.0)
+            rf = int(meta.get("refraction_frames") or 0)
+            rp = bool(meta.get("reveal_payoff_applied"))
+            md = float(meta.get("mean_rgb_delta") or 0.0)
+            ok = rs >= 10.0 and rf >= 30 and rp and md >= 3.0
+            checks.append(ValidationCheck("skill:invisible-liquid-refraction-subject", ok, f"str={rs:.1f}px, frames={rf}, payoff={rp}, delta={md:.2f}"))
+        elif slug == "player3-pseudo-3d-tilt-overlay":
+            td = float(meta.get("tilt_deg") or 0.0)
+            tl = int(meta.get("texture_level", 1))
+            pw = bool(meta.get("perspective_warped"))
+            bb_ok, bb_det = _check_bboxes_safe(meta.get("text_bboxes"))
+            ok = td >= 8.0 and tl == 0 and pw and bb_ok
+            checks.append(ValidationCheck("skill:player3-pseudo-3d-tilt-overlay", ok, f"tilt={td:.1f}deg, tex={tl}, warp={pw}; {bb_det}"))
+            if not bb_ok:
+                hints.append("fix_safe_zones")
 
     passed = all(c.passed for c in checks)
     return ValidationReport(passed=passed, checks=checks, repair_hints=list(dict.fromkeys(hints)))
