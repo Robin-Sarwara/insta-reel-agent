@@ -425,6 +425,68 @@ def validate_edit_output(
             md = float(meta.get("mean_rgb_delta") or 0.0)
             ok = pc >= 30 and md >= 1.5
             checks.append(ValidationCheck("skill:particle-environment-vfx", ok, f"particle_count={pc}, rgb_delta={md}"))
+        # --- Phase 5 skill checklists ---
+        elif slug == "alpha-fake-png-knockout":
+            rp = float(meta.get("removed_bg_pct") or 0.0)
+            ef = bool(meta.get("edge_feathered"))
+            ok = rp >= 25.0 and ef
+            checks.append(ValidationCheck("skill:alpha-fake-png-knockout", ok, f"removed_bg_pct={rp:.2f}%, feathered={ef}"))
+        elif slug == "boomerang-seamless-loop":
+            cy = int(meta.get("cycles") or 0)
+            rc = int(meta.get("reversed_cycles") or 0)
+            sd = float(meta.get("seam_frame_diff") if meta.get("seam_frame_diff") is not None else 999.0)
+            ok = cy >= 3 and rc >= 2 and sd <= 25.0
+            checks.append(ValidationCheck("skill:boomerang-seamless-loop", ok, f"cycles={cy}, rev={rc}, seam={sd:.2f}"))
+        elif slug == "masked-region-wheel-spin-hue":
+            wr = int(meta.get("wheel_radius") or 0)
+            sp = float(meta.get("spin_deg_per_sec") or 0.0)
+            md = float(meta.get("mean_rgb_delta") or 0.0)
+            ok = wr >= 35 and sp >= 90.0 and md >= 1.5
+            checks.append(ValidationCheck("skill:masked-region-wheel-spin-hue", ok, f"r={wr}px, spin={sp}, rgb_delta={md}"))
+        elif slug == "bake-reimport-mask-composite":
+            sc = int(meta.get("sweep_cycles") or 0)
+            fe = int(meta.get("feather_px") or 0)
+            md = float(meta.get("mean_rgb_delta") or 0.0)
+            ok = sc >= 1 and fe >= 10 and md >= 3.0
+            checks.append(ValidationCheck("skill:bake-reimport-mask-composite", ok, f"sweeps={sc}, feather={fe}, rgb_delta={md}"))
+        elif slug == "sfx-spotting-sync-transitions":
+            ev = int(meta.get("sfx_events_spotted") or 0)
+            st = meta.get("sfx_types") or []
+            ok = ev >= 3 and len(st) >= 2
+            checks.append(ValidationCheck("skill:sfx-spotting-sync-transitions", ok, f"events={ev}, types={st}"))
+        elif slug == "annular-rolling-text-orbit":
+            og = int(meta.get("orbit_glyphs") or 0)
+            oc = bool(meta.get("occluded_back_arc"))
+            bb_ok, bb_det = _check_bboxes_safe(meta.get("text_bboxes"))
+            ok = og >= 6 and oc and bb_ok
+            checks.append(ValidationCheck("skill:annular-rolling-text-orbit", ok, f"glyphs={og}, occluded={oc}; {bb_det}"))
+            if not bb_ok:
+                hints.append("fix_safe_zones")
+        elif slug == "hand-drawn-order-in-stroke-matte":
+            sc = int(meta.get("stroke_count") or 0)
+            rf = int(meta.get("reveal_frames") or 0)
+            bw = int(meta.get("brush_width_px") or 0)
+            ok = sc >= 3 and rf >= 30 and bw >= 40
+            checks.append(ValidationCheck("skill:hand-drawn-order-in-stroke-matte", ok, f"strokes={sc}, reveal_f={rf}, brush={bw}px"))
+        elif slug == "circular-mask-tunnel-zoom-loop":
+            at = int(meta.get("aperture_transitions") or 0)
+            ls = float(meta.get("loop_seam_diff") if meta.get("loop_seam_diff") is not None else 999.0)
+            ok = at >= 2 and ls <= 25.0
+            checks.append(ValidationCheck("skill:circular-mask-tunnel-zoom-loop", ok, f"transitions={at}, seam={ls:.2f}"))
+        elif slug == "pinch-zoom-gesture-text-reveal":
+            mn = float(meta.get("min_scale") if meta.get("min_scale") is not None else 1.0)
+            mx = float(meta.get("max_scale") or 0.0)
+            pf = int(meta.get("pinch_frames") or 0)
+            bb_ok, bb_det = _check_bboxes_safe(meta.get("text_bboxes"))
+            ok = mn <= 0.45 and mx >= 0.95 and pf >= 20 and bb_ok
+            checks.append(ValidationCheck("skill:pinch-zoom-gesture-text-reveal", ok, f"scale={mn:.2f}->{mx:.2f}, f={pf}; {bb_det}"))
+            if not bb_ok:
+                hints.append("fix_safe_zones")
+        elif slug == "gesture-matched-transition-system":
+            gt = int(meta.get("gesture_transitions") or 0)
+            tm = meta.get("transition_modes") or []
+            ok = gt >= 2 and len(tm) >= 2
+            checks.append(ValidationCheck("skill:gesture-matched-transition-system", ok, f"transitions={gt}, modes={tm}"))
 
     passed = all(c.passed for c in checks)
     return ValidationReport(passed=passed, checks=checks, repair_hints=list(dict.fromkeys(hints)))
