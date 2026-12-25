@@ -542,22 +542,16 @@ def run_camera_3d_target_flythrough(
     panels: list[dict[str, Any]] = []
     for li, pidx in enumerate(panel_indices):
         src = frames[pidx]
-        # Clean rounded glass border frame around each 3D card
+        # Clean rounded glass border frame around each 3D card (matches corner radius!)
         pw, ph = 640, 1080
-        thumb = cv2.resize(src, (pw, ph), interpolation=cv2.INTER_AREA)
-        card = np.zeros((ph, pw, 4), dtype=np.uint8)
-        card[:, :, :3] = thumb
+        thumb_bgr = cv2.resize(src, (pw, ph), interpolation=cv2.INTER_AREA)
+        card_pil = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
         mask = Image.new("L", (pw, ph), 0)
         ImageDraw.Draw(mask).rounded_rectangle((0, 0, pw - 1, ph - 1), radius=34, fill=255)
-        card[:, :, 3] = np.array(mask, dtype=np.uint8)
-        cv2.polylines(
-            card[:, :, :3],
-            [np.array([[10, 10], [pw - 11, 10], [pw - 11, ph - 11], [10, ph - 11]], dtype=np.int32)],
-            True,
-            (255, 255, 255),
-            4,
-            cv2.LINE_AA,
-        )
+        card_pil.paste(Image.fromarray(cv2.cvtColor(thumb_bgr, cv2.COLOR_BGR2RGB)), (0, 0), mask)
+        ImageDraw.Draw(card_pil).rounded_rectangle((2, 2, pw - 3, ph - 3), radius=34, outline=(255, 255, 255, 215), width=5)
+        card_rgba = np.array(card_pil, dtype=np.uint8)
+        card = np.dstack([card_rgba[:, :, 2], card_rgba[:, :, 1], card_rgba[:, :, 0], card_rgba[:, :, 3]])
         side_x = (-1 if li % 2 == 0 else 1) * (120.0 if li < layer_count - 1 else 0.0)
         panels.append({
             "rgba": card,

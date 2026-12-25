@@ -56,9 +56,9 @@ def _make_sample_video(ffmpeg_exe: str, out_mp4: Path, *, duration_sec: float = 
     return out_mp4
 
 
-def test_registry_loads_77_skills_and_retrieves_selectively() -> None:
+def test_registry_loads_87_skills_and_retrieves_selectively() -> None:
     reg = SkillRegistry()
-    assert len(reg.all_skills()) == 77
+    assert len(reg.all_skills()) == 87
     hits = reg.retrieve("beat sync montage with rapid cuts", max_skills=2)
     slugs = [s.slug for s in hits]
     assert "beat-sync-montage" in slugs
@@ -142,6 +142,18 @@ def test_registry_loads_77_skills_and_retrieves_selectively() -> None:
 
     p3_hits = reg.retrieve("player 3 pseudo 3d tilt overlay", max_skills=1)
     assert [s.slug for s in p3_hits] == ["player3-pseudo-3d-tilt-overlay"]
+
+    fs_hits = reg.retrieve("freeze step hand drawn outline reveal", max_skills=1)
+    assert [s.slug for s in fs_hits] == ["freeze-step-outline-reveal"]
+
+    c3_hits = reg.retrieve("3d camera target layer flythrough", max_skills=1)
+    assert [s.slug for s in c3_hits] == ["camera-3d-target-flythrough"]
+
+    dv_hits = reg.retrieve("davinci node tree colour pipeline", max_skills=1)
+    assert [s.slug for s in dv_hits] == ["davinci-node-tree-colour-pipeline"]
+
+    eb_hits = reg.retrieve("energy beam projectile vfx", max_skills=1)
+    assert [s.slug for s in eb_hits] == ["energy-beam-projectile-vfx"]
 
     vp_hits = reg.retrieve("viral tutorial packaging comment keyword cta", max_skills=1)
     assert [s.slug for s in vp_hits] == ["viral-tutorial-packaging-system"]
@@ -620,3 +632,54 @@ def test_phase8_combined_chain_passes_validation(tmp_path: Path) -> None:
     res = execute_skill_plan(settings, input_video=src, plan=plan, output_dir=tmp_path / "p8_combined")
     assert res.passed is True, [(c.name, c.passed, c.detail) for c in res.validation.checks if not c.passed]
     assert len(res.step_metadata) == 4
+
+
+@pytest.mark.parametrize(
+    "slug,params",
+    [
+        ("export-quality-sharpen-mastering", {"sharpen_amount": 0.65, "crf": 17}),
+        ("freeze-step-outline-reveal", {"step_count": 2, "freeze_sec": 0.60}),
+        ("marker-alignment-match-cut-montage", {}),
+        ("alternating-scene-flicker-cuts", {"chunk_frames": 3}),
+        ("music-remix-natural-ending", {"ending_tail_sec": 1.2}),
+        ("camera-3d-target-flythrough", {"layer_count": 4}),
+        ("camera-tracking-anchored-callout", {"callout_label": "SF90 · 1000 HP"}),
+        ("action-sequence-freeze-composite", {"pose_count": 3}),
+        ("davinci-node-tree-colour-pipeline", {"look_preset": "teal_orange"}),
+        ("energy-beam-projectile-vfx", {"burst_count": 2}),
+    ],
+)
+def test_each_of_10_phase9_skills_renders_and_passes_validation(tmp_path: Path, slug: str, params: dict) -> None:
+    settings = Settings()
+    ff = resolve_ffmpeg_exe(settings)
+    src = _make_sample_video(ff, tmp_path / "src.mp4", duration_sec=6.0)
+    plan = EditingSkillPlan(
+        goal=f"Test Phase 9 skill {slug}",
+        target_duration_sec=5.0,
+        title_text="SF90",
+        steps=[SkillStepPlan(skill_slug=slug, params=params)],
+    )
+    res = execute_skill_plan(settings, input_video=src, plan=plan, output_dir=tmp_path / f"p9_{slug}")
+    assert res.output_mp4.exists()
+    assert res.passed is True, [(c.name, c.passed, c.detail) for c in res.validation.checks if not c.passed]
+
+
+def test_phase9_combined_chain_passes_validation(tmp_path: Path) -> None:
+    settings = Settings()
+    ff = resolve_ffmpeg_exe(settings)
+    src = _make_sample_video(ff, tmp_path / "src.mp4", duration_sec=7.0)
+    plan = EditingSkillPlan(
+        goal="Phase 9 combined: davinci node grade + freeze outline + tracking callout + sharpen + QC",
+        target_duration_sec=5.5,
+        title_text="SF90",
+        steps=[
+            SkillStepPlan(skill_slug="davinci-node-tree-colour-pipeline", params={"look_preset": "teal_orange"}),
+            SkillStepPlan(skill_slug="freeze-step-outline-reveal", params={"step_count": 2, "freeze_sec": 0.55}),
+            SkillStepPlan(skill_slug="camera-tracking-anchored-callout", params={"callout_label": "SF90 · 1000 HP"}),
+            SkillStepPlan(skill_slug="export-quality-sharpen-mastering", params={"sharpen_amount": 0.65, "crf": 17}),
+            SkillStepPlan(skill_slug="final-polish-qc-pass", params={"target_lufs": -14.0}),
+        ],
+    )
+    res = execute_skill_plan(settings, input_video=src, plan=plan, output_dir=tmp_path / "p9_combined")
+    assert res.passed is True, [(c.name, c.passed, c.detail) for c in res.validation.checks if not c.passed]
+    assert len(res.step_metadata) == 5

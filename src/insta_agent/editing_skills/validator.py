@@ -728,7 +728,8 @@ def validate_edit_output(
             checks.append(ValidationCheck("skill:freeze-step-outline-reveal", ok, f"steps={fs}, pts={cp}, trace={nt}, delta={md:.2f}"))
         elif slug == "marker-alignment-match-cut-montage":
             ac = int(meta.get("aligned_cuts") or 0)
-            dr = float(meta.get("max_anchor_drift_px") or 999.0)
+            raw_dr = meta.get("max_anchor_drift_px")
+            dr = 999.0 if raw_dr is None else float(raw_dr)
             mh = bool(meta.get("marker_hidden"))
             ok = ac >= 3 and dr <= 12.0 and mh
             checks.append(ValidationCheck("skill:marker-alignment-match-cut-montage", ok, f"cuts={ac}, drift={dr:.1f}px, hidden={mh}"))
