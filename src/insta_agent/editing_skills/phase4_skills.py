@@ -1095,10 +1095,16 @@ def _locate_detail_center(frame_bgr: np.ndarray) -> tuple[int, int]:
     sy = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
     mag = np.sqrt(sx * sx + sy * sy)
     smooth = cv2.GaussianBlur(mag, (0, 0), sigmaX=18.0)
-    # Search center-lower hero band where logos/wheels/headlights live
-    y0, y1 = int(480 * 0.35), int(480 * 0.78)
-    x0, x1 = int(270 * 0.25), int(270 * 0.75)
-    roi = smooth[y0:y1, x0:x1]
+    hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV).astype(np.float32)
+    sat = cv2.GaussianBlur(hsv[:, :, 1], (0, 0), sigmaX=12.0) / 255.0
+    yy, xx = np.mgrid[0:480, 0:270].astype(np.float32)
+    cx_p, cy_p = 0.50 * 270.0, 0.67 * 480.0
+    center_prior = np.exp(-(((xx - cx_p) ** 2) / (2.0 * 55.0 * 55.0) + ((yy - cy_p) ** 2) / (2.0 * 55.0 * 55.0)))
+    score = smooth * (0.35 + 0.65 * sat) * center_prior
+    # Restrict ROI to lower-middle hero vehicle zone (avoiding sky/cliff backgrounds)
+    y0, y1 = int(480 * 0.54), int(480 * 0.80)
+    x0, x1 = int(270 * 0.30), int(270 * 0.72)
+    roi = score[y0:y1, x0:x1]
     _, _, _, max_loc = cv2.minMaxLoc(roi)
     cx = int(round((x0 + max_loc[0]) * (W / 270.0)))
     cy = int(round((y0 + max_loc[1]) * (H / 480.0)))

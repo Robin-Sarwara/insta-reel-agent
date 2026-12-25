@@ -7,7 +7,7 @@ Source of truth: [SKILL_INDEX.md](../editing-agent-master-pack-v3/editing-agent-
 - **pending**: not yet started
 - **not_implemented**: explicitly deferred with reason
 
-Phase 4 Summary: `28` done · `10` in-progress · `89` pending · `0` not_implemented (total: `127`)
+Phase 4 Summary: `38` done · `0` in-progress · `89` pending · `0` not_implemented (total: `127`)
 
 | # | Skill | Slug | Difficulty | Implementability | Status | Notes |
 |---:|---|---|---|---|---|---|
@@ -45,13 +45,13 @@ Phase 4 Summary: `28` done · `10` in-progress · `89` pending · `0` not_implem
 | 32 | AI Object Mask tracking | `ai-object-mask-tracking` | Intermediate | Medium | pending |  |
 | 33 | Double-exposure silhouette | `double-exposure-silhouette` | Intermediate | Medium | pending |  |
 | 34 | Halftone pop-art and batch frame processing | [halftone-pop-art-batch](editing/halftone-pop-art-batch.md) | Intermediate | High | done | Verified 2026-12-23 on Pagani Utopia: `08_halftone_pop_art_batch.mp4` (8px dots, 10fps, rgb_delta=40.8; 30.51 MB halftone entropy note) |
-| 35 | Procedural motion graphics (Wiggle, Clone, Spacer) | [procedural-motion-graphics](editing/procedural-motion-graphics.md) | Intermediate | High | in-progress | Phase 4 target |
-| 36 | Audio design: low-pass muffle and voiceover workflow | [audio-lowpass-muffle-transition](editing/audio-lowpass-muffle-transition.md) | Intermediate | High | in-progress | Phase 4 target |
+| 35 | Procedural motion graphics (Wiggle, Clone, Spacer) | [procedural-motion-graphics](editing/procedural-motion-graphics.md) | Intermediate | High | done | Verified 2026-12-25 on Revuelto: `01_procedural_motion_graphics.mp4` (4 clones, wiggle seed=42, safe bbox) |
+| 36 | Audio design: low-pass muffle and voiceover workflow | [audio-lowpass-muffle-transition](editing/audio-lowpass-muffle-transition.md) | Intermediate | High | done | Verified 2026-12-25 on Revuelto: `02_audio_lowpass_muffle_transition.mp4` (650Hz, 2.20s sweep) + combined |
 | 37 | Word-by-word auto captions | [word-by-word-auto-captions](editing/word-by-word-auto-captions.md) | Beginner | High | done | Verified 2026-12-22: `07_word_by_word_auto_captions.mp4` (8 words in safe zone; note: plan_text fallback on instrumental clip) |
 | 38 | Premiere workflow system | `premiere-workflow-system` | Beginner | High | pending |  |
 | 39 | Split-screen and rounded-border layouts | [split-screen-rounded-borders](editing/split-screen-rounded-borders.md) | Beginner | High | done | Verified 2026-12-23 on Pagani Utopia: `09_split_screen_rounded_borders.mp4` (3 rounded panels, r=34px, gutter=18px) |
 | 40 | GTA-style sliver track-matte intro | `gta-style-sliver-track-matte-intro` | Advanced | Medium | pending |  |
-| 41 | Professional colour system (LOG/LUT/scopes) | [professional-colour-log-lut-scopes](editing/professional-colour-log-lut-scopes.md) | Advanced | High | in-progress | Phase 4 target |
+| 41 | Professional colour system (LOG/LUT/scopes) | [professional-colour-log-lut-scopes](editing/professional-colour-log-lut-scopes.md) | Advanced | High | done | Verified 2026-12-25 on Revuelto: `03_professional_colour_log_lut_scopes.mp4` (selective_pop hue=17, rgb_delta=15.71, p05=10.1/p95=191.7) |
 | 42 | AI image workflows | `ai-image-workflows` | Intermediate | Medium | pending |  |
 | 43 | Two-stage LLM prompt compilation for AI video | `two-stage-llm-prompt-compilation-for-ai-video` | Medium | — | pending |  |
 | 44 | AI frame-anchored continuation & first/last-frame bridge transition | `ai-frame-anchored-continuation-first-last-frame` | Medium | Medium | pending |  |
@@ -65,7 +65,7 @@ Phase 4 Summary: `28` done · `10` in-progress · `89` pending · `0` not_implem
 | 52 | Lens-switch zoom-out location reveal (4x to wide, in-camera) | `lens-switch-zoom-out-location-reveal-4x-to-wide` | Easy | — | pending |  |
 | 53 | Composition system: gap / diagonal / grid / H-cut / V-shape / focus point / centre | `composition-system-gap-diagonal-grid-h-cut-v-sha` | Easy | — | pending |  |
 | 54 | Alternating-scene flicker by chunk deletion | `alternating-scene-flicker-by-chunk-deletion` | Medium | — | pending |  |
-| 55 | Audio event-curve reactive generation | [audio-event-curve-reactive](editing/audio-event-curve-reactive.md) | Intermediate | High | in-progress | Phase 4 target |
+| 55 | Audio event-curve reactive generation | [audio-event-curve-reactive](editing/audio-event-curve-reactive.md) | Intermediate | High | done | Verified 2026-12-25 on Revuelto: `04_audio_event_curve_reactive.mp4` (25 peaks, max_gain=1.0, rgb_delta=14.48) |
 | 56 | Geometry-aware (context-aware) brush painting | `geometry-aware-context-aware-brush-painting` | Beginner | Low | pending |  |
 | 57 | AI reframe / aspect-ratio outpainting | `ai-reframe-aspect-ratio-outpainting` | Beginner | Medium | pending |  |
 | 58 | Generative time-of-day / reference-frame shot transformation | `generative-time-of-day-reference-frame-shot-tran` | Intermediate | Medium | pending |  |
@@ -87,7 +87,7 @@ Phase 4 Summary: `28` done · `10` in-progress · `89` pending · `0` not_implem
 | 74 | Distant PA / airport speaker voice chain | `distant-pa-airport-speaker-voice-chain` | Intermediate | High | pending |  |
 | 75 | Monster / demon voice chain | `monster-demon-voice-chain` | Intermediate | High | pending |  |
 | 76 | Voice-to-voice conversion and TTS voice design | `voice-to-voice-conversion-and-tts-voice-design` | Beginner | Medium | pending |  |
-| 77 | Liquid-glass UI/title look | [liquid-glass-ui-title](editing/liquid-glass-ui-title.md) | Intermediate | High | in-progress | Phase 4 target |
+| 77 | Liquid-glass UI/title look | [liquid-glass-ui-title](editing/liquid-glass-ui-title.md) | Intermediate | High | done | Verified 2026-12-25 on Revuelto: `05_liquid_glass_ui_title.mp4` (blur=18.0, refract=10px, safe bbox) + combined |
 | 78 | AI thumbnail sketch-to-designer handoff | `ai-thumbnail-sketch-to-designer-handoff` | Beginner | Medium | pending |  |
 | 79 | Kishotenketsu four-part story structure | `kishotenketsu-four-part-story-structure` | Beginner | High | pending |  |
 | 80 | Kuleshov-effect juxtaposition editing | `kuleshov-effect-juxtaposition-editing` | Intermediate | Medium | pending |  |
@@ -99,7 +99,7 @@ Phase 4 Summary: `28` done · `10` in-progress · `89` pending · `0` not_implem
 | 86 | Idea-generation research system | `idea-generation-research-system` | Beginner | Medium | pending |  |
 | 87 | Logline: Problem-Intention-Obstacle-Solution | `logline-problem-intention-obstacle-solution` | Intermediate | High | pending |  |
 | 88 | Dual-story braid (personal + process) | `dual-story-braid-personal-process` | Intermediate | Medium | pending |  |
-| 89 | Music restructuring: duplicate section + riser to hit the hook | [music-restructure-riser-hook](editing/music-restructure-riser-hook.md) | Intermediate | High | in-progress | Phase 4 target |
+| 89 | Music restructuring: duplicate section + riser to hit the hook | [music-restructure-riser-hook](editing/music-restructure-riser-hook.md) | Intermediate | High | done | Verified 2026-12-25 on Revuelto: `06_music_restructure_riser_hook.mp4` (hook=2.50s, riser=1.40s, dup=1.00s) |
 | 90 | Automatic silence/pause removal (DaVinci, CapCut, Premiere) | `automatic-silence-pause-removal-davinci-capcut-p` | Beginner | High | pending |  |
 | 91 | Background-noise removal and voice isolation (Premiere, DaVinci, CapCut) | `background-noise-removal-and-voice-isolation-pre` | Beginner | Medium | pending |  |
 | 92 | Phrase-search movie/TV clip sourcing (PlayPhrase.me) | `phrase-search-movie-tv-clip-sourcing-playphrase` | Beginner | Medium | pending |  |
@@ -107,12 +107,12 @@ Phase 4 Summary: `28` done · `10` in-progress · `89` pending · `0` not_implem
 | 94 | Phone as monitor, QC screen, and teleprompter | `phone-as-monitor-qc-screen-and-teleprompter` | Beginner | Low | pending |  |
 | 95 | Reference mashup: steal one element from many, add twist | `reference-mashup-steal-one-element-from-many-add` | Intermediate | Medium | pending |  |
 | 96 | Top-down lighting build for small studio | `top-down-lighting-build-for-small-studio` | Intermediate | Low | pending |  |
-| 97 | Infinite-echo motion trail | [infinite-echo-motion-trail](editing/infinite-echo-motion-trail.md) | Easy | High | in-progress | Phase 4 target |
-| 98 | Localized detail isolation & enhancement (logo / wheel) | [localized-detail-isolation-enhance](editing/localized-detail-isolation-enhance.md) | Medium | High | in-progress | Phase 4 target |
+| 97 | Infinite-echo motion trail | [infinite-echo-motion-trail](editing/infinite-echo-motion-trail.md) | Easy | High | done | Verified 2026-12-25 on Revuelto: `07_infinite_echo_motion_trail.mp4` (5 echoes, spacing=3, rgb_delta=22.67) |
+| 98 | Localized detail isolation & enhancement (logo / wheel) | [localized-detail-isolation-enhance](editing/localized-detail-isolation-enhance.md) | Medium | High | done | Verified 2026-12-25 on Revuelto: `08_localized_detail_isolation_enhance.mp4` (center=[736,1452], 220 sweep frames, rgb_delta=22.58; ROI prior fixed after QC) |
 | 99 | Puzzle / shatter / broken-glass transition | `puzzle-shatter-broken-glass-transition` | Easy | Medium | pending |  |
 | 100 | Boomerang seamless loop | `boomerang-seamless-loop` | Easy | High | pending |  |
-| 101 | Scan / outline tracing (body lining, flood scan, holoscan) | [scan-outline-tracing-holoscan](editing/scan-outline-tracing-holoscan.md) | Easy | High | in-progress | Phase 4 target |
-| 102 | Particle / environment VFX overlays | [particle-environment-vfx](editing/particle-environment-vfx.md) | Easy | High | in-progress | Phase 4 target |
+| 101 | Scan / outline tracing (body lining, flood scan, holoscan) | [scan-outline-tracing-holoscan](editing/scan-outline-tracing-holoscan.md) | Easy | High | done | Verified 2026-12-25 on Revuelto: `09_scan_outline_tracing_holoscan.mp4` (2 sweeps, edge=13.79%, rgb_delta=10.81) + combined |
+| 102 | Particle / environment VFX overlays | [particle-environment-vfx](editing/particle-environment-vfx.md) | Easy | High | done | Verified 2026-12-25 on Revuelto: `10_particle_environment_vfx.mp4` (85 fire embers, rgb_delta=10.67) + combined |
 | 103 | Masked-region animation: wheel spin & colour-wheel hue cycle | `masked-region-animation-wheel-spin-colour-wheel` | Medium | High | pending |  |
 | 104 | Invisible / liquid-refraction subject | `invisible-liquid-refraction-subject` | Easy | Medium | pending |  |
 | 105 | Bake-and-reimport effected layer + mask/chroma composite | `bake-and-reimport-effected-layer-mask-chroma-com` | Medium | High | pending |  |
