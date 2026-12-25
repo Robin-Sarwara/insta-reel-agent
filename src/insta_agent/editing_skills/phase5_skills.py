@@ -326,37 +326,53 @@ def run_boomerang_seamless_loop(
 
 
 def _detect_wheel_circle(frame_bgr: np.ndarray) -> tuple[int, int, int]:
-    """Find a wheel/rim circle inside the lower vehicle band; never lands on sky."""
+    """Find a realistic dark wheel/rim circle inside the lower tire band; never lands on sky or doors."""
     small = cv2.resize(frame_bgr, (W // 2, H // 2), interpolation=cv2.INTER_AREA)
     sh, sw = small.shape[:2]
-    y0, y1 = int(sh * 0.56), int(sh * 0.84)
-    x0, x1 = int(sw * 0.16), int(sw * 0.84)
+    y0, y1 = int(sh * 0.62), int(sh * 0.82)
+    x0, x1 = int(sw * 0.14), int(sw * 0.86)
     roi = small[y0:y1, x0:x1]
-    gray = cv2.GaussianBlur(cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY), (9, 9), 2.0)
+    gray_f = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    gray_blur = cv2.GaussianBlur(gray_f.astype(np.uint8), (7, 7), 1.6)
 
     circles = cv2.HoughCircles(
-        gray,
+        gray_blur,
         cv2.HOUGH_GRADIENT,
         dp=1.2,
-        minDist=90,
-        param1=95,
-        param2=32,
-        minRadius=24,
-        maxRadius=88,
+        minDist=65,
+        param1=90,
+        param2=26,
+        minRadius=20,
+        maxRadius=52,
     )
     if circles is not None and len(circles[0]) > 0:
-        cx_r, cy_r, rad_r = circles[0][0]
+        best_score = -1e9
+        best_c = circles[0][0]
+        rh_r, rw_r = roi.shape[:2]
+        for cand in circles[0][:8]:
+            ccx, ccy, crad = float(cand[0]), float(cand[1]), float(cand[2])
+            ix0, ix1 = max(0, int(ccx - crad * 0.7)), min(rw_r, int(ccx + crad * 0.7))
+            iy0, iy1 = max(0, int(ccy - crad * 0.7)), min(rh_r, int(ccy + crad * 0.7))
+            patch = gray_f[iy0:iy1, ix0:ix1]
+            # Prefer dark tire interiors with crisp rim contrast rather than bright painted doors
+            mean_luma = float(np.mean(patch)) if patch.size else 180.0
+            std_luma = float(np.std(patch)) if patch.size else 0.0
+            score = (170.0 - mean_luma) + std_luma * 0.8
+            if score > best_score:
+                best_score = score
+                best_c = cand
+        cx_r, cy_r, rad_r = best_c
         return int(round((x0 + cx_r) * 2.0)), int(round((y0 + cy_r) * 2.0)), int(round(rad_r * 2.0))
 
-    # Fallback: dark circular wheel-well/rim cluster constrained to lower hero band
-    ry0, ry1 = int(sh * 0.60), int(sh * 0.78)
-    rx0, rx1 = int(sw * 0.22), int(sw * 0.78)
+    # Fallback: darkest circular edge-rich tire cluster in lower hero band
+    ry0, ry1 = int(sh * 0.65), int(sh * 0.80)
+    rx0, rx1 = int(sw * 0.18), int(sw * 0.82)
     sub = cv2.cvtColor(small[ry0:ry1, rx0:rx1], cv2.COLOR_BGR2GRAY).astype(np.float32)
-    edges = cv2.Canny(sub.astype(np.uint8), 60, 150).astype(np.float32) / 255.0
-    dark_score = np.clip(1.0 - sub / 180.0, 0.0, 1.0)
-    combined = cv2.GaussianBlur(edges * 0.65 + dark_score * 0.35, (0, 0), sigmaX=16.0)
+    edges = cv2.Canny(sub.astype(np.uint8), 55, 145).astype(np.float32) / 255.0
+    dark_score = np.clip(1.0 - sub / 145.0, 0.0, 1.0)
+    combined = cv2.GaussianBlur(edges * 0.55 + dark_score * 0.55, (0, 0), sigmaX=12.0)
     _, _, _, max_loc = cv2.minMaxLoc(combined)
-    return int(round((rx0 + max_loc[0]) * 2.0)), int(round((ry0 + max_loc[1]) * 2.0)), 105
+    return int(round((rx0 + max_loc[0]) * 2.0)), int(round((ry0 + max_loc[1]) * 2.0)), 80
 
 
 def run_masked_region_wheel_spin_hue(
@@ -379,29 +395,38 @@ def run_masked_region_wheel_spin_hue(
     frames = _load_frames_subset(input_video, max_frames=int(round(target_dur * FPS)))
     total_f = len(frames)
 
+    cut_frames = set(_detect_cut_frames(frames, min_gap_f=18, thresh=18.0))
     cx, cy, rad = _detect_wheel_circle(frames[0])
-    rad = max(55, min(165, rad))
-    pad = 12
-    x0 = max(0, cx - rad - pad)
-    y0 = max(0, cy - rad - pad)
-    x1 = min(W, cx + rad + pad)
-    y1 = min(H, cy + rad + pad)
-    rw, rh = x1 - x0, y1 - y0
-    lcx, lcy = float(cx - x0), float(cy - y0)
+    rad = max(44, min(104, rad))
 
-    yy, xx = np.mgrid[0:rh, 0:rw].astype(np.float32)
-    dist = np.sqrt((xx - lcx) ** 2 + (yy - lcy) ** 2)
-    circle_mask = np.clip(1.0 - (dist - (rad - 6.0)) / 10.0, 0.0, 1.0)
-    circle_mask = cv2.GaussianBlur(circle_mask, (0, 0), sigmaX=2.2)[:, :, None]
+    def _build_wheel_geom(w_cx: int, w_cy: int, w_rad: int) -> tuple[int, int, int, int, int, int, float, float, np.ndarray, np.ndarray]:
+        pad = 10
+        x0 = max(0, w_cx - w_rad - pad)
+        y0 = max(0, w_cy - w_rad - pad)
+        x1 = min(W, w_cx + w_rad + pad)
+        y1 = min(H, w_cy + w_rad + pad)
+        rw, rh = x1 - x0, y1 - y0
+        lcx, lcy = float(w_cx - x0), float(w_cy - y0)
+        yy, xx = np.mgrid[0:rh, 0:rw].astype(np.float32)
+        dist = np.sqrt((xx - lcx) ** 2 + (yy - lcy) ** 2)
+        c_mask = np.clip(1.0 - (dist - (w_rad - 6.0)) / 9.0, 0.0, 1.0)
+        c_mask = cv2.GaussianBlur(c_mask, (0, 0), sigmaX=2.0)[:, :, None]
+        r_ring = np.exp(-((dist - (w_rad - 5.0)) ** 2) / (2.0 * 3.5 * 3.5))[:, :, None]
+        return x0, y0, x1, y1, rw, rh, lcx, lcy, c_mask, r_ring
 
-    # Crisp neon rim halo ring near wheel perimeter
-    rim_ring = np.exp(-((dist - (rad - 6.0)) ** 2) / (2.0 * 4.5 * 4.5))[:, :, None]
+    x0, y0, x1, y1, rw, rh, lcx, lcy, circle_mask, rim_ring = _build_wheel_geom(cx, cy, rad)
+    first_cx, first_cy, first_rad = cx, cy, rad
 
     deltas: list[float] = []
     proc = _open_ffmpeg_writer(ffmpeg_exe, output_video=output_video, audio_source=input_video, duration_sec=total_f / float(FPS))
     assert proc.stdin is not None
     try:
         for fi, fr in enumerate(frames):
+            if fi in cut_frames:
+                cx, cy, rad = _detect_wheel_circle(fr)
+                rad = max(44, min(104, rad))
+                x0, y0, x1, y1, rw, rh, lcx, lcy, circle_mask, rim_ring = _build_wheel_geom(cx, cy, rad)
+
             t_s = fi / float(FPS)
             roi = fr[y0:y1, x0:x1]
             angle = t_s * spin_dps
@@ -412,14 +437,14 @@ def run_masked_region_wheel_spin_hue(
                 hue_shift = (t_s * hue_dps * 0.5) % 180.0
                 hsv = cv2.cvtColor(rot_roi, cv2.COLOR_BGR2HSV).astype(np.float32)
                 hsv[:, :, 0] = (hsv[:, :, 0] + hue_shift) % 180.0
-                hsv[:, :, 1] = np.clip(hsv[:, :, 1] * 1.45 + 55.0, 0, 255)
-                hsv[:, :, 2] = np.clip(hsv[:, :, 2] * 1.15 + 18.0, 0, 255)
+                hsv[:, :, 1] = np.clip(hsv[:, :, 1] * 1.25 + 32.0, 0, 255)
+                hsv[:, :, 2] = np.clip(hsv[:, :, 2] * 1.12 + 12.0, 0, 255)
                 rot_fx = cv2.cvtColor(hsv.astype(np.uint8), cv2.COLOR_HSV2BGR).astype(np.float32)
 
-                # Cycling rainbow neon ring around the wheel edge
+                # Sleek cycling neon halo ring around the rim edge
                 ring_hsv = np.array([[[int(hue_shift), 245, 255]]], dtype=np.uint8)
                 ring_bgr = cv2.cvtColor(ring_hsv, cv2.COLOR_HSV2BGR).astype(np.float32)[0, 0]
-                rot_fx = np.clip(rot_fx + rim_ring * ring_bgr * 0.85, 0, 255)
+                rot_fx = np.clip(rot_fx * 0.72 + roi.astype(np.float32) * 0.28 + rim_ring * ring_bgr * 0.85, 0, 255)
             else:
                 rot_fx = rot_roi.astype(np.float32)
 
@@ -437,8 +462,8 @@ def run_masked_region_wheel_spin_hue(
         _close_ffmpeg_writer(proc, "masked-region-wheel-spin-hue")
 
     return {
-        "wheel_center": [int(cx), int(cy)],
-        "wheel_radius": int(rad),
+        "wheel_center": [int(first_cx), int(first_cy)],
+        "wheel_radius": int(first_rad),
         "spin_deg_per_sec": round(spin_dps, 1),
         "hue_cycled": hue_cycle,
         "mean_rgb_delta": round(float(np.mean(deltas)) if deltas else 0.0, 2),
@@ -782,12 +807,12 @@ def run_annular_rolling_text_orbit(
             out = fr.copy()
             # Draw back-arc glyphs first, occluded cleanly behind the hero car body
             for gi in range(n_g):
-                th = base_theta + (gi / float(n_g)) * 2.0 * math.pi
+                th = base_theta - (gi / float(n_g)) * 2.0 * math.pi
                 if math.sin(th) < 0.0:
                     out = _draw_arc_glyph(out, glyph_cache[gi], th, alpha_mul=0.68, scl_base=0.78, fg_mask=fg_mask)
-            # Draw front-arc glyphs in front with subtle depth scaling
+            # Draw front-arc glyphs in front with subtle depth scaling (left-to-right readable)
             for gi in range(n_g):
-                th = base_theta + (gi / float(n_g)) * 2.0 * math.pi
+                th = base_theta - (gi / float(n_g)) * 2.0 * math.pi
                 if math.sin(th) >= 0.0:
                     depth_s = 1.00 + 0.16 * math.sin(th)
                     out = _draw_arc_glyph(out, glyph_cache[gi], th, alpha_mul=1.0, scl_base=depth_s, fg_mask=None)
@@ -811,10 +836,10 @@ def run_annular_rolling_text_orbit(
 def _build_bezier_strokes(stroke_count: int) -> list[np.ndarray]:
     """Generate expressive sweeping calligraphic Bezier strokes covering the hero zone."""
     anchors = [
-        [(180, 560), (460, 440), (760, 620), (920, 520)],
-        [(910, 740), (620, 680), (340, 860), (160, 780)],
-        [(160, 1020), (480, 920), (700, 1140), (920, 1010)],
-        [(900, 1260), (580, 1180), (360, 1380), (180, 1290)],
+        [(160, 1080), (460, 960), (760, 1140), (920, 1020)],
+        [(910, 1280), (620, 1190), (340, 1370), (160, 1290)],
+        [(180, 820), (480, 720), (740, 900), (920, 790)],
+        [(900, 580), (580, 480), (340, 660), (160, 560)],
         [(260, 1440), (540, 1360), (760, 1470), (880, 1390)],
         [(280, 440), (540, 580), (740, 410), (880, 540)],
     ]

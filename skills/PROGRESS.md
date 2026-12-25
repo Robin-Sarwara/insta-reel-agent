@@ -7,7 +7,7 @@ Source of truth: [SKILL_INDEX.md](../editing-agent-master-pack-v3/editing-agent-
 - **pending**: not yet started
 - **not_implemented**: explicitly deferred with reason
 
-Phase 5 Summary: `38` done · `10` in-progress · `79` pending · `0` not_implemented (total: `127`)
+Phase 5 Summary: `48` done · `0` in-progress · `79` pending · `0` not_implemented (total: `127`)
 
 | # | Skill | Slug | Difficulty | Implementability | Status | Notes |
 |---:|---|---|---|---|---|---|
@@ -80,7 +80,7 @@ Phase 5 Summary: `38` done · `10` in-progress · `79` pending · `0` not_implem
 | 67 | Generative-fill selection strategy and preserve prompts | `generative-fill-selection-strategy-and-preserve` | Beginner | Medium | pending |  |
 | 68 | Harmonize-then-composite a person into a scene | `harmonize-then-composite-a-person-into-a-scene` | Intermediate | Medium | pending |  |
 | 69 | Camera-angle variants of a finished design for A/B testing | `camera-angle-variants-of-a-finished-design-for-a` | Beginner | Medium | pending |  |
-| 70 | Alpha effect removal of fake-PNG / solid backgrounds | [alpha-fake-png-knockout](editing/alpha-fake-png-knockout.md) | Beginner | High | in-progress | Phase 5 target |
+| 70 | Alpha effect removal of fake-PNG / solid backgrounds | [alpha-fake-png-knockout](editing/alpha-fake-png-knockout.md) | Beginner | High | done | Verified 2026-12-25 on Chiron: `01_alpha_fake_png_knockout.mp4` (68.57% checkerboard knocked out, feathered) |
 | 71 | Search-by-song music matching | `search-by-song-music-matching` | Beginner | Medium | pending |  |
 | 72 | Remote cloud filespace and camera-to-cloud team workflow | `remote-cloud-filespace-and-camera-to-cloud-team` | Intermediate | Medium | pending |  |
 | 73 | After Effects 3D camera target-layer fly-through | `after-effects-3d-camera-target-layer-fly-through` | Intermediate | Medium | pending |  |
@@ -110,26 +110,26 @@ Phase 5 Summary: `38` done · `10` in-progress · `79` pending · `0` not_implem
 | 97 | Infinite-echo motion trail | [infinite-echo-motion-trail](editing/infinite-echo-motion-trail.md) | Easy | High | done | Verified 2026-12-25 on Revuelto: `07_infinite_echo_motion_trail.mp4` (5 echoes, spacing=3, rgb_delta=22.67) |
 | 98 | Localized detail isolation & enhancement (logo / wheel) | [localized-detail-isolation-enhance](editing/localized-detail-isolation-enhance.md) | Medium | High | done | Verified 2026-12-25 on Revuelto: `08_localized_detail_isolation_enhance.mp4` (center=[736,1452], 220 sweep frames, rgb_delta=22.58; ROI prior fixed after QC) |
 | 99 | Puzzle / shatter / broken-glass transition | `puzzle-shatter-broken-glass-transition` | Easy | Medium | pending |  |
-| 100 | Boomerang seamless loop | [boomerang-seamless-loop](editing/boomerang-seamless-loop.md) | Easy | High | in-progress | Phase 5 target |
+| 100 | Boomerang seamless loop | [boomerang-seamless-loop](editing/boomerang-seamless-loop.md) | Easy | High | done | Verified 2026-12-25 on Chiron: `02_boomerang_seamless_loop.mp4` (5 cycles, 2 reversed, seam=5.34) |
 | 101 | Scan / outline tracing (body lining, flood scan, holoscan) | [scan-outline-tracing-holoscan](editing/scan-outline-tracing-holoscan.md) | Easy | High | done | Verified 2026-12-25 on Revuelto: `09_scan_outline_tracing_holoscan.mp4` (2 sweeps, edge=13.79%, rgb_delta=10.81) + combined |
 | 102 | Particle / environment VFX overlays | [particle-environment-vfx](editing/particle-environment-vfx.md) | Easy | High | done | Verified 2026-12-25 on Revuelto: `10_particle_environment_vfx.mp4` (85 fire embers, rgb_delta=10.67) + combined |
-| 103 | Masked-region animation: wheel spin & colour-wheel hue cycle | [masked-region-wheel-spin-hue](editing/masked-region-wheel-spin-hue.md) | Medium | High | in-progress | Phase 5 target |
+| 103 | Masked-region animation: wheel spin & colour-wheel hue cycle | [masked-region-wheel-spin-hue](editing/masked-region-wheel-spin-hue.md) | Medium | High | done | Verified 2026-12-25 on Chiron: `03_masked_region_wheel_spin_hue.mp4` (r=47px, 360 deg/s, rgb_delta=47.4; per-cut dark-tire Hough fix after QC) |
 | 104 | Invisible / liquid-refraction subject | `invisible-liquid-refraction-subject` | Easy | Medium | pending |  |
-| 105 | Bake-and-reimport effected layer + mask/chroma composite | [bake-reimport-mask-composite](editing/bake-reimport-mask-composite.md) | Medium | High | in-progress | Phase 5 target |
-| 106 | SFX spotting & sync for transitions/VFX | [sfx-spotting-sync-transitions](editing/sfx-spotting-sync-transitions.md) | Easy | High | in-progress | Phase 5 target |
-| 107 | Annular rolling text orbit around a foreground object | [annular-rolling-text-orbit](editing/annular-rolling-text-orbit.md) | Beginner–Intermediate | High | in-progress | Phase 5 target |
+| 105 | Bake-and-reimport effected layer + mask/chroma composite | [bake-reimport-mask-composite](editing/bake-reimport-mask-composite.md) | Medium | High | done | Verified 2026-12-25 on Chiron: `04_bake_reimport_mask_composite.mp4` (negative_cyber, 2 sweeps, rgb_delta=21.12) + combined |
+| 106 | SFX spotting & sync for transitions/VFX | [sfx-spotting-sync-transitions](editing/sfx-spotting-sync-transitions.md) | Easy | High | done | Verified 2026-12-25 on Chiron: `05_sfx_spotting_sync_transitions.mp4` (7 events, 3 SFX types, duck=-4.5dB) + combined |
+| 107 | Annular rolling text orbit around a foreground object | [annular-rolling-text-orbit](editing/annular-rolling-text-orbit.md) | Beginner–Intermediate | High | done | Verified 2026-12-25 on Chiron: `06_annular_rolling_text_orbit.mp4` (18 glyphs, occluded, safe bbox; L->R orbit fix after QC) + combined |
 | 108 | Player 3 pseudo-3D tilt for flat overlays | `player-3-pseudo-3d-tilt-for-flat-overlays` | Beginner | Medium | pending |  |
 | 109 | Template pre-conditioning: pre-crop and pre-trim before applying a trending template | `template-pre-conditioning-pre-crop-and-pre-trim` | Beginner | High | pending |  |
 | 110 | Metadata unlock for Instagram 360-degree Story spin | `metadata-unlock-for-instagram-360-degree-story-s` | Beginner | Low | pending |  |
-| 111 | Hand-drawn Order-In stroke as a video matte | [hand-drawn-order-in-stroke-matte](editing/hand-drawn-order-in-stroke-matte.md) | Intermediate | High | in-progress | Phase 5 target |
-| 112 | Circular-mask tunnel zoom through a wheel/object aperture loop | [circular-mask-tunnel-zoom-loop](editing/circular-mask-tunnel-zoom-loop.md) | Intermediate | High | in-progress | Phase 5 target |
+| 111 | Hand-drawn Order-In stroke as a video matte | [hand-drawn-order-in-stroke-matte](editing/hand-drawn-order-in-stroke-matte.md) | Intermediate | High | done | Verified 2026-12-25 on Chiron: `07_hand_drawn_order_in_stroke_matte.mp4` (4 strokes, 72 reveal f, 84px; stroke anchor shift after QC) |
+| 112 | Circular-mask tunnel zoom through a wheel/object aperture loop | [circular-mask-tunnel-zoom-loop](editing/circular-mask-tunnel-zoom-loop.md) | Intermediate | High | done | Verified 2026-12-25 on Chiron: `08_circular_mask_tunnel_zoom_loop.mp4` (3 transitions, cubic_out, seam=4.25) + combined |
 | 113 | Replace-media slot cloning for photo montages | `replace-media-slot-cloning-for-photo-montages` | Beginner–Intermediate | High | pending |  |
 | 114 | Forced-perspective illusion staging and breakdown | `forced-perspective-illusion-staging-and-breakdow` | Intermediate | Medium | pending |  |
 | 115 | Camera/body tracking anchored overlay | `camera-body-tracking-anchored-overlay` | Intermediate | Medium | pending |  |
-| 116 | Pinch-zoom gesture text reveal | [pinch-zoom-gesture-text-reveal](editing/pinch-zoom-gesture-text-reveal.md) | Beginner–Intermediate | High | in-progress | Phase 5 target |
+| 116 | Pinch-zoom gesture text reveal | [pinch-zoom-gesture-text-reveal](editing/pinch-zoom-gesture-text-reveal.md) | Beginner–Intermediate | High | done | Verified 2026-12-25 on Chiron: `09_pinch_zoom_gesture_text_reveal.mp4` (0.28->1.02, 39f, safe bbox) |
 | 117 | AI motion / performance transfer | `ai-motion-performance-transfer` | Intermediate | Medium | pending |  |
 | 118 | Action-sequence freeze composite | `action-sequence-freeze-composite` | Intermediate | Medium | pending |  |
-| 119 | Gesture-matched transition system | [gesture-matched-transition-system](editing/gesture-matched-transition-system.md) | Intermediate | High | in-progress | Phase 5 target |
+| 119 | Gesture-matched transition system | [gesture-matched-transition-system](editing/gesture-matched-transition-system.md) | Intermediate | High | done | Verified 2026-12-25 on Chiron: `10_gesture_matched_transition_system.mp4` (2 transitions, rgb_delta=21.58) |
 | 120 | Template-code distribution workflow | `template-code-distribution-workflow` | Beginner | High | pending |  |
 | 121 | Impact shake and trend-rhythm editing | [impact-shake-trend-rhythm](editing/impact-shake-trend-rhythm.md) | Beginner | High | done | Verified 2026-12-23 on Pagani Utopia: `10_impact_shake_trend_rhythm.mp4` (14 beat shake hits, pre_scale=1.07) + combined |
 | 122 | Motion Sketch recorded-path animation | `motion-sketch-recorded-path-animation` | Intermediate | Medium | pending |  |
