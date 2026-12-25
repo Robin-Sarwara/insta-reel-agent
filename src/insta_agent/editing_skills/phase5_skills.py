@@ -542,7 +542,7 @@ def _synth_sfx_library(sr: int) -> dict[str, np.ndarray]:
         env_f = 0.04 + 0.34 * math.sin(float(tw[i]) * math.pi)
         prev = (1.0 - env_f) * prev + env_f * float(noise_w[i])
         lp_w[i] = prev
-    amp_w = (np.sin(tw * math.pi) ** 1.6) * 0.62
+    amp_w = (np.maximum(0.0, np.sin(tw * math.pi)) ** 1.6) * 0.62
     pan_l = np.cos(tw * math.pi * 0.5)
     pan_r = np.sin(tw * math.pi * 0.5)
     whoosh = np.stack([lp_w * amp_w * pan_l, lp_w * amp_w * pan_r], axis=1)

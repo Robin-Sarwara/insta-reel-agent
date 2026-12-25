@@ -56,9 +56,9 @@ def _make_sample_video(ffmpeg_exe: str, out_mp4: Path, *, duration_sec: float = 
     return out_mp4
 
 
-def test_registry_loads_38_skills_and_retrieves_selectively() -> None:
+def test_registry_loads_48_skills_and_retrieves_selectively() -> None:
     reg = SkillRegistry()
-    assert len(reg.all_skills()) == 38
+    assert len(reg.all_skills()) == 48
     hits = reg.retrieve("beat sync montage with rapid cuts", max_skills=2)
     slugs = [s.slug for s in hits]
     assert "beat-sync-montage" in slugs
@@ -97,6 +97,18 @@ def test_registry_loads_38_skills_and_retrieves_selectively() -> None:
 
     pt_hits = reg.retrieve("fire embers particles overlay", max_skills=1)
     assert [s.slug for s in pt_hits] == ["particle-environment-vfx"]
+
+    fp_hits = reg.retrieve("fake png checkerboard alpha knockout", max_skills=1)
+    assert [s.slug for s in fp_hits] == ["alpha-fake-png-knockout"]
+
+    ao_hits = reg.retrieve("annular rolling 3d text orbit", max_skills=1)
+    assert [s.slug for s in ao_hits] == ["annular-rolling-text-orbit"]
+
+    tz_hits = reg.retrieve("wheel aperture tunnel zoom loop", max_skills=1)
+    assert [s.slug for s in tz_hits] == ["circular-mask-tunnel-zoom-loop"]
+
+    sfx_hits = reg.retrieve("sfx spotting whoosh transition", max_skills=1)
+    assert [s.slug for s in sfx_hits] == ["sfx-spotting-sync-transitions"]
 
 
 def test_planner_schema_and_mock_plan_uses_only_retrieved_skills() -> None:
@@ -368,6 +380,57 @@ def test_phase3_combined_chain_passes_validation(tmp_path: Path) -> None:
     res = execute_skill_plan(settings, input_video=src, plan=plan, output_dir=tmp_path / "p3_combined")
     assert res.passed is True, [(c.name, c.passed, c.detail) for c in res.validation.checks if not c.passed]
     assert len(res.step_metadata) == 4
+
+
+@pytest.mark.parametrize(
+    "slug,params",
+    [
+        ("alpha-fake-png-knockout", {"feather_px": 2}),
+        ("boomerang-seamless-loop", {"segment_sec": 0.65, "cycles": 5}),
+        ("masked-region-wheel-spin-hue", {"spin_deg_per_sec": 360.0, "hue_cycle": True}),
+        ("bake-reimport-mask-composite", {"effect_layer": "negative_cyber", "sweep_cycles": 2}),
+        ("sfx-spotting-sync-transitions", {"duck_db": -4.5, "pre_roll_frames": 2}),
+        ("annular-rolling-text-orbit", {"orbit_cycles": 1.6, "rx": 340, "ry": 82}),
+        ("hand-drawn-order-in-stroke-matte", {"reveal_sec": 2.2, "brush_width_px": 84, "stroke_count": 4}),
+        ("circular-mask-tunnel-zoom-loop", {"aperture_transitions": 3, "feather_px": 18}),
+        ("pinch-zoom-gesture-text-reveal", {"min_scale": 0.28, "max_scale": 1.02, "pinch_sec": 1.3}),
+        ("gesture-matched-transition-system", {"transition_frames": 16}),
+    ],
+)
+def test_each_of_10_phase5_skills_renders_and_passes_validation(tmp_path: Path, slug: str, params: dict) -> None:
+    settings = Settings()
+    ff = resolve_ffmpeg_exe(settings)
+    src = _make_sample_video(ff, tmp_path / "src.mp4", duration_sec=6.0)
+    plan = EditingSkillPlan(
+        goal=f"Test Phase 5 skill {slug}",
+        target_duration_sec=5.0,
+        title_text="CHIRON",
+        steps=[SkillStepPlan(skill_slug=slug, params=params)],
+    )
+    res = execute_skill_plan(settings, input_video=src, plan=plan, output_dir=tmp_path / f"p5_{slug}")
+    assert res.output_mp4.exists()
+    assert res.passed is True, [(c.name, c.passed, c.detail) for c in res.validation.checks if not c.passed]
+
+
+def test_phase5_combined_chain_passes_validation(tmp_path: Path) -> None:
+    settings = Settings()
+    ff = resolve_ffmpeg_exe(settings)
+    src = _make_sample_video(ff, tmp_path / "src.mp4", duration_sec=7.0)
+    plan = EditingSkillPlan(
+        goal="Phase 5 combined: tunnel zoom + negative stripe + annular text + sfx spotting + QC",
+        target_duration_sec=5.5,
+        title_text="CHIRON",
+        steps=[
+            SkillStepPlan(skill_slug="circular-mask-tunnel-zoom-loop", params={"aperture_transitions": 3}),
+            SkillStepPlan(skill_slug="bake-reimport-mask-composite", params={"effect_layer": "negative_cyber", "sweep_cycles": 2}),
+            SkillStepPlan(skill_slug="annular-rolling-text-orbit", params={"orbit_cycles": 1.6}),
+            SkillStepPlan(skill_slug="sfx-spotting-sync-transitions", params={"duck_db": -4.5}),
+            SkillStepPlan(skill_slug="final-polish-qc-pass", params={"target_lufs": -14.0}),
+        ],
+    )
+    res = execute_skill_plan(settings, input_video=src, plan=plan, output_dir=tmp_path / "p5_combined")
+    assert res.passed is True, [(c.name, c.passed, c.detail) for c in res.validation.checks if not c.passed]
+    assert len(res.step_metadata) == 5
 
 
 @pytest.mark.parametrize(
