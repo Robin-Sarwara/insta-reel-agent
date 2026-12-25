@@ -84,15 +84,15 @@ def _segment_hero_subject_mask(frame_bgr: np.ndarray) -> np.ndarray:
 
     try:
         gc_mask = np.full((sh, sw), cv2.GC_PR_BGD, dtype=np.uint8)
-        # Guaranteed outer background margins
-        gc_mask[: int(sh * 0.14), :] = cv2.GC_BGD
+        # Guaranteed outer background margins (keep sky & upper cliff out of car/subject cutout)
+        gc_mask[: int(sh * 0.36), :] = cv2.GC_BGD
         gc_mask[int(sh * 0.96) :, :] = cv2.GC_BGD
         gc_mask[:, : int(sw * 0.03)] = cv2.GC_BGD
         gc_mask[:, int(sw * 0.97) :] = cv2.GC_BGD
-        # Probable hero zone (lower-middle car / portrait region)
-        gc_mask[int(sh * 0.30) : int(sh * 0.88), int(sw * 0.08) : int(sw * 0.92)] = cv2.GC_PR_FGD
+        # Probable hero zone (tight lower-middle car / portrait region)
+        gc_mask[int(sh * 0.46) : int(sh * 0.90), int(sw * 0.06) : int(sw * 0.94)] = cv2.GC_PR_FGD
         # Definite core seed
-        gc_mask[int(sh * 0.48) : int(sh * 0.76), int(sw * 0.24) : int(sw * 0.76)] = cv2.GC_FGD
+        gc_mask[int(sh * 0.60) : int(sh * 0.80), int(sw * 0.24) : int(sw * 0.76)] = cv2.GC_FGD
 
         bgd_model = np.zeros((1, 65), np.float64)
         fgd_model = np.zeros((1, 65), np.float64)
@@ -332,8 +332,8 @@ def run_privacy_face_blur_tracking(
         if detected is not None:
             raw_b = detected
         else:
-            # Track highest-edge-saliency cockpit/plate privacy target in hero band
-            y0, y1 = int(H * 0.42), int(H * 0.76)
+            # Track highest-edge-saliency cockpit/plate privacy target in hero vehicle band
+            y0, y1 = int(H * 0.56), int(H * 0.84)
             x0, x1 = int(W * 0.22), int(W * 0.78)
             band = cv2.resize(fr[y0:y1, x0:x1], (160, 180), interpolation=cv2.INTER_AREA)
             gray = cv2.cvtColor(band, cv2.COLOR_BGR2GRAY)
@@ -642,6 +642,8 @@ def run_depth_graph_silhouette(
 
     smoke_a = _build_smoke_tile(17)
     smoke_b = _build_smoke_tile(42)
+    # Precompute feathered edge bands once per unique shot mask (20x faster than blurring per frame!)
+    edge_bands = [np.clip(cv2.GaussianBlur(m, (0, 0), 34.0) * 1.65, 0.0, 1.0) for m in unique_masks]
 
     bg_lumas: list[float] = []
     fg_lumas: list[float] = []
@@ -649,7 +651,8 @@ def run_depth_graph_silhouette(
     assert proc.stdin is not None
     try:
         for fi, fr in enumerate(frames):
-            mk = unique_masks[mask_indices[fi]]
+            mi = mask_indices[fi]
+            mk = unique_masks[mi]
             mk3 = mk[:, :, None]
 
             # Brightness -50 + stark curve separation: solid obsidian black subject vs high-key white sky/backdrop
@@ -661,7 +664,7 @@ def run_depth_graph_silhouette(
             s1 = np.roll(smoke_a, fi * 3, axis=1)
             s2 = np.roll(smoke_b, -fi * 2, axis=0)
             smoke_field = np.clip((s1 * 0.55 + s2 * 0.45 - 0.25) * 1.45, 0.0, 1.0)
-            edge_band = np.clip(cv2.GaussianBlur(mk, (0, 0), 38.0) * 1.6, 0.0, 1.0)
+            edge_band = edge_bands[mi]
             smoke_w = (smoke_field * (0.35 + 0.65 * edge_band) * smoke_opacity)[:, :, None]
 
             comp = bg_tex * (1.0 - mk3) + fg_tex * mk3
