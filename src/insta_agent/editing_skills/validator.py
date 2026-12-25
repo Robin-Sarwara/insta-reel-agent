@@ -487,6 +487,75 @@ def validate_edit_output(
             tm = meta.get("transition_modes") or []
             ok = gt >= 2 and len(tm) >= 2
             checks.append(ValidationCheck("skill:gesture-matched-transition-system", ok, f"transitions={gt}, modes={tm}"))
+        # --- Phase 6 skill checklists ---
+        elif slug == "capcut-timeline-basics-workflow":
+            ar = str(meta.get("aspect_ratio") or "")
+            sp = int(meta.get("split_segments") or 0)
+            oa = bool(meta.get("overlay_applied"))
+            ok = ar == "9:16" and sp >= 3 and oa
+            checks.append(ValidationCheck("skill:capcut-timeline-basics-workflow", ok, f"ar={ar}, splits={sp}, overlay={oa}"))
+        elif slug == "premiere-workflow-system":
+            sm = bool(meta.get("safe_margins_verified"))
+            nc = int(meta.get("nested_clips") or 0)
+            pp = Path(str(meta.get("preset_path") or "")).exists()
+            ok = sm and nc >= 1 and pp
+            checks.append(ValidationCheck("skill:premiere-workflow-system", ok, f"safe={sm}, nests={nc}, preset_ok={pp}"))
+        elif slug == "transcript-profanity-censor":
+            cc = int(meta.get("censored_count") or 0)
+            cm = str(meta.get("censor_mode") or "")
+            bb_ok, bb_det = _check_bboxes_safe(meta.get("text_bboxes"))
+            ok = cc >= 1 and cm in {"bleep", "mute"} and bb_ok
+            checks.append(ValidationCheck("skill:transcript-profanity-censor", ok, f"count={cc}, mode={cm}; {bb_det}"))
+            if not bb_ok:
+                hints.append("fix_safe_zones")
+        elif slug == "auto-project-panel-sorter":
+            ac = int(meta.get("assets_scanned") or 0)
+            bp = int(meta.get("bins_populated") or 0)
+            mp = Path(str(meta.get("manifest_path") or "")).exists()
+            bb_ok, bb_det = _check_bboxes_safe(meta.get("text_bboxes"))
+            ok = ac >= 1 and bp >= 1 and mp and bb_ok
+            checks.append(ValidationCheck("skill:auto-project-panel-sorter", ok, f"assets={ac}, bins={bp}, manifest={mp}; {bb_det}"))
+            if not bb_ok:
+                hints.append("fix_safe_zones")
+        elif slug == "distant-pa-speaker-voice-chain":
+            pa = bool(meta.get("pa_chain_applied"))
+            lp = float(meta.get("lowpass_hz") or 9999.0)
+            rt = int(meta.get("reverb_taps") or 0)
+            ok = pa and lp <= 4500.0 and rt >= 2
+            checks.append(ValidationCheck("skill:distant-pa-speaker-voice-chain", ok, f"pa={pa}, lp={lp:.0f}Hz, taps={rt}"))
+        elif slug == "monster-demon-voice-chain":
+            ps = float(meta.get("pitch_semitones") or 0.0)
+            fl = bool(meta.get("flanger_applied"))
+            lc = float(meta.get("limiter_ceiling") or 9.0)
+            ok = ps <= -4.0 and fl and lc <= 0.95
+            checks.append(ValidationCheck("skill:monster-demon-voice-chain", ok, f"pitch={ps:.1f}st, flanger={fl}, lim={lc:.2f}"))
+        elif slug == "auto-silence-pause-removal":
+            sk = int(meta.get("segments_kept") or 0)
+            rs = float(meta.get("removed_sec") or 0.0)
+            hm = int(meta.get("handle_ms") or 0)
+            ok = sk >= 2 and rs >= 0.15 and hm >= 50
+            checks.append(ValidationCheck("skill:auto-silence-pause-removal", ok, f"kept={sk}, removed={rs:.2f}s, handle={hm}ms"))
+        elif slug == "template-pre-conditioning-crop-trim":
+            cr = str(meta.get("pre_crop_ratio") or "")
+            sc = bool(meta.get("subject_centered"))
+            ts = float(meta.get("trimmed_sec") or 0.0)
+            ok = cr == "3:4" and sc and ts >= 3.0
+            checks.append(ValidationCheck("skill:template-pre-conditioning-crop-trim", ok, f"ratio={cr}, centered={sc}, dur={ts:.2f}s"))
+        elif slug == "replace-media-slot-cloning-montage":
+            sc = int(meta.get("slot_count") or 0)
+            ov = float(meta.get("overlap_ratio") or 0.0)
+            im = bool(meta.get("identical_motion_curve"))
+            ok = sc >= 4 and (0.35 <= ov <= 0.65) and im
+            checks.append(ValidationCheck("skill:replace-media-slot-cloning-montage", ok, f"slots={sc}, overlap={ov:.2f}, identical={im}"))
+        elif slug == "viral-tutorial-packaging-system":
+            hk_n = len(str(meta.get("hook_text") or "").split())
+            kw_n = len(str(meta.get("cta_keyword") or "").split())
+            bp = Path(str(meta.get("bundle_path") or "")).exists()
+            bb_ok, bb_det = _check_bboxes_safe(meta.get("text_bboxes"))
+            ok = (1 <= hk_n <= 7) and (kw_n == 1) and bp and bb_ok
+            checks.append(ValidationCheck("skill:viral-tutorial-packaging-system", ok, f"hook_w={hk_n}, kw_w={kw_n}, bundle={bp}; {bb_det}"))
+            if not bb_ok:
+                hints.append("fix_safe_zones")
 
     passed = all(c.passed for c in checks)
     return ValidationReport(passed=passed, checks=checks, repair_hints=list(dict.fromkeys(hints)))
