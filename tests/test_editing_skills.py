@@ -56,9 +56,9 @@ def _make_sample_video(ffmpeg_exe: str, out_mp4: Path, *, duration_sec: float = 
     return out_mp4
 
 
-def test_registry_loads_28_skills_and_retrieves_selectively() -> None:
+def test_registry_loads_38_skills_and_retrieves_selectively() -> None:
     reg = SkillRegistry()
-    assert len(reg.all_skills()) == 28
+    assert len(reg.all_skills()) == 38
     hits = reg.retrieve("beat sync montage with rapid cuts", max_skills=2)
     slugs = [s.slug for s in hits]
     assert "beat-sync-montage" in slugs
@@ -85,6 +85,18 @@ def test_registry_loads_28_skills_and_retrieves_selectively() -> None:
 
     shk_hits = reg.retrieve("impact shake beat shake", max_skills=1)
     assert [s.slug for s in shk_hits] == ["impact-shake-trend-rhythm"]
+
+    lp_hits = reg.retrieve("low pass muffled audio transition", max_skills=1)
+    assert [s.slug for s in lp_hits] == ["audio-lowpass-muffle-transition"]
+
+    lg_hits = reg.retrieve("liquid glass frosted title", max_skills=1)
+    assert [s.slug for s in lg_hits] == ["liquid-glass-ui-title"]
+
+    hs_hits = reg.retrieve("holoscan neon outline trace", max_skills=1)
+    assert [s.slug for s in hs_hits] == ["scan-outline-tracing-holoscan"]
+
+    pt_hits = reg.retrieve("fire embers particles overlay", max_skills=1)
+    assert [s.slug for s in pt_hits] == ["particle-environment-vfx"]
 
 
 def test_planner_schema_and_mock_plan_uses_only_retrieved_skills() -> None:
@@ -209,51 +221,52 @@ def test_combined_multi_skill_edit_passes_validation(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "slug,params",
     [
-        ("movie-carousel-curved-panels", {"panel_count": 3, "has_reflection": True}),
-        ("chroma-key-green-screen", {}),
-        ("reverse-boomerang-utility", {"mode": "boomerang"}),
-        ("scrolling-strip-calendar-template", {"template_mode": "scrolling_strip", "strip_panels": 4}),
-        ("pixel-stretch-effect", {"strip_width_pct": 2.0}),
-        ("light-simulation-halation-leaks", {"halation_strength": 0.55, "grain_pct": 4.5}),
-        ("focus-blur-bokeh-tilt-shift", {"focus_pull_sec": 1.6, "feather": 88}),
-        ("halftone-pop-art-batch", {"dot_cell_px": 8, "effective_fps": 10}),
-        ("split-screen-rounded-borders", {"panel_count": 3, "corner_radius_px": 34}),
-        ("impact-shake-trend-rhythm", {"pre_scale": 1.07, "punch_scale": 1.13}),
+        ("procedural-motion-graphics", {"mode": "wiggle_clone_spacer", "clone_count": 4, "wiggle_px": 14.0}),
+        ("audio-lowpass-muffle-transition", {"cutoff_hz": 650.0, "muffle_sec": 2.0, "reverb_wet": 0.22}),
+        ("professional-colour-log-lut-scopes", {"preset": "selective_pop", "vignette_strength": 0.34}),
+        ("audio-event-curve-reactive", {"sensitivity": 1.0, "pulse_scale": 0.045, "glow_intensity": 0.38}),
+        ("liquid-glass-ui-title", {"glass_blur_sigma": 18.0, "refraction_px": 10}),
+        ("music-restructure-riser-hook", {"hook_sec": 2.4, "riser_sec": 1.3, "dup_section_sec": 1.0}),
+        ("infinite-echo-motion-trail", {"echo_count": 5, "echo_spacing_frames": 3, "decay": 0.64}),
+        ("localized-detail-isolation-enhance", {"mode": "shine_neon", "sweep_sec": 1.2, "zoom_boost": 1.06}),
+        ("scan-outline-tracing-holoscan", {"sweep_cycles": 2, "line_thickness": 3}),
+        ("particle-environment-vfx", {"preset": "fire_embers", "particle_count": 85, "seed": 77}),
     ],
 )
-def test_each_of_10_phase3_skills_renders_and_passes_validation(tmp_path: Path, slug: str, params: dict) -> None:
+def test_each_of_10_phase4_skills_renders_and_passes_validation(tmp_path: Path, slug: str, params: dict) -> None:
     settings = Settings()
     ff = resolve_ffmpeg_exe(settings)
     src = _make_sample_video(ff, tmp_path / "src.mp4", duration_sec=6.0)
     plan = EditingSkillPlan(
-        goal=f"Test Phase 3 skill {slug}",
+        goal=f"Test Phase 4 skill {slug}",
         target_duration_sec=5.0,
-        title_text="UTOPIA",
+        title_text="REVUELTO",
         steps=[SkillStepPlan(skill_slug=slug, params=params)],
     )
-    res = execute_skill_plan(settings, input_video=src, plan=plan, output_dir=tmp_path / f"p3_{slug}")
+    res = execute_skill_plan(settings, input_video=src, plan=plan, output_dir=tmp_path / f"p4_{slug}")
     assert res.output_mp4.exists()
     assert res.passed is True, [(c.name, c.passed, c.detail) for c in res.validation.checks if not c.passed]
 
 
-def test_phase3_combined_chain_passes_validation(tmp_path: Path) -> None:
+def test_phase4_combined_chain_passes_validation(tmp_path: Path) -> None:
     settings = Settings()
     ff = resolve_ffmpeg_exe(settings)
     src = _make_sample_video(ff, tmp_path / "src.mp4", duration_sec=7.0)
     plan = EditingSkillPlan(
-        goal="Phase 3 combined: bokeh focus-pull + film halation + impact shake + QC",
+        goal="Phase 4 combined: lowpass muffle + holoscan + fire embers + liquid glass + QC",
         target_duration_sec=5.5,
-        title_text="UTOPIA",
+        title_text="REVUELTO",
         steps=[
-            SkillStepPlan(skill_slug="focus-blur-bokeh-tilt-shift", params={"focus_pull_sec": 1.5, "feather": 88}),
-            SkillStepPlan(skill_slug="light-simulation-halation-leaks", params={"halation_strength": 0.55, "grain_pct": 4.5}),
-            SkillStepPlan(skill_slug="impact-shake-trend-rhythm", params={"pre_scale": 1.07, "punch_scale": 1.13}),
+            SkillStepPlan(skill_slug="audio-lowpass-muffle-transition", params={"cutoff_hz": 650.0, "muffle_sec": 2.0}),
+            SkillStepPlan(skill_slug="scan-outline-tracing-holoscan", params={"sweep_cycles": 2, "line_thickness": 3}),
+            SkillStepPlan(skill_slug="particle-environment-vfx", params={"preset": "fire_embers", "particle_count": 85}),
+            SkillStepPlan(skill_slug="liquid-glass-ui-title", params={"glass_blur_sigma": 18.0, "refraction_px": 10}),
             SkillStepPlan(skill_slug="final-polish-qc-pass", params={"target_lufs": -14.0}),
         ],
     )
-    res = execute_skill_plan(settings, input_video=src, plan=plan, output_dir=tmp_path / "p3_combined")
+    res = execute_skill_plan(settings, input_video=src, plan=plan, output_dir=tmp_path / "p4_combined")
     assert res.passed is True, [(c.name, c.passed, c.detail) for c in res.validation.checks if not c.passed]
-    assert len(res.step_metadata) == 4
+    assert len(res.step_metadata) == 5
 
 
 @pytest.mark.parametrize(
@@ -355,3 +368,54 @@ def test_phase3_combined_chain_passes_validation(tmp_path: Path) -> None:
     res = execute_skill_plan(settings, input_video=src, plan=plan, output_dir=tmp_path / "p3_combined")
     assert res.passed is True, [(c.name, c.passed, c.detail) for c in res.validation.checks if not c.passed]
     assert len(res.step_metadata) == 4
+
+
+@pytest.mark.parametrize(
+    "slug,params",
+    [
+        ("procedural-motion-graphics", {"mode": "wiggle_clone_spacer", "clone_count": 4, "wiggle_px": 14.0}),
+        ("audio-lowpass-muffle-transition", {"cutoff_hz": 650.0, "muffle_sec": 2.0, "reverb_wet": 0.22}),
+        ("professional-colour-log-lut-scopes", {"preset": "selective_pop", "vignette_strength": 0.34}),
+        ("audio-event-curve-reactive", {"sensitivity": 1.0, "pulse_scale": 0.045, "glow_intensity": 0.38}),
+        ("liquid-glass-ui-title", {"glass_blur_sigma": 18.0, "refraction_px": 10}),
+        ("music-restructure-riser-hook", {"hook_sec": 2.4, "riser_sec": 1.3, "dup_section_sec": 1.0}),
+        ("infinite-echo-motion-trail", {"echo_count": 5, "echo_spacing_frames": 3, "decay": 0.64}),
+        ("localized-detail-isolation-enhance", {"mode": "shine_neon", "sweep_sec": 1.2, "zoom_boost": 1.06}),
+        ("scan-outline-tracing-holoscan", {"sweep_cycles": 2, "line_thickness": 3}),
+        ("particle-environment-vfx", {"preset": "fire_embers", "particle_count": 85, "seed": 77}),
+    ],
+)
+def test_each_of_10_phase4_skills_renders_and_passes_validation(tmp_path: Path, slug: str, params: dict) -> None:
+    settings = Settings()
+    ff = resolve_ffmpeg_exe(settings)
+    src = _make_sample_video(ff, tmp_path / "src.mp4", duration_sec=6.0)
+    plan = EditingSkillPlan(
+        goal=f"Test Phase 4 skill {slug}",
+        target_duration_sec=5.0,
+        title_text="REVUELTO",
+        steps=[SkillStepPlan(skill_slug=slug, params=params)],
+    )
+    res = execute_skill_plan(settings, input_video=src, plan=plan, output_dir=tmp_path / f"p4_{slug}")
+    assert res.output_mp4.exists()
+    assert res.passed is True, [(c.name, c.passed, c.detail) for c in res.validation.checks if not c.passed]
+
+
+def test_phase4_combined_chain_passes_validation(tmp_path: Path) -> None:
+    settings = Settings()
+    ff = resolve_ffmpeg_exe(settings)
+    src = _make_sample_video(ff, tmp_path / "src.mp4", duration_sec=7.0)
+    plan = EditingSkillPlan(
+        goal="Phase 4 combined: lowpass muffle + holoscan + fire embers + liquid glass + QC",
+        target_duration_sec=5.5,
+        title_text="REVUELTO",
+        steps=[
+            SkillStepPlan(skill_slug="audio-lowpass-muffle-transition", params={"cutoff_hz": 650.0, "muffle_sec": 2.0}),
+            SkillStepPlan(skill_slug="scan-outline-tracing-holoscan", params={"sweep_cycles": 2, "line_thickness": 3}),
+            SkillStepPlan(skill_slug="particle-environment-vfx", params={"preset": "fire_embers", "particle_count": 85}),
+            SkillStepPlan(skill_slug="liquid-glass-ui-title", params={"glass_blur_sigma": 18.0, "refraction_px": 10}),
+            SkillStepPlan(skill_slug="final-polish-qc-pass", params={"target_lufs": -14.0}),
+        ],
+    )
+    res = execute_skill_plan(settings, input_video=src, plan=plan, output_dir=tmp_path / "p4_combined")
+    assert res.passed is True, [(c.name, c.passed, c.detail) for c in res.validation.checks if not c.passed]
+    assert len(res.step_metadata) == 5
