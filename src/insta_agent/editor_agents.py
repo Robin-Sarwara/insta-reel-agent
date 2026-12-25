@@ -3614,27 +3614,65 @@ def run_editor_pipeline(
                         f"• Length: {v_dur:.0f}s · Grade: {eff_grade} · Destination: {chosen_dest}",
                     )
                 out_video = edit_dir / "edited_reel.mp4"
-                v_res = render_viral_car_edit(
-                    settings,
-                    image_paths=[p for _, p in media_files],
-                    audio_path=viral_audio_path,
-                    output_mp4=out_video,
-                    work_dir=tmp_dir,
-                    title_main=v_title,
-                    title_sub=v_sub,
-                    outro_main=v_outro_main,
-                    outro_sub=v_outro_sub,
-                    accent_rgb=v_accent,
-                    style=selected_viral_style,
-                    grade_mode=eff_grade,  # type: ignore[arg-type]
-                    flutter_intensity=eff_flutter,  # type: ignore[arg-type]
-                    no_title=v_no_title,
-                    target_duration_sec=v_dur,
-                    buildup_sec=3.0,
-                    fps=60,
-                    bass_flutter=(selected_viral_style not in {"soft_cinema_slowmo", "part_flash_glow", "lyrical_car_edit", "portal_slide_reveal"}),
-                    song_title=viral_music_title,
-                )
+                video_media_paths = [p for k, p in media_files if k == "video"]
+                if video_media_paths:
+                    # Real moving-video path: watch full clips + strip dead/shaky sections + beat-locked cuts/VFX!
+                    from insta_agent.video_crazy_edit import render_crazy_video_montage
+
+                    video_report = VideoUnderstandingAgent.inspect_videos(
+                        settings,
+                        media_assets=probed_assets,
+                        brief=brief,
+                        ffmpeg_exe=ffmpeg_exe,
+                        work_dir=tmp_dir,
+                        mock=mock,
+                    )
+                    if settings.has_telegram and not mock and video_report is not None:
+                        send_telegram_message(
+                            settings,
+                            f"🎬 Watching {len(video_media_paths)} real video(s): {len(video_report.highlights)} highlight cuts selected"
+                            + (f"\n• Trimmed: {'; '.join(video_report.cut_out_notes[:2])}" if video_report.cut_out_notes else ""),
+                        )
+                    v_res = render_crazy_video_montage(
+                        settings,
+                        video_paths=video_media_paths,
+                        audio_path=viral_audio_path,
+                        output_mp4=out_video,
+                        work_dir=tmp_dir,
+                        video_report=video_report,
+                        title_main=v_title,
+                        title_sub=v_sub,
+                        accent_rgb=v_accent,
+                        style=selected_viral_style,
+                        grade_mode=eff_grade,
+                        no_title=v_no_title,
+                        target_duration_sec=v_dur,
+                        buildup_sec=3.0,
+                        song_title=viral_music_title,
+                        mock=mock,
+                    )
+                else:
+                    v_res = render_viral_car_edit(
+                        settings,
+                        image_paths=[p for _, p in media_files],
+                        audio_path=viral_audio_path,
+                        output_mp4=out_video,
+                        work_dir=tmp_dir,
+                        title_main=v_title,
+                        title_sub=v_sub,
+                        outro_main=v_outro_main,
+                        outro_sub=v_outro_sub,
+                        accent_rgb=v_accent,
+                        style=selected_viral_style,
+                        grade_mode=eff_grade,  # type: ignore[arg-type]
+                        flutter_intensity=eff_flutter,  # type: ignore[arg-type]
+                        no_title=v_no_title,
+                        target_duration_sec=v_dur,
+                        buildup_sec=3.0,
+                        fps=60,
+                        bass_flutter=(selected_viral_style not in {"soft_cinema_slowmo", "part_flash_glow", "lyrical_car_edit", "portal_slide_reveal"}),
+                        song_title=viral_music_title,
+                    )
                 shutil.rmtree(tmp_dir, ignore_errors=True)
                 mp4_info = verify_mp4(out_video, settings)
                 v_res["mp4_info"] = mp4_info
