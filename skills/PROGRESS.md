@@ -7,7 +7,7 @@ Source of truth: [SKILL_INDEX.md](../editing-agent-master-pack-v3/editing-agent-
 - **pending**: not yet started
 - **not_implemented**: explicitly deferred with reason
 
-Phase 8 Summary: `77` done · `0` in-progress · `50` pending · `0` not_implemented (total: `127`)
+Phase 9 Summary: `77` done · `10` in-progress · `40` pending · `0` not_implemented (total: `127`)
 
 | # | Skill | Slug | Difficulty | Implementability | Status | Notes |
 |---:|---|---|---|---|---|---|
@@ -30,7 +30,7 @@ Phase 8 Summary: `77` done · `0` in-progress · `50` pending · `0` not_impleme
 | 17 | Reverse and unlink utilities | [reverse-boomerang-utility](editing/reverse-boomerang-utility.md) | Beginner | High | done | Verified 2026-12-23 on Pagani Utopia: `03_reverse_boomerang_utility.mp4` (boomerang, 149 reversed frames) |
 | 18 | Speed ramping and smooth slow motion | [speed-ramping-slow-motion](editing/speed-ramping-slow-motion.md) | Intermediate | High | done | Verified 2026-12-22: `04_speed_ramping_slow_motion.mp4` (0.35x-1.75x smoothstep curve) |
 | 19 | Colour grading, filters, glow and curves | [colour-grading-glow-curves](editing/colour-grading-glow-curves.md) | Intermediate | High | done | Verified 2026-12-22: `05_colour_grading_glow_curves.mp4` (black_gold, RGB delta=12.19) |
-| 20 | Export quality and AI enhancement/upscaling | `export-quality-and-ai-enhancement-upscaling` | Beginner | Medium | pending |  |
+| 20 | Export quality and AI enhancement/upscaling | [export-quality-sharpen-mastering](editing/export-quality-sharpen-mastering.md) | Beginner | Medium | in-progress | Phase 9 |
 | 21 | AI object/person replacement and generation | `ai-object-person-replacement-and-generation` | Intermediate | Medium | pending |  |
 | 22 | AI auto-editing tool workflow | `ai-auto-editing-tool-workflow` | Beginner | Medium | pending |  |
 | 23 | Lyrics and kinetic-typography edits | [lyrics-kinetic-typography](editing/lyrics-kinetic-typography.md) | Intermediate | High | done | Verified 2026-12-23 on Jesko: `07_lyrics_kinetic_typography.mp4` (3 phrases, safe bbox; optional y polish note) |
@@ -56,15 +56,15 @@ Phase 8 Summary: `77` done · `0` in-progress · `50` pending · `0` not_impleme
 | 43 | Two-stage LLM prompt compilation for AI video | `two-stage-llm-prompt-compilation-for-ai-video` | Medium | — | pending |  |
 | 44 | AI frame-anchored continuation & first/last-frame bridge transition | `ai-frame-anchored-continuation-first-last-frame` | Medium | Medium | pending |  |
 | 45 | Stop-motion by interval deletion (continuous take, cut the hands) | `stop-motion-by-interval-deletion-continuous-take` | Easy | — | pending |  |
-| 46 | Freeze-step reveal with hand-drawn outline | `freeze-step-reveal-with-hand-drawn-outline` | Medium | — | pending |  |
-| 47 | Marker-based alignment montage (head-X / eye-dot registration) | `marker-based-alignment-montage-head-x-eye-dot-re` | Medium | — | pending |  |
+| 46 | Freeze-step reveal with hand-drawn outline | [freeze-step-outline-reveal](editing/freeze-step-outline-reveal.md) | Medium | Medium | in-progress | Phase 9 |
+| 47 | Marker-based alignment montage (head-X / eye-dot registration) | [marker-alignment-match-cut-montage](editing/marker-alignment-match-cut-montage.md) | Medium | Medium | in-progress | Phase 9 |
 | 48 | iPhone Spatial Scene wiggle capture with sticker-depth layering | `iphone-spatial-scene-wiggle-capture-with-sticker` | Medium | — | pending |  |
 | 49 | Lyric-pose photobooth strip (manual CapCut method + auto editor) | `lyric-pose-photobooth-strip-manual-capcut-method` | Easy | — | pending |  |
 | 50 | Activity-stamp choreographed overlay (Strava-style data graphic) | `activity-stamp-choreographed-overlay-strava-styl` | Easy | — | pending |  |
 | 51 | In-camera exposure-pull sky reveal | `in-camera-exposure-pull-sky-reveal` | Easy | — | pending |  |
 | 52 | Lens-switch zoom-out location reveal (4x to wide, in-camera) | `lens-switch-zoom-out-location-reveal-4x-to-wide` | Easy | — | pending |  |
 | 53 | Composition system: gap / diagonal / grid / H-cut / V-shape / focus point / centre | `composition-system-gap-diagonal-grid-h-cut-v-sha` | Easy | — | pending |  |
-| 54 | Alternating-scene flicker by chunk deletion | `alternating-scene-flicker-by-chunk-deletion` | Medium | — | pending |  |
+| 54 | Alternating-scene flicker by chunk deletion | [alternating-scene-flicker-cuts](editing/alternating-scene-flicker-cuts.md) | Medium | Medium | in-progress | Phase 9 |
 | 55 | Audio event-curve reactive generation | [audio-event-curve-reactive](editing/audio-event-curve-reactive.md) | Intermediate | High | done | Verified 2026-12-25 on Revuelto: `04_audio_event_curve_reactive.mp4` (25 peaks, max_gain=1.0, rgb_delta=14.48) |
 | 56 | Geometry-aware (context-aware) brush painting | `geometry-aware-context-aware-brush-painting` | Beginner | Low | pending |  |
 | 57 | AI reframe / aspect-ratio outpainting | `ai-reframe-aspect-ratio-outpainting` | Beginner | Medium | pending |  |
@@ -73,7 +73,7 @@ Phase 8 Summary: `77` done · `0` in-progress · `50` pending · `0` not_impleme
 | 60 | Transcript-based profanity censoring | [transcript-profanity-censor](editing/transcript-profanity-censor.md) | Beginner | High | done | Verified 2026-12-25 on McLaren P1: `03_transcript_profanity_censor.mp4` (2 bleep windows @ 1000Hz, safe bbox) |
 | 61 | Automatic project-panel sorting by asset type | [auto-project-panel-sorter](editing/auto-project-panel-sorter.md) | Beginner | High | done | Verified 2026-12-25 on McLaren P1: `04_auto_project_panel_sorter.mp4` (manifest JSON + frosted HUD in safe zone) |
 | 62 | Video-to-sound automatic ambience and transition SFX | `video-to-sound-automatic-ambience-and-transition` | Beginner | Medium | pending |  |
-| 63 | Music Remix to exact duration with natural ending | `music-remix-to-exact-duration-with-natural-endin` | Beginner | Medium | pending |  |
+| 63 | Music Remix to exact duration with natural ending | [music-remix-natural-ending](editing/music-remix-natural-ending.md) | Beginner | Medium | in-progress | Phase 9 |
 | 64 | Clipboard image paste straight to timeline | [clipboard-image-paste-timeline](editing/clipboard-image-paste-timeline.md) | Beginner | High | done | Verified 2026-12-25 on Ferrari LaFerrari: `01_clipboard_image_paste_timeline.mp4` (tilted Polaroid card, safe bbox, manifest JSON) |
 | 65 | Pose match-cut across changing locations | `pose-match-cut-across-changing-locations` | Intermediate | Medium | pending |  |
 | 66 | AI avatar pickup lines and multilingual dub | `ai-avatar-pickup-lines-and-multilingual-dub` | Intermediate | Low | pending |  |
@@ -83,7 +83,7 @@ Phase 8 Summary: `77` done · `0` in-progress · `50` pending · `0` not_impleme
 | 70 | Alpha effect removal of fake-PNG / solid backgrounds | [alpha-fake-png-knockout](editing/alpha-fake-png-knockout.md) | Beginner | High | done | Verified 2026-12-25 on Chiron: `01_alpha_fake_png_knockout.mp4` (68.57% checkerboard knocked out, feathered) |
 | 71 | Search-by-song music matching | `search-by-song-music-matching` | Beginner | Medium | pending |  |
 | 72 | Remote cloud filespace and camera-to-cloud team workflow | `remote-cloud-filespace-and-camera-to-cloud-team` | Intermediate | Medium | pending |  |
-| 73 | After Effects 3D camera target-layer fly-through | `after-effects-3d-camera-target-layer-fly-through` | Intermediate | Medium | pending |  |
+| 73 | After Effects 3D camera target-layer fly-through | [camera-3d-target-flythrough](editing/camera-3d-target-flythrough.md) | Intermediate | Medium | in-progress | Phase 9 |
 | 74 | Distant PA / airport speaker voice chain | [distant-pa-speaker-voice-chain](editing/distant-pa-speaker-voice-chain.md) | Intermediate | High | done | Verified 2026-12-25 on McLaren P1: `05_distant_pa_speaker_voice_chain.mp4` (380-3200Hz, 3-tap aecho) + combined |
 | 75 | Monster / demon voice chain | [monster-demon-voice-chain](editing/monster-demon-voice-chain.md) | Intermediate | High | done | Verified 2026-12-25 on McLaren P1: `06_monster_demon_voice_chain.mp4` (-6.0st, flanger, lim=0.85, rgb_delta=20.13) |
 | 76 | Voice-to-voice conversion and TTS voice design | `voice-to-voice-conversion-and-tts-voice-design` | Beginner | Medium | pending |  |
@@ -125,16 +125,16 @@ Phase 8 Summary: `77` done · `0` in-progress · `50` pending · `0` not_impleme
 | 112 | Circular-mask tunnel zoom through a wheel/object aperture loop | [circular-mask-tunnel-zoom-loop](editing/circular-mask-tunnel-zoom-loop.md) | Intermediate | High | done | Verified 2026-12-25 on Chiron: `08_circular_mask_tunnel_zoom_loop.mp4` (3 transitions, cubic_out, seam=4.25) + combined |
 | 113 | Replace-media slot cloning for photo montages | [replace-media-slot-cloning-montage](editing/replace-media-slot-cloning-montage.md) | Beginner–Intermediate | High | done | Verified 2026-12-25 on McLaren P1: `09_replace_media_slot_cloning_montage.mp4` (6 slots, 0.50 overlap, identical curve) + combined |
 | 114 | Forced-perspective illusion staging and breakdown | `forced-perspective-illusion-staging-and-breakdow` | Intermediate | Medium | pending |  |
-| 115 | Camera/body tracking anchored overlay | `camera-body-tracking-anchored-overlay` | Intermediate | Medium | pending |  |
+| 115 | Camera/body tracking anchored overlay | [camera-tracking-anchored-callout](editing/camera-tracking-anchored-callout.md) | Intermediate | Medium | in-progress | Phase 9 |
 | 116 | Pinch-zoom gesture text reveal | [pinch-zoom-gesture-text-reveal](editing/pinch-zoom-gesture-text-reveal.md) | Beginner–Intermediate | High | done | Verified 2026-12-25 on Chiron: `09_pinch_zoom_gesture_text_reveal.mp4` (0.28->1.02, 39f, safe bbox) |
 | 117 | AI motion / performance transfer | `ai-motion-performance-transfer` | Intermediate | Medium | pending |  |
-| 118 | Action-sequence freeze composite | `action-sequence-freeze-composite` | Intermediate | Medium | pending |  |
+| 118 | Action-sequence freeze composite | [action-sequence-freeze-composite](editing/action-sequence-freeze-composite.md) | Intermediate | Medium | in-progress | Phase 9 |
 | 119 | Gesture-matched transition system | [gesture-matched-transition-system](editing/gesture-matched-transition-system.md) | Intermediate | High | done | Verified 2026-12-25 on Chiron: `10_gesture_matched_transition_system.mp4` (2 transitions, rgb_delta=21.58) |
 | 120 | Template-code distribution workflow | [template-code-distribution-workflow](editing/template-code-distribution-workflow.md) | Beginner | High | done | Verified 2026-12-25 on Ferrari LaFerrari: `09_template_code_distribution_workflow.mp4` (`APX-LAFERRARI-9X16`, 4 slots, V12 CTA; token len fix after QC) + combined |
 | 121 | Impact shake and trend-rhythm editing | [impact-shake-trend-rhythm](editing/impact-shake-trend-rhythm.md) | Beginner | High | done | Verified 2026-12-23 on Pagani Utopia: `10_impact_shake_trend_rhythm.mp4` (14 beat shake hits, pre_scale=1.07) + combined |
 | 122 | Motion Sketch recorded-path animation | `motion-sketch-recorded-path-animation` | Intermediate | Medium | pending |  |
-| 123 | DaVinci Resolve node-tree colour pipeline | `davinci-resolve-node-tree-colour-pipeline` | Intermediate–Advanced | Medium | pending |  |
-| 124 | Hand-tracked projectile / web VFX composite | `hand-tracked-projectile-web-vfx-composite` | Advanced | Medium | pending |  |
+| 123 | DaVinci Resolve node-tree colour pipeline | [davinci-node-tree-colour-pipeline](editing/davinci-node-tree-colour-pipeline.md) | Intermediate–Advanced | Medium | in-progress | Phase 9 |
+| 124 | Hand-tracked projectile / web VFX composite | [energy-beam-projectile-vfx](editing/energy-beam-projectile-vfx.md) | Advanced | Medium | in-progress | Phase 9 |
 | 125 | Seamless loop engineering | [seamless-loop-engineering](editing/seamless-loop-engineering.md) | Intermediate | High | done | Verified 2026-12-23 on Jesko: `10_seamless_loop_engineering.mp4` (seam=2.49) + combined (seam=0.60) |
 | 126 | Final polish and QC pass | [final-polish-qc-pass](editing/final-polish-qc-pass.md) | Beginner | High | done | Verified 2026-12-22: `08_final_polish_qc_pass.mp4` (-13.47 LUFS, cover extracted, 1080x1920) |
 | 127 | Viral tutorial packaging system | [viral-tutorial-packaging-system](editing/viral-tutorial-packaging-system.md) | Beginner–Intermediate | High | done | Verified 2026-12-25 on McLaren P1: `10_viral_tutorial_packaging_system.mp4` (hook+settings+CTA bundle, safe bbox) + combined |

@@ -713,6 +713,72 @@ def validate_edit_output(
             checks.append(ValidationCheck("skill:player3-pseudo-3d-tilt-overlay", ok, f"tilt={td:.1f}deg, tex={tl}, warp={pw}; {bb_det}"))
             if not bb_ok:
                 hints.append("fix_safe_zones")
+        # --- Final Phase 9 skill checklists (10 best crazy-edit skills) ---
+        elif slug == "export-quality-sharpen-mastering":
+            sg = float(meta.get("sharpness_gain") or 0.0)
+            crf = int(meta.get("crf") or 99)
+            ok = sg >= 1.15 and crf <= 18
+            checks.append(ValidationCheck("skill:export-quality-sharpen-mastering", ok, f"sharp_gain={sg:.2f}, crf={crf}"))
+        elif slug == "freeze-step-outline-reveal":
+            fs = int(meta.get("freeze_steps") or 0)
+            cp = int(meta.get("contour_points") or 0)
+            nt = bool(meta.get("neon_trace_applied"))
+            md = float(meta.get("mean_rgb_delta") or 0.0)
+            ok = fs >= 2 and cp >= 20 and nt and md >= 2.0
+            checks.append(ValidationCheck("skill:freeze-step-outline-reveal", ok, f"steps={fs}, pts={cp}, trace={nt}, delta={md:.2f}"))
+        elif slug == "marker-alignment-match-cut-montage":
+            ac = int(meta.get("aligned_cuts") or 0)
+            dr = float(meta.get("max_anchor_drift_px") or 999.0)
+            mh = bool(meta.get("marker_hidden"))
+            ok = ac >= 3 and dr <= 12.0 and mh
+            checks.append(ValidationCheck("skill:marker-alignment-match-cut-montage", ok, f"cuts={ac}, drift={dr:.1f}px, hidden={mh}"))
+        elif slug == "alternating-scene-flicker-cuts":
+            sw = int(meta.get("flicker_switches") or 0)
+            cf = int(meta.get("chunk_frames") or 0)
+            sp = float(meta.get("scene_pair_contrast") or 0.0)
+            ok = sw >= 12 and cf >= 2 and sp >= 5.0
+            checks.append(ValidationCheck("skill:alternating-scene-flicker-cuts", ok, f"switches={sw}, chunk={cf}, contrast={sp:.1f}"))
+        elif slug == "music-remix-natural-ending":
+            ne = bool(meta.get("natural_ending_applied"))
+            pp = Path(str(meta.get("plan_path") or "")).exists()
+            sp = float(meta.get("splice_sec") or 0.0)
+            ok = ne and pp and sp > 0.0
+            checks.append(ValidationCheck("skill:music-remix-natural-ending", ok, f"ending={ne}, splice={sp:.2f}s, plan={pp}"))
+        elif slug == "camera-3d-target-flythrough":
+            lc = int(meta.get("layer_count") or 0)
+            cz = float(meta.get("camera_travel_z") or 0.0)
+            db = bool(meta.get("dof_blur_applied"))
+            md = float(meta.get("mean_rgb_delta") or 0.0)
+            ok = lc >= 4 and cz > 0.0 and db and md >= 8.0
+            checks.append(ValidationCheck("skill:camera-3d-target-flythrough", ok, f"layers={lc}, travel_z={cz:.0f}, dof={db}, delta={md:.2f}"))
+        elif slug == "camera-tracking-anchored-callout":
+            tf = int(meta.get("tracked_frames") or 0)
+            of = bool(meta.get("optical_flow_locked"))
+            bb_ok, bb_det = _check_bboxes_safe(meta.get("text_bboxes"))
+            ok = tf >= 30 and of and bb_ok
+            checks.append(ValidationCheck("skill:camera-tracking-anchored-callout", ok, f"frames={tf}, flow={of}; {bb_det}"))
+            if not bb_ok:
+                hints.append("fix_safe_zones")
+        elif slug == "action-sequence-freeze-composite":
+            pc = int(meta.get("pose_count") or 0)
+            fh = int(meta.get("flash_hits") or 0)
+            nc = bool(meta.get("neural_cutout_used"))
+            md = float(meta.get("mean_rgb_delta") or 0.0)
+            ok = pc >= 3 and fh >= 3 and nc and md >= 5.0
+            checks.append(ValidationCheck("skill:action-sequence-freeze-composite", ok, f"poses={pc}, flashes={fh}, neural={nc}, delta={md:.2f}"))
+        elif slug == "davinci-node-tree-colour-pipeline":
+            nc = int(meta.get("node_count") or 0)
+            rp = Path(str(meta.get("recipe_path") or "")).exists()
+            md = float(meta.get("mean_rgb_delta") or 0.0)
+            ok = nc == 6 and rp and md >= 5.0
+            checks.append(ValidationCheck("skill:davinci-node-tree-colour-pipeline", ok, f"nodes={nc}, recipe={rp}, delta={md:.2f}"))
+        elif slug == "energy-beam-projectile-vfx":
+            bc = int(meta.get("burst_count") or 0)
+            bf = int(meta.get("beam_frames") or 0)
+            sm = bool(meta.get("sfx_mixed"))
+            md = float(meta.get("mean_rgb_delta") or 0.0)
+            ok = bc >= 2 and bf >= 12 and sm and md >= 2.0
+            checks.append(ValidationCheck("skill:energy-beam-projectile-vfx", ok, f"bursts={bc}, beam_f={bf}, sfx={sm}, delta={md:.2f}"))
 
     passed = all(c.passed for c in checks)
     return ValidationReport(passed=passed, checks=checks, repair_hints=list(dict.fromkeys(hints)))

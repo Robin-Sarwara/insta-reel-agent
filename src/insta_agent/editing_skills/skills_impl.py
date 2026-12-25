@@ -1143,7 +1143,7 @@ SKILL_RUNNERS = {
     "final-polish-qc-pass": run_final_polish_qc_pass,
 }
 
-# Register Phase 2–8 skill runners cleanly without touching any legacy viral_vfx.py code
+# Register Phase 2–9 skill runners cleanly without touching any legacy viral_vfx.py code
 from insta_agent.editing_skills.phase2_skills import PHASE2_SKILL_RUNNERS  # noqa: E402
 from insta_agent.editing_skills.phase3_skills import PHASE3_SKILL_RUNNERS  # noqa: E402
 from insta_agent.editing_skills.phase4_skills import PHASE4_SKILL_RUNNERS  # noqa: E402
@@ -1151,6 +1151,7 @@ from insta_agent.editing_skills.phase5_skills import PHASE5_SKILL_RUNNERS  # noq
 from insta_agent.editing_skills.phase6_skills import PHASE6_SKILL_RUNNERS  # noqa: E402
 from insta_agent.editing_skills.phase7_skills import PHASE7_SKILL_RUNNERS  # noqa: E402
 from insta_agent.editing_skills.phase8_skills import PHASE8_SKILL_RUNNERS  # noqa: E402
+from insta_agent.editing_skills.phase9_skills import PHASE9_SKILL_RUNNERS  # noqa: E402
 
 SKILL_RUNNERS.update(PHASE2_SKILL_RUNNERS)
 SKILL_RUNNERS.update(PHASE3_SKILL_RUNNERS)
@@ -1159,3 +1160,4 @@ SKILL_RUNNERS.update(PHASE5_SKILL_RUNNERS)
 SKILL_RUNNERS.update(PHASE6_SKILL_RUNNERS)
 SKILL_RUNNERS.update(PHASE7_SKILL_RUNNERS)
 SKILL_RUNNERS.update(PHASE8_SKILL_RUNNERS)
+SKILL_RUNNERS.update(PHASE9_SKILL_RUNNERS)
