@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import re
 import subprocess
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -276,6 +277,61 @@ def _best_subspans_for_video(
 # ---------------------------------------------------------------------------
 
 
+def _parse_forbidden_ranges(cut_out_notes: Sequence[str], media_id: str) -> list[tuple[float, float]]:
+    """Parse explicit Gemini cut-out timestamps like `Cut m2 0.00s-4.00s (...)` into forbidden ranges."""
+    ranges: list[tuple[float, float]] = []
+    pat = re.compile(rf"\b{re.escape(media_id)}\b[^\d]{{0,18}}(\d+(?:\.\d+)?)\s*s?\s*(?:-|–|to)\s*(\d+(?:\.\d+)?)\s*s?", re.I)
+    for note in cut_out_notes:
+        for m in pat.finditer(str(note)):
+            s0, e0 = float(m.group(1)), float(m.group(2))
+            if e0 > s0:
+                ranges.append((s0, e0))
+    return ranges
+
+
+def _trim_span_to_clean_windows(
+    s0: float,
+    e0: float,
+    wins: list[ScoredVideoWindow],
+    forbidden: list[tuple[float, float]],
+) -> tuple[float, float] | None:
+    """Trim out any forbidden Gemini cut-out range OR black/dead frame inside `[s0, e0]`."""
+    def _is_forbidden(ts: float, te: float) -> bool:
+        return any(te > fs + 0.05 and ts < fe - 0.05 for fs, fe in forbidden)
+
+    # First clip edges against forbidden ranges
+    cs, ce = s0, e0
+    for fs, fe in forbidden:
+        if fs <= cs < fe:
+            cs = fe
+        if fs < ce <= fe:
+            ce = fs
+    if ce - cs < 0.75:
+        return None
+
+    # Keep longest contiguous non-black, non-forbidden run of local windows inside [cs, ce]
+    inside = [w for w in wins if w.end_sec > cs + 0.05 and w.start_sec < ce - 0.05]
+    if not inside:
+        return (round(cs, 2), round(ce, 2))
+    best_run: list[ScoredVideoWindow] = []
+    cur_run: list[ScoredVideoWindow] = []
+    for w in inside:
+        # Reject hard black frames (< 16 luma) or explicitly forbidden Gemini ranges
+        bad = (w.luma < 16.0) or _is_forbidden(w.start_sec, w.end_sec)
+        if not bad:
+            cur_run.append(w)
+            if len(cur_run) > len(best_run):
+                best_run = list(cur_run)
+        else:
+            cur_run = []
+    if best_run:
+        ns = max(cs, best_run[0].start_sec)
+        ne = min(ce, best_run[-1].end_sec)
+        if ne - ns >= 0.75:
+            return (round(ns, 2), round(ne, 2))
+    return None
+
+
 def build_crazy_video_cuts(
     video_paths: Sequence[Path],
     *,
@@ -287,9 +343,9 @@ def build_crazy_video_cuts(
     """Fuse Gemini highlights + local quality scoring into beat-locked interleaved cuts across ALL videos."""
     per_video_spans: list[tuple[Path, str, list[tuple[float, float, str]]]] = []
     all_removed_notes: list[str] = []
-
-    if video_report and video_report.cut_out_notes:
-        all_removed_notes.extend([str(n) for n in video_report.cut_out_notes[:8]])
+    gemini_notes = [str(n) for n in (video_report.cut_out_notes if video_report else [])]
+    if gemini_notes:
+        all_removed_notes.extend(gemini_notes[:8])
 
     windows_by_mid: dict[str, list[ScoredVideoWindow]] = {}
     for idx, vp in enumerate(video_paths):
@@ -297,9 +353,10 @@ def build_crazy_video_cuts(
         wins, rnotes = score_video_windows_local(vp, media_id=mid)
         windows_by_mid[mid] = wins
         all_removed_notes.extend(rnotes)
+        forbidden = _parse_forbidden_ranges(gemini_notes, mid)
 
         dur, _fps, _w, _h = _probe_video_duration_and_fps(vp)
-        # Filter Gemini highlights belonging to this video and reject any overlapping dead/black frames
+        # Filter Gemini highlights belonging to this video and strictly trim out black/forbidden frames
         gem_spans: list[tuple[float, float, str]] = []
         if video_report and video_report.highlights:
             for h in video_report.highlights:
@@ -307,29 +364,40 @@ def build_crazy_video_cuts(
                     continue
                 s0 = max(0.0, min(max(0.0, dur - 0.8), float(h.start_sec)))
                 e0 = max(s0 + 0.8, min(dur, float(h.end_sec)))
-                # Reject Gemini span if >55% falls in dead/black windows
-                overlap_wins = [w for w in wins if w.end_sec > s0 and w.start_sec < e0]
-                if overlap_wins and float(np.mean([1.0 if w.is_good else 0.0 for w in overlap_wins])) < 0.45:
-                    all_removed_notes.append(f"{vp.name} [{s0:.1f}s-{e0:.1f}s]: dropped (dead/blurry check)")
+                trimmed = _trim_span_to_clean_windows(s0, e0, wins, forbidden)
+                if trimmed is None:
+                    all_removed_notes.append(f"{vp.name} [{s0:.1f}s-{e0:.1f}s]: dropped (black/forbidden trim)")
                     continue
-                # Split overly long highlights (> 3.4s) into tighter dynamic cuts
-                if e0 - s0 > 3.4:
-                    cur = s0
-                    while cur + 1.1 <= e0 + 0.05:
-                        nxt = min(e0, cur + 2.2)
+                ts, te = trimmed
+                if te - ts > 3.4:
+                    cur = ts
+                    while cur + 1.1 <= te + 0.05:
+                        nxt = min(te, cur + 2.2)
                         gem_spans.append((round(cur, 2), round(nxt, 2), h.reason or f"Gemini {h.shot_role}"))
                         cur = nxt
                 else:
-                    gem_spans.append((round(s0, 2), round(e0, 2), h.reason or f"Gemini {h.shot_role}"))
+                    gem_spans.append((ts, te, h.reason or f"Gemini {h.shot_role}"))
 
-        local_spans = [(s0, e0, f"Auto high-score ({sc:.2f})") for s0, e0, sc in _best_subspans_for_video(wins, max_spans=8)]
-        # Fuse: prioritize Gemini curated spans first, then fill with non-overlapping top local spans
+        # Local auto-fill spans MUST strictly obey Gemini's forbidden cut-out ranges!
+        local_spans_raw = _best_subspans_for_video(wins, max_spans=8)
+        local_spans: list[tuple[float, float, str]] = []
+        for s0, e0, sc in local_spans_raw:
+            trimmed = _trim_span_to_clean_windows(s0, e0, wins, forbidden)
+            if trimmed is not None:
+                local_spans.append((trimmed[0], trimmed[1], f"Auto high-score ({sc:.2f})"))
+
+        # Fuse: prioritize Gemini curated spans first, then fill with non-overlapping clean local spans
         merged = list(gem_spans)
         for s0, e0, rsn in local_spans:
             if all(e0 <= gs + 0.35 or s0 >= ge - 0.35 for gs, ge, _ in merged):
                 merged.append((s0, e0, rsn))
         if not merged and dur > 0.6:
-            merged.append((0.0, round(min(dur, 3.0), 2), "Fallback best slice"))
+            # Ultimate fallback: pick non-black, non-forbidden slice
+            fallback_ok = [w for w in wins if w.luma >= 18.0 and not any(w.end_sec > fs and w.start_sec < fe for fs, fe in forbidden)]
+            if fallback_ok:
+                merged.append((fallback_ok[0].start_sec, fallback_ok[-1].end_sec, "Fallback clean slice"))
+            else:
+                merged.append((0.0, round(min(dur, 3.0), 2), "Fallback best slice"))
         per_video_spans.append((vp, mid, merged))
 
     # Build beat-locked reel timeline cut durations
