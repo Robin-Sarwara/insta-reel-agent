@@ -556,6 +556,93 @@ def validate_edit_output(
             checks.append(ValidationCheck("skill:viral-tutorial-packaging-system", ok, f"hook_w={hk_n}, kw_w={kw_n}, bundle={bp}; {bb_det}"))
             if not bb_ok:
                 hints.append("fix_safe_zones")
+        # --- Phase 7 skill checklists (final 9 High-implementability skills) ---
+        elif slug == "clipboard-image-paste-timeline":
+            pc = int(meta.get("pasted_asset_count") or 0)
+            mp = Path(str(meta.get("manifest_path") or "")).exists()
+            bb_ok, bb_det = _check_bboxes_safe(meta.get("text_bboxes"))
+            ok = pc >= 1 and mp and bb_ok
+            checks.append(ValidationCheck("skill:clipboard-image-paste-timeline", ok, f"assets={pc}, manifest={mp}; {bb_det}"))
+            if not bb_ok:
+                hints.append("fix_safe_zones")
+        elif slug == "kishotenketsu-four-part-story":
+            ac = int(meta.get("acts_count") or 0)
+            ts = float(meta.get("twist_start_sec") or 0.0)
+            bp = Path(str(meta.get("beats_path") or "")).exists()
+            rc = float(meta.get("act_rgb_contrast") or 0.0)
+            bb_ok, bb_det = _check_bboxes_safe(meta.get("text_bboxes"))
+            ok = ac == 4 and ts > 0.0 and bp and rc >= 1.5 and bb_ok
+            checks.append(ValidationCheck("skill:kishotenketsu-four-part-story", ok, f"acts={ac}, twist={ts:.2f}s, contrast={rc:.2f}, beats={bp}; {bb_det}"))
+            if not bb_ok:
+                hints.append("fix_safe_zones")
+        elif slug == "emotion-led-hook-clarity-test":
+            em = str(meta.get("emotion") or "")
+            cs = int(meta.get("clarity_score") or 0)
+            dv = bool(meta.get("divergent_from_spoken"))
+            rp = Path(str(meta.get("report_path") or "")).exists()
+            bb_ok, bb_det = _check_bboxes_safe(meta.get("text_bboxes"))
+            ok = em in {"curiosity", "desire", "fear"} and cs >= 4 and dv and rp and bb_ok
+            checks.append(ValidationCheck("skill:emotion-led-hook-clarity-test", ok, f"emotion={em}, clarity={cs}/5, div={dv}, report={rp}; {bb_det}"))
+            if not bb_ok:
+                hints.append("fix_safe_zones")
+        elif slug == "bens-hook-formula":
+            bs = int(meta.get("bens_score") or 0)
+            pl = meta.get("pillars") or {}
+            rp = Path(str(meta.get("report_path") or "")).exists()
+            bb_ok, bb_det = _check_bboxes_safe(meta.get("text_bboxes"))
+            ok = bs == 4 and len(pl) == 4 and rp and bb_ok
+            checks.append(ValidationCheck("skill:bens-hook-formula", ok, f"bens={bs}/4, pillars={len(pl)}, report={rp}; {bb_det}"))
+            if not bb_ok:
+                hints.append("fix_safe_zones")
+        elif slug == "scriptwriting-readability-system":
+            lc = int(meta.get("line_count") or 0)
+            fe = float(meta.get("flesch_reading_ease") or 0.0)
+            ol = bool(meta.get("one_idea_per_line"))
+            rp = Path(str(meta.get("report_path") or "")).exists()
+            bb_ok, bb_det = _check_bboxes_safe(meta.get("text_bboxes"))
+            ok = lc >= 2 and fe >= 35.0 and ol and rp and bb_ok
+            checks.append(ValidationCheck("skill:scriptwriting-readability-system", ok, f"lines={lc}, flesch={fe:.1f}, one_line={ol}, report={rp}; {bb_det}"))
+            if not bb_ok:
+                hints.append("fix_safe_zones")
+        elif slug == "storyboarding-shot-list-previz":
+            sc = int(meta.get("shot_count") or 0)
+            sb = Path(str(meta.get("storyboard_path") or "")).exists()
+            sl = Path(str(meta.get("shot_list_path") or "")).exists()
+            bb_ok, bb_det = _check_bboxes_safe(meta.get("text_bboxes"))
+            ok = sc >= 4 and sb and sl and bb_ok
+            checks.append(ValidationCheck("skill:storyboarding-shot-list-previz", ok, f"shots={sc}, sheet={sb}, list={sl}; {bb_det}"))
+            if not bb_ok:
+                hints.append("fix_safe_zones")
+        elif slug == "topic-concept-idea-diagnostic":
+            t_s = int(meta.get("topic_score") or 0)
+            c_s = int(meta.get("concept_score") or 0)
+            i_s = int(meta.get("idea_score") or 0)
+            wl = str(meta.get("weakest_layer") or "")
+            rp = Path(str(meta.get("report_path") or "")).exists()
+            bb_ok, bb_det = _check_bboxes_safe(meta.get("text_bboxes"))
+            ok = all(1 <= v <= 5 for v in (t_s, c_s, i_s)) and wl in {"topic", "concept", "idea"} and rp and bb_ok
+            checks.append(ValidationCheck("skill:topic-concept-idea-diagnostic", ok, f"T={t_s}, C={c_s}, I={i_s}, weak={wl}, report={rp}; {bb_det}"))
+            if not bb_ok:
+                hints.append("fix_safe_zones")
+        elif slug == "logline-problem-intention-obstacle-solution":
+            cc = int(meta.get("components_count") or 0)
+            ll = str(meta.get("logline") or "")
+            rp = Path(str(meta.get("roadmap_path") or "")).exists()
+            bb_ok, bb_det = _check_bboxes_safe(meta.get("text_bboxes"))
+            ok = cc == 4 and len(ll) >= 20 and rp and bb_ok
+            checks.append(ValidationCheck("skill:logline-problem-intention-obstacle-solution", ok, f"parts={cc}, len={len(ll)}, roadmap={rp}; {bb_det}"))
+            if not bb_ok:
+                hints.append("fix_safe_zones")
+        elif slug == "template-code-distribution-workflow":
+            tc = str(meta.get("template_code") or "").strip()
+            sc = int(meta.get("slot_count") or 0)
+            kw_n = len(str(meta.get("cta_keyword") or "").split())
+            pp = Path(str(meta.get("package_path") or "")).exists()
+            bb_ok, bb_det = _check_bboxes_safe(meta.get("text_bboxes"))
+            ok = bool(tc) and sc >= 3 and kw_n == 1 and pp and bb_ok
+            checks.append(ValidationCheck("skill:template-code-distribution-workflow", ok, f"code={tc}, slots={sc}, kw_w={kw_n}, pkg={pp}; {bb_det}"))
+            if not bb_ok:
+                hints.append("fix_safe_zones")
 
     passed = all(c.passed for c in checks)
     return ValidationReport(passed=passed, checks=checks, repair_hints=list(dict.fromkeys(hints)))
