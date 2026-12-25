@@ -25,6 +25,7 @@ from typing import Any
 import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
+from scipy.spatial import Voronoi
 
 from insta_agent.config import Settings
 from insta_agent.editing_skills.phase4_skills import (
@@ -77,51 +78,75 @@ def _fallback_hero_superellipse(sw: int, sh: int) -> np.ndarray:
     return cv2.GaussianBlur(mask, (0, 0), 2.2)
 
 
+_REMBG_SESSION: Any = None
+_REMBG_FAILED: bool = False
+
+
+def _get_rembg_session() -> Any:
+    """Lazily load and cache the neural `isnet-general-use` matting session once per process."""
+    global _REMBG_SESSION, _REMBG_FAILED
+    if _REMBG_FAILED:
+        return None
+    if _REMBG_SESSION is not None:
+        return _REMBG_SESSION
+    try:
+        import rembg
+
+        _REMBG_SESSION = rembg.new_session("isnet-general-use")
+        return _REMBG_SESSION
+    except Exception as exc:
+        logger.warning("rembg unavailable (%s); using offline fallback matte", exc)
+        _REMBG_FAILED = True
+        return None
+
+
 def _segment_hero_subject_mask(frame_bgr: np.ndarray) -> np.ndarray:
-    """Fast offline OpenCV GrabCut hero mask with connected-component cleanup and deterministic fallback."""
-    sw, sh = 270, 480
+    """High-precision neural `rembg` (isnet-general-use) hero cutout with deterministic fallback."""
+    sw, sh = 540, 960
     small = cv2.resize(frame_bgr, (sw, sh), interpolation=cv2.INTER_AREA)
 
-    try:
-        gc_mask = np.full((sh, sw), cv2.GC_PR_BGD, dtype=np.uint8)
-        # Guaranteed outer background margins (keep sky & upper cliff out of car/subject cutout)
-        gc_mask[: int(sh * 0.36), :] = cv2.GC_BGD
-        gc_mask[int(sh * 0.96) :, :] = cv2.GC_BGD
-        gc_mask[:, : int(sw * 0.03)] = cv2.GC_BGD
-        gc_mask[:, int(sw * 0.97) :] = cv2.GC_BGD
-        # Probable hero zone (tight lower-middle car / portrait region)
-        gc_mask[int(sh * 0.46) : int(sh * 0.90), int(sw * 0.06) : int(sw * 0.94)] = cv2.GC_PR_FGD
-        # Definite core seed
-        gc_mask[int(sh * 0.60) : int(sh * 0.80), int(sw * 0.24) : int(sw * 0.76)] = cv2.GC_FGD
+    soft: np.ndarray | None = None
+    session = _get_rembg_session()
+    if session is not None:
+        try:
+            import rembg
 
-        bgd_model = np.zeros((1, 65), np.float64)
-        fgd_model = np.zeros((1, 65), np.float64)
-        cv2.grabCut(small, gc_mask, None, bgd_model, fgd_model, 3, cv2.GC_INIT_WITH_MASK)
+            pil_rgb = Image.fromarray(cv2.cvtColor(small, cv2.COLOR_BGR2RGB))
+            mask_pil = rembg.remove(pil_rgb, session=session, only_mask=True)
+            raw = np.array(mask_pil, dtype=np.float32) / 255.0
+            # Tighten translucent haze so wings/splitters/tires stay razor-solid
+            tight = np.clip((raw - 0.16) / 0.62, 0.0, 1.0)
+            hard = (tight >= 0.45).astype(np.uint8) * 255
+            k5 = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+            hard = cv2.morphologyEx(hard, cv2.MORPH_CLOSE, k5)
+            hard = cv2.morphologyEx(hard, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
+            num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(hard, connectivity=8)
+            if num_labels > 1:
+                # Keep components >= 4% of image area (preserves detached mirror/antenna while dropping specks)
+                min_area = int(sw * sh * 0.008)
+                keep = np.zeros_like(hard)
+                for li in range(1, num_labels):
+                    if int(stats[li, cv2.CC_STAT_AREA]) >= min_area:
+                        keep[labels == li] = 255
+                if np.any(keep > 0):
+                    hard = keep
+            cov = float(np.mean(hard > 0))
+            if 0.05 <= cov <= 0.85:
+                edge_soft = cv2.GaussianBlur(hard.astype(np.float32) / 255.0, (0, 0), 1.1)
+                soft = np.clip(np.maximum(tight * 0.85, edge_soft), 0.0, 1.0)
+                # Suppress stray low-alpha ghosts far outside solid contour
+                soft = np.where(cv2.dilate(hard, k5) > 0, soft, 0.0).astype(np.float32)
+        except Exception as exc:
+            logger.debug("rembg inference fallback triggered (%s)", exc)
 
-        fg = np.where((gc_mask == cv2.GC_FGD) | (gc_mask == cv2.GC_PR_FGD), 255, 0).astype(np.uint8)
-        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
-        fg = cv2.morphologyEx(fg, cv2.MORPH_CLOSE, kernel)
-        fg = cv2.morphologyEx(fg, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
-
-        # Keep largest connected component
-        num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(fg, connectivity=8)
-        if num_labels > 1:
-            largest = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
-            fg = np.where(labels == largest, 255, 0).astype(np.uint8)
-
-        cov = float(np.mean(fg > 0))
-        if 0.08 <= cov <= 0.76:
-            soft = cv2.GaussianBlur(fg.astype(np.float32) / 255.0, (0, 0), 2.0)
-        else:
-            soft = _fallback_hero_superellipse(sw, sh)
-    except Exception:
+    if soft is None:
         soft = _fallback_hero_superellipse(sw, sh)
 
     full = cv2.resize(soft, (W, H), interpolation=cv2.INTER_LINEAR)
     return np.clip(full, 0.0, 1.0).astype(np.float32)
 
 
-def _compute_shot_masks(frames: list[np.ndarray], *, cut_diff: float = 14.0, max_stride: int = 30) -> tuple[list[np.ndarray], list[int]]:
+def _compute_shot_masks(frames: list[np.ndarray], *, cut_diff: float = 12.0, max_stride: int = 36) -> tuple[list[np.ndarray], list[int]]:
     """Compute unique shot-level masks (RAM-friendly) and return `(unique_masks, frame_to_mask_idx)`."""
     unique: list[np.ndarray] = []
     indices: list[int] = []
@@ -332,18 +357,17 @@ def run_privacy_face_blur_tracking(
         if detected is not None:
             raw_b = detected
         else:
-            # Track highest-edge-saliency cockpit/plate privacy target in hero vehicle band
-            y0, y1 = int(H * 0.56), int(H * 0.84)
-            x0, x1 = int(W * 0.22), int(W * 0.78)
-            band = cv2.resize(fr[y0:y1, x0:x1], (160, 180), interpolation=cv2.INTER_AREA)
+            # Track tight plate/cockpit privacy box in lower vehicle band
+            y0, y1 = int(H * 0.60), int(H * 0.84)
+            x0, x1 = int(W * 0.24), int(W * 0.76)
+            band = cv2.resize(fr[y0:y1, x0:x1], (160, 120), interpolation=cv2.INTER_AREA)
             gray = cv2.cvtColor(band, cv2.COLOR_BGR2GRAY)
             edges = cv2.Canny(gray, 80, 180).astype(np.float32)
-            # Smooth heatmap to locate densest emblem/cockpit/plate cluster
-            hm = cv2.GaussianBlur(edges, (0, 0), 14.0)
+            hm = cv2.GaussianBlur(edges, (0, 0), 12.0)
             _, _, _, max_loc = cv2.minMaxLoc(hm)
             cx = x0 + (max_loc[0] / 160.0) * (x1 - x0)
-            cy = y0 + (max_loc[1] / 180.0) * (y1 - y0)
-            raw_b = (cx, cy, 240.0, 175.0)
+            cy = y0 + (max_loc[1] / 120.0) * (y1 - y0)
+            raw_b = (cx, cy, 180.0, 88.0)
 
         if boxes:
             # Temporal smoothing so the tracking blur glides organically
@@ -382,9 +406,17 @@ def run_privacy_face_blur_tracking(
                 mos = cv2.resize(tiny, (rw, rh), interpolation=cv2.INTER_NEAREST)
                 privacy_patch = cv2.addWeighted(g_blur, 0.55, mos, 0.45, 0.0)
 
-                em = np.zeros((rh, rw), dtype=np.float32)
-                cv2.ellipse(em, (icx - x0, icy - y0), (rx, ry), 0, 0, 360, 1.0, -1)
-                em = cv2.GaussianBlur(em, (0, 0), 12.0)[:, :, None]
+                if tracking_mode == "haar_face":
+                    em = np.zeros((rh, rw), dtype=np.float32)
+                    cv2.ellipse(em, (icx - x0, icy - y0), (rx, ry), 0, 0, 360, 1.0, -1)
+                    em = cv2.GaussianBlur(em, (0, 0), 10.0)[:, :, None]
+                else:
+                    # Clean rounded-rectangle censor box (plate/screen proportions)
+                    pil_m = Image.new("L", (rw, rh), 0)
+                    bx0, by0 = max(2, icx - x0 - rx), max(2, icy - y0 - ry)
+                    bx1, by1 = min(rw - 2, icx - x0 + rx), min(rh - 2, icy - y0 + ry)
+                    ImageDraw.Draw(pil_m).rounded_rectangle((bx0, by0, bx1, by1), radius=18, fill=255)
+                    em = cv2.GaussianBlur(np.array(pil_m, dtype=np.float32) / 255.0, (0, 0), 4.0)[:, :, None]
                 blended = roi.astype(np.float32) * (1.0 - em) + privacy_patch.astype(np.float32) * em
                 out[y0:y1, x0:x1] = np.clip(blended, 0, 255).astype(np.uint8)
 
@@ -507,8 +539,9 @@ def run_eye_masking_composite(
     zoom_sec = max(0.6, min(2.0, float(params.get("reveal_zoom_sec", 1.2))))
     zoom_start_f = max(0, total_f - int(round(zoom_sec * FPS)))
 
-    # Optional Haar eye detection on first few frames; otherwise hero optical focal center
-    cx, cy = W // 2, int(H * 0.48)
+    # Locate real human eye via Haar; otherwise lock onto brightest specular lens/headlight focal peak
+    cx, cy = W // 2, int(H * 0.62)
+    haar_eye_found = False
     eye_path = Path(cv2.data.haarcascades) / "haarcascade_eye.xml"
     if eye_path.exists():
         eye_cc = cv2.CascadeClassifier(str(eye_path))
@@ -518,6 +551,17 @@ def run_eye_masking_composite(
             ex, ey, ew, eh = max(eyes, key=lambda b: b[2] * b[3])
             cx = int(round((ex + ew * 0.5) * 4.0))
             cy = int(round((ey + eh * 0.5) * 4.0))
+            haar_eye_found = True
+
+    if not haar_eye_found:
+        # Lock organically onto brightest optical highlight (headlight / glass canopy / gauge lens)
+        y0, y1 = int(H * 0.48), int(H * 0.78)
+        x0, x1 = int(W * 0.18), int(W * 0.82)
+        g_band = cv2.cvtColor(frames[0][y0:y1, x0:x1], cv2.COLOR_BGR2GRAY).astype(np.float32)
+        g_sm = cv2.GaussianBlur(g_band, (0, 0), 18.0)
+        _, _, _, max_loc = cv2.minMaxLoc(g_sm)
+        cx = x0 + max_loc[0]
+        cy = y0 + max_loc[1]
 
     yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
     dx = xx - float(cx)
@@ -525,18 +569,14 @@ def run_eye_masking_composite(
     dist = np.sqrt(dx * dx + dy * dy)
     angle = np.arctan2(dy, dx)
 
-    # Golden Rays radial bloom overlay (normalized warm amber rays)
-    rays = 0.55 + 0.45 * np.sin(angle * 12.0 + 0.4) * np.cos(angle * 5.0 - 0.3)
-    radial_falloff = np.exp(-dist / (W * 0.85))
-    golden_map = (rays * radial_falloff)[:, :, None] * np.array([36.0, 148.0, 255.0], dtype=np.float32) * 0.36
+    # Subtle warm Golden Rays atmospheric bloom (clean cinema light, zero fake stripes)
+    rays = 0.58 + 0.42 * np.sin(angle * 8.0 + 0.3) * np.cos(angle * 3.0 - 0.2)
+    radial_falloff = np.exp(-dist / (W * 0.90))
+    golden_map = (rays * radial_falloff)[:, :, None] * np.array([42.0, 152.0, 255.0], dtype=np.float32) * 0.26
 
-    # Iris radial texture pattern
-    iris_tex = 0.55 + 0.45 * np.sin(angle * 48.0 + np.sin(angle * 9.0) * 1.6)
-    iris_col = (iris_tex[:, :, None] * np.array([175.0, 145.0, 72.0], dtype=np.float32))
-
-    # Specular catchlight position
-    sl_dist = np.sqrt((xx - (cx + base_r * 0.34)) ** 2 + (yy - (cy - base_r * 0.34)) ** 2)
-    catchlight_base = np.clip((base_r * 0.16 - sl_dist) / 14.0, 0.0, 1.0)[:, :, None]
+    # Delicate crescent lens specular reflection (upper-right optical glass glint)
+    sl_dist = np.sqrt((xx - (cx + base_r * 0.32)) ** 2 + (yy - (cy - base_r * 0.32)) ** 2)
+    catchlight_base = np.clip((base_r * 0.11 - sl_dist) / 14.0, 0.0, 1.0)[:, :, None]
 
     deltas: list[float] = []
     offset_f = max(1, total_f // 2)
@@ -549,28 +589,28 @@ def run_eye_masking_composite(
                 zp = _smoothstep((fi - zoom_start_f) / float(max(1, total_f - zoom_start_f - 1)))
                 cur_r = base_r + zp * (math.hypot(W, H) * 0.72)
             else:
-                pulse = 1.0 + 0.04 * math.sin(fi * 0.14)
+                pulse = 1.0 + 0.03 * math.sin(fi * 0.12)
                 cur_r = base_r * pulse
 
-            # Contrasting B&W insert clip from offset timestamp
+            # Contrasting B&W insert clip from offset timestamp inside the optical portal
             ins_src = frames[(fi + offset_f) % total_f]
             ins_gray = cv2.cvtColor(ins_src, cv2.COLOR_BGR2GRAY).astype(np.float32)
-            ins_gray = np.clip((ins_gray - 128.0) * 1.38 + 122.0, 0.0, 255.0)
+            ins_gray = np.clip((ins_gray - 128.0) * 1.32 + 124.0, 0.0, 255.0)
             ins_bgr = np.repeat(ins_gray[:, :, None], 3, axis=2)
 
-            pupil_m = np.clip((cur_r - dist) / 16.0, 0.0, 1.0)[:, :, None]
-            # Outer iris ring & dark limbal rim around pupil
-            iris_ring = np.clip((cur_r * 1.24 - dist) / 10.0, 0.0, 1.0) * np.clip((dist - cur_r * 0.94) / 10.0, 0.0, 1.0)
-            limbal = np.clip((cur_r * 1.29 - dist) / 8.0, 0.0, 1.0) * np.clip((dist - cur_r * 1.18) / 8.0, 0.0, 1.0)
+            pupil_m = np.clip((cur_r - dist) / 22.0, 0.0, 1.0)[:, :, None]
+            # Sleek thin glass lens rim + feathered dark inner vignette (no cartoon striped ring!)
+            dark_bezel = np.clip((cur_r * 1.12 - dist) / 14.0, 0.0, 1.0) * np.clip((dist - cur_r * 0.90) / 14.0, 0.0, 1.0)
+            glass_rim = np.clip((cur_r * 1.03 - dist) / 4.0, 0.0, 1.0) * np.clip((dist - cur_r * 0.97) / 4.0, 0.0, 1.0)
 
-            base_f = fr.astype(np.float32) * 0.86
+            base_f = fr.astype(np.float32) * 0.88
             comp = base_f * (1.0 - pupil_m) + ins_bgr * pupil_m
             if cur_r < base_r * 2.2:
-                ir_a = iris_ring[:, :, None] * 0.72
-                comp = comp * (1.0 - ir_a) + iris_col * ir_a
-                lb_a = limbal[:, :, None] * 0.82
-                comp = comp * (1.0 - lb_a) + np.array([10.0, 12.0, 18.0], dtype=np.float32) * lb_a
-                comp = comp + catchlight_base * 235.0
+                db_a = dark_bezel[:, :, None] * 0.58
+                comp = comp * (1.0 - db_a)
+                rim_col = np.array([210.0, 238.0, 255.0], dtype=np.float32)
+                comp = comp + glass_rim[:, :, None] * rim_col * 0.65
+                comp = comp + catchlight_base * 185.0
 
             # Warm Golden Rays unifying bloom
             comp = comp + golden_map * (0.85 + 0.15 * math.sin(fi * 0.08))
@@ -910,37 +950,102 @@ def run_gta_sliver_track_matte_intro(
 # ---------------------------------------------------------------------------
 
 
-def _build_voronoi_shards(shard_count: int, seed: int = 99) -> tuple[np.ndarray, np.ndarray, list[tuple[float, float, float, float]]]:
-    sw, sh = 270, 480
+def _clip_poly_rect(poly: list[tuple[float, float]], xmin: float, ymin: float, xmax: float, ymax: float) -> list[tuple[float, float]]:
+    """Sutherland-Hodgman clip of a 2D polygon to `[xmin, xmax] x [ymin, ymax]`."""
+    def _clip_edge(pts: list[tuple[float, float]], inside_fn, intersect_fn) -> list[tuple[float, float]]:
+        if not pts:
+            return []
+        out: list[tuple[float, float]] = []
+        prev = pts[-1]
+        prev_in = inside_fn(prev)
+        for cur in pts:
+            cur_in = inside_fn(cur)
+            if cur_in:
+                if not prev_in:
+                    out.append(intersect_fn(prev, cur))
+                out.append(cur)
+            elif prev_in:
+                out.append(intersect_fn(prev, cur))
+            prev = cur
+            prev_in = cur_in
+        return out
+
+    def _ix_x(a, b, x):
+        t = (x - a[0]) / (b[0] - a[0] if abs(b[0] - a[0]) > 1e-6 else 1e-6)
+        return (x, a[1] + t * (b[1] - a[1]))
+
+    def _ix_y(a, b, y):
+        t = (y - a[1]) / (b[1] - a[1] if abs(b[1] - a[1]) > 1e-6 else 1e-6)
+        return (a[0] + t * (b[0] - a[0]), y)
+
+    p = poly
+    p = _clip_edge(p, lambda q: q[0] >= xmin, lambda a, b: _ix_x(a, b, xmin))
+    p = _clip_edge(p, lambda q: q[0] <= xmax, lambda a, b: _ix_x(a, b, xmax))
+    p = _clip_edge(p, lambda q: q[1] >= ymin, lambda a, b: _ix_y(a, b, ymin))
+    p = _clip_edge(p, lambda q: q[1] <= ymax, lambda a, b: _ix_y(a, b, ymax))
+    return p
+
+
+def _build_voronoi_shards(shard_count: int, seed: int = 99) -> tuple[list[dict[str, Any]], np.ndarray]:
+    """Build full-res `1080x1920` anti-aliased Voronoi polygon shards + glowing crack overlay."""
     rng = np.random.default_rng(seed)
-    pts_x = rng.uniform(sw * 0.06, sw * 0.94, shard_count)
-    pts_y = rng.uniform(sh * 0.06, sh * 0.94, shard_count)
+    # Interior points + reflected mirror ring around borders so every polygon region is finite & bounded
+    pts = np.column_stack([rng.uniform(W * 0.08, W * 0.92, shard_count), rng.uniform(H * 0.06, H * 0.94, shard_count)])
+    mirrors = np.vstack([
+        np.column_stack([-pts[:, 0], pts[:, 1]]),
+        np.column_stack([2.0 * W - pts[:, 0], pts[:, 1]]),
+        np.column_stack([pts[:, 0], -pts[:, 1]]),
+        np.column_stack([pts[:, 0], 2.0 * H - pts[:, 1]]),
+    ])
+    vor = Voronoi(np.vstack([pts, mirrors]))
 
-    yy, xx = np.mgrid[0:sh, 0:sw].astype(np.float32)
-    best_d = np.full((sh, sw), 1e12, dtype=np.float32)
-    labels_s = np.zeros((sh, sw), dtype=np.int32)
+    cracks_img = np.zeros((H, W), dtype=np.uint8)
+    shards: list[dict[str, Any]] = []
     for idx in range(shard_count):
-        d = (xx - pts_x[idx]) ** 2 + (yy - pts_y[idx]) ** 2
-        closer = d < best_d
-        labels_s[closer] = idx
-        best_d[closer] = d[closer]
+        reg_idx = int(vor.point_region[idx])
+        region = vor.regions[reg_idx]
+        if not region or -1 in region:
+            continue
+        poly = [(float(vor.vertices[v][0]), float(vor.vertices[v][1])) for v in region]
+        poly = _clip_poly_rect(poly, 0.0, 0.0, float(W - 1), float(H - 1))
+        if len(poly) < 3:
+            continue
+        pts_i = np.array([[int(round(x)), int(round(y))] for x, y in poly], dtype=np.int32)
+        cv2.polylines(cracks_img, [pts_i], True, 255, 2, lineType=cv2.LINE_AA)
 
-    labels = cv2.resize(labels_s.astype(np.uint8), (W, H), interpolation=cv2.INTER_NEAREST)
-    # Crisp bright ice-white crack lines along Voronoi edges
-    edge = np.zeros((H, W), dtype=np.uint8)
-    edge[:, 1:] |= (labels[:, 1:] != labels[:, :-1]).astype(np.uint8)
-    edge[1:, :] |= (labels[1:, :] != labels[:-1, :]).astype(np.uint8)
-    cracks = cv2.dilate(edge * 255, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
+        x0, y0, bw, bh = cv2.boundingRect(pts_i)
+        if bw < 8 or bh < 8:
+            continue
+        local_poly = pts_i - np.array([x0, y0], dtype=np.int32)
+        mask_local = np.zeros((bh, bw), dtype=np.uint8)
+        cv2.fillConvexPoly(mask_local, local_poly, 255, lineType=cv2.LINE_AA)
+        edge_local = np.zeros((bh, bw), dtype=np.uint8)
+        cv2.polylines(edge_local, [local_poly], True, 255, 2, lineType=cv2.LINE_AA)
 
-    motion_vecs: list[tuple[float, float, float, float]] = []
-    for idx in range(shard_count):
-        cx = pts_x[idx] * 4.0
-        cy = pts_y[idx] * 4.0
-        vx = (cx - W * 0.5) * rng.uniform(1.15, 1.85)
-        vy = (cy - H * 0.5) * rng.uniform(1.05, 1.75) + rng.uniform(60.0, 260.0)
-        rot = float(rng.uniform(-38.0, 38.0))
-        motion_vecs.append((vx, vy, rot, float(rng.uniform(0.0, 0.14))))
-    return labels, cracks, motion_vecs
+        cx = x0 + bw * 0.5
+        cy = y0 + bh * 0.5
+        vx = (cx - W * 0.5) * float(rng.uniform(0.95, 1.55))
+        vy = (cy - H * 0.5) * float(rng.uniform(0.85, 1.45)) + float(rng.uniform(80.0, 260.0))
+        rot_deg = float(rng.uniform(-42.0, 42.0))
+        delay = float(rng.uniform(0.0, 0.14))
+        shards.append({
+            "bbox": (x0, y0, bw, bh),
+            "mask": mask_local,
+            "edge": edge_local,
+            "vx": vx,
+            "vy": vy,
+            "rot_deg": rot_deg,
+            "delay": delay,
+        })
+
+    # Crisp ice-white core + soft ice-cyan glow bloom
+    crack_glow = cv2.GaussianBlur(cracks_img.astype(np.float32) / 255.0, (0, 0), 3.6)
+    crack_rgba = np.zeros((H, W, 3), dtype=np.float32)
+    core = cracks_img.astype(np.float32) / 255.0
+    crack_rgba[:, :, 0] = np.clip(core * 255.0 + crack_glow * 240.0, 0.0, 255.0)
+    crack_rgba[:, :, 1] = np.clip(core * 255.0 + crack_glow * 225.0, 0.0, 255.0)
+    crack_rgba[:, :, 2] = np.clip(core * 255.0 + crack_glow * 180.0, 0.0, 255.0)
+    return shards, crack_rgba
 
 
 def _synthesize_glass_sfx_wav(
@@ -1013,9 +1118,7 @@ def run_puzzle_shatter_glass_transition(
     win_f = max(16, int(round(0.72 * FPS)))
 
     cuts = _detect_shot_cuts(frames, min_gap_f=max(26, win_f + 8), max_cuts=transition_count)
-    labels, cracks, motion_vecs = _build_voronoi_shards(shard_count, seed=99)
-    shard_masks = [(labels == idx) for idx in range(shard_count)]
-    crack_mask = cracks > 0
+    shards, crack_glow_rgb = _build_voronoi_shards(shard_count, seed=99)
 
     sfx_wav = work_dir / "_shatter_sfx.wav"
     _synthesize_glass_sfx_wav(ffmpeg_exe, input_video, sfx_wav, total_f / float(FPS), cuts)
@@ -1035,45 +1138,64 @@ def run_puzzle_shatter_glass_transition(
             if active_cut is not None:
                 local = fi - active_cut
                 p = local / float(max(1, win_f - 1))
-                # Flow-2 cubic acceleration as shards fly outward revealing frame B underneath
-                ease = p * p * (1.2 + 0.8 * p)
-                ease = min(1.0, ease)
                 frame_a = frames[max(0, active_cut - 1)]
                 frame_b = fr
 
-                canvas = frame_b.copy()
-                # Crack flash during initial 4 frames
                 if local < 4:
-                    cr_fr = frame_a.copy()
-                    cr_fr[crack_mask] = (255, 250, 238)
-                    canvas = cr_fr
+                    # Crisp ice-cyan anti-aliased fracture flash before shards burst outward
+                    flash_strength = 0.72 + 0.28 * (local / 3.0)
+                    out = np.clip(frame_a.astype(np.float32) + crack_glow_rgb * flash_strength, 0, 255).astype(np.uint8)
                 else:
-                    # Composite flying Voronoi shards over Frame B
                     canvas_f = frame_b.astype(np.float32)
-                    shard_layer = np.zeros_like(frame_a)
-                    shard_alpha = np.zeros((H, W), dtype=np.uint8)
-                    alpha_fade = max(0.0, 1.0 - p * 0.92)
-                    for si in range(shard_count):
-                        vx, vy, rot, delay = motion_vecs[si]
-                        sp = max(0.0, (p - delay) / max(0.2, 1.0 - delay))
+                    alpha_fade = max(0.0, 1.0 - max(0.0, (p - 0.18) / 0.82) ** 1.35)
+                    for sh in shards:
+                        sp = max(0.0, (p - sh["delay"]) / max(0.22, 1.0 - sh["delay"]))
                         sp_e = sp * sp
-                        dx = vx * sp_e
-                        dy = vy * sp_e
-                        if abs(dx) > W or abs(dy) > H:
+                        dx = sh["vx"] * sp_e
+                        dy = sh["vy"] * sp_e + 120.0 * sp_e * sp_e
+                        ang = sh["rot_deg"] * sp_e
+                        scale = 1.0 + 0.08 * sp_e
+                        x0, y0, bw, bh = sh["bbox"]
+                        cx, cy = x0 + bw * 0.5, y0 + bh * 0.5
+                        if cx + dx < -bw or cx + dx > W + bw or cy + dy < -bh or cy + dy > H + bh:
                             continue
-                        # Small shard tile shift using mask
-                        piece = np.zeros((H, W, 3), dtype=np.uint8)
-                        piece[shard_masks[si]] = frame_a[shard_masks[si]]
-                        if local < 10:
-                            piece[crack_mask & shard_masks[si]] = (255, 252, 244)
-                        m_aff = np.float32([[1.0, 0.0, dx], [0.0, 1.0, dy]])
-                        shifted = cv2.warpAffine(piece, m_aff, (W, H), flags=cv2.INTER_NEAREST)
-                        sm = cv2.warpAffine(shard_masks[si].astype(np.uint8) * 255, m_aff, (W, H), flags=cv2.INTER_NEAREST) > 0
-                        shard_layer[sm] = shifted[sm]
-                        shard_alpha[sm] = 255
-                    sa = (shard_alpha > 0)[:, :, None].astype(np.float32) * alpha_fade
-                    canvas = np.clip(canvas_f * (1.0 - sa) + shard_layer.astype(np.float32) * sa, 0, 255).astype(np.uint8)
-                out = canvas
+
+                        crop = frame_a[y0 : y0 + bh, x0 : x0 + bw].copy()
+                        # Specular glass sheen + crisp bright ice rim on shard
+                        edge_f = (sh["edge"].astype(np.float32) / 255.0)[:, :, None]
+                        glint = max(0.0, math.sin(sp * math.pi)) * 38.0
+                        crop_f = np.clip(crop.astype(np.float32) + edge_f * 215.0 + glint, 0.0, 255.0)
+                        rgba = np.dstack([crop_f.astype(np.uint8), sh["mask"]])
+
+                        # Rotate & translate only within padded destination slice (fast + anti-aliased!)
+                        m_rot = cv2.getRotationMatrix2D((bw * 0.5, bh * 0.5), ang, scale)
+                        pad = int(math.hypot(bw, bh) * 0.28) + 12
+                        nw, nh = bw + pad * 2, bh + pad * 2
+                        m_rot[0, 2] += pad
+                        m_rot[1, 2] += pad
+                        warped = cv2.warpAffine(rgba, m_rot, (nw, nh), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=(0, 0, 0, 0))
+
+                        dst_x = int(round(x0 - pad + dx))
+                        dst_y = int(round(y0 - pad + dy))
+                        # Soft drop shadow offset right-down
+                        sx0 = max(0, dst_x + 8)
+                        sy0 = max(0, dst_y + 12)
+                        sx1 = min(W, dst_x + 8 + nw)
+                        sy1 = min(H, dst_y + 12 + nh)
+                        if sx1 > sx0 and sy1 > sy0:
+                            wa = warped[sy0 - (dst_y + 12) : sy1 - (dst_y + 12), sx0 - (dst_x + 8) : sx1 - (dst_x + 8), 3].astype(np.float32) / 255.0
+                            canvas_f[sy0:sy1, sx0:sx1] *= (1.0 - wa[:, :, None] * 0.36 * alpha_fade)
+
+                        # Composite shard cleanly with AA alpha
+                        ox0 = max(0, dst_x)
+                        oy0 = max(0, dst_y)
+                        ox1 = min(W, dst_x + nw)
+                        oy1 = min(H, dst_y + nh)
+                        if ox1 > ox0 and oy1 > oy0:
+                            sub_w = warped[oy0 - dst_y : oy1 - dst_y, ox0 - dst_x : ox1 - dst_x]
+                            a = (sub_w[:, :, 3:4].astype(np.float32) / 255.0) * alpha_fade
+                            canvas_f[oy0:oy1, ox0:ox1] = canvas_f[oy0:oy1, ox0:ox1] * (1.0 - a) + sub_w[:, :, :3].astype(np.float32) * a
+                    out = np.clip(canvas_f, 0, 255).astype(np.uint8)
                 deltas.append(float(np.mean(np.abs(out.astype(np.float32) - fr.astype(np.float32)))))
             proc.stdin.write(out.tobytes())
     finally:
@@ -1081,7 +1203,7 @@ def run_puzzle_shatter_glass_transition(
 
     return {
         "transition_count": len(cuts),
-        "shard_count": shard_count,
+        "shard_count": len(shards),
         "glass_sfx_spotted": True,
         "mean_rgb_delta": round(float(np.mean(deltas)) if deltas else 0.0, 2),
     }
@@ -1209,10 +1331,8 @@ def _build_player3_card_rgba(settings: Settings, hero_bgr: np.ndarray, title: st
     f_tiny = _load_bold_font(settings, 18)
     d.text((210, 42), title[:14], font=f_title, fill=(255, 255, 255, 255))
     d.text((210, 92), "APEX AUDIO · NOW PLAYING", font=f_sub, fill=(255, 208, 72, 240))
-    # Progress bar track
+    # Progress bar track (live timestamp ticks per frame)
     d.rounded_rectangle((210, 146, 560, 158), radius=6, fill=(255, 255, 255, 68))
-    d.text((210, 168), "00:04", font=f_tiny, fill=(210, 218, 232, 220))
-    d.text((512, 168), "00:10", font=f_tiny, fill=(210, 218, 232, 220))
     return np.array(card, dtype=np.uint8)
 
 
@@ -1272,6 +1392,14 @@ def run_player3_pseudo_3d_tilt_overlay(
     tilt_deg = max(10.0, min(30.0, float(params.get("tilt_deg", 18.0))))
     title = re.sub(r"[^A-Za-z0-9 ]+", " ", (plan.title_text or "SUPERCAR").strip()).strip().upper() or "SUPERCAR"
     base_card = _build_player3_card_rgba(settings, frames[min(total_f - 1, total_f // 3)], title)
+    f_tiny = _load_bold_font(settings, 18)
+    dur_sec_int = max(1, int(round(total_f / float(FPS))))
+    tot_str = f"00:{dur_sec_int:02d}"
+
+    # Float cleanly in upper sky safe zone so car body stays unobstructed; drop below when a top banner skill runs
+    step_slugs = {s.skill_slug for s in plan.steps}
+    has_top_banner = bool(step_slugs & {"gta-sliver-track-matte-intro", "bens-hook-formula", "emotion-led-hook-clarity-test", "topic-concept-idea-diagnostic"})
+    base_cy = 1345 if has_top_banner else 465
 
     all_bboxes: list[list[int]] = []
     proc = _open_ffmpeg_writer(ffmpeg_exe, output_video=output_video, audio_source=input_video, duration_sec=total_f / float(FPS))
@@ -1279,14 +1407,19 @@ def run_player3_pseudo_3d_tilt_overlay(
     try:
         for fi, fr in enumerate(frames):
             prog = fi / float(max(1, total_f - 1))
-            card = base_card.copy()
-            # Live animated progress fill bar on the card
+            card_pil = Image.fromarray(base_card.copy())
+            cd = ImageDraw.Draw(card_pil)
+            # Live animated progress fill bar + ticking timestamp
             bar_x1 = 210 + int(round(350 * prog))
-            cv2.rectangle(card, (210, 146), (max(214, bar_x1), 158), (72, 208, 255, 255), -1)
+            cd.rounded_rectangle((210, 146, max(218, bar_x1), 158), radius=6, fill=(72, 208, 255, 255))
+            cur_s = min(dur_sec_int, int(fi // FPS))
+            cd.text((210, 168), f"00:{cur_s:02d}", font=f_tiny, fill=(225, 232, 244, 240))
+            cd.text((512, 168), tot_str, font=f_tiny, fill=(210, 218, 232, 220))
+            card = np.array(card_pil, dtype=np.uint8)
 
             yaw = tilt_deg + 4.5 * math.sin(fi * 0.08)
             pitch = -6.0 + 3.0 * math.cos(fi * 0.06)
-            bob_y = int(round(1290 + 10.0 * math.sin(fi * 0.09)))
+            bob_y = int(round(base_cy + 10.0 * math.sin(fi * 0.09)))
             warped, x0, y0, bbox = _warp_card_3d(card, yaw, pitch, W // 2, bob_y)
             if fi % 15 == 0:
                 all_bboxes.append(bbox)
