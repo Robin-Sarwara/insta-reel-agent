@@ -941,3 +941,119 @@ def download_daily_drive_reel(
         except Exception as exc:
             logger.warning("CLI voiceover download failed (%s): %s", item.voiceover_file_id, exc)
     return video_path, captions_text, vo_path
+
+
+# --- Autonomous Daily `Comic Stories/<YYYY-MM-DD>` Queue (Katha Noir) ---
+
+
+def find_comic_story_date_folder(settings: Settings, date_str: str) -> DriveItem | None:
+    """Find the exact `YYYY-MM-DD` date folder under `Comic Stories`."""
+    target = (date_str or "").strip()
+    if not target:
+        return None
+    root_id = find_comic_stories_root_id(settings)
+    for c in list_drive_children(settings, root_id):
+        if c.is_folder and c.name.strip() == target:
+            return c
+    return None
+
+
+def list_daily_comic_story_reels(
+    settings: Settings,
+    *,
+    date_str: str,
+) -> tuple[DriveItem | None, list[DailyDriveReelItem]]:
+    """List ready narrated story Reel MP4s inside `Comic Stories/<YYYY-MM-DD>`."""
+    date_folder = find_comic_story_date_folder(settings, date_str)
+    if date_folder is None:
+        return None, []
+    children = list_drive_children(settings, date_folder.id)
+
+    video_exts = {".mp4", ".mov", ".m4v"}
+    videos = sorted(
+        [
+            c
+            for c in children
+            if not c.is_folder
+            and (
+                Path(c.name).suffix.lower() in video_exts
+                or c.mime_type.lower().startswith("video/")
+            )
+        ],
+        key=lambda x: x.name.lower(),
+    )
+
+    script_doc = next(
+        (
+            c
+            for c in children
+            if not c.is_folder
+            and ("caption" in c.name.lower() or "script" in c.name.lower())
+            and (
+                c.mime_type == "application/vnd.google-apps.document"
+                or Path(c.name).suffix.lower() in {".txt", ".md"}
+                or c.mime_type.lower().startswith("text/")
+            )
+        ),
+        None,
+    )
+
+    total = len(videos)
+    items: list[DailyDriveReelItem] = []
+    for idx, vid in enumerate(videos, start=1):
+        items.append(
+            DailyDriveReelItem(
+                date_str=date_str,
+                date_folder_id=date_folder.id,
+                slot_index=idx,
+                total_in_folder=total,
+                file_id=vid.id,
+                file_name=vid.name,
+                captions_doc_id=(script_doc.id if script_doc else ""),
+                captions_doc_mime=(script_doc.mime_type if script_doc else ""),
+            )
+        )
+    return date_folder, items
+
+
+def choose_next_daily_comic_story_reel(
+    settings: Settings,
+    db: object,
+    *,
+    date_str: str = "",
+    file_name_override: str = "",
+    force: bool = False,
+) -> tuple[str, bool, DailyDriveReelItem | None]:
+    """Select today's ready Katha Noir Reel from `Comic Stories/<YYYY-MM-DD>`.
+
+    Returns `(resolved_date, folder_exists, chosen_item_or_None)`.
+    Idempotent by Drive `file_id` so re-runs never double-post the same story Reel.
+    """
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    resolved_date = (date_str or "").strip()
+    if not resolved_date:
+        resolved_date = datetime.now(ZoneInfo(settings.timezone)).strftime("%Y-%m-%d")
+
+    date_folder, items = list_daily_comic_story_reels(settings, date_str=resolved_date)
+    if date_folder is None:
+        return resolved_date, False, None
+    if not items:
+        return resolved_date, True, None
+
+    edited_ids: set[str] = set(db.get_edited_drive_folder_ids())  # type: ignore[attr-defined]
+
+    ov_name = (file_name_override or "").strip().lower()
+    if ov_name:
+        match = next((it for it in items if it.file_name.strip().lower() == ov_name), None)
+        if match is None:
+            return resolved_date, True, None
+        if not force and match.file_id in edited_ids:
+            return resolved_date, True, None
+        return resolved_date, True, match
+
+    for it in items:
+        if force or it.file_id not in edited_ids:
+            return resolved_date, True, it
+    return resolved_date, True, None

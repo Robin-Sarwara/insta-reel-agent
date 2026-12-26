@@ -1,27 +1,32 @@
-name: Katha Noir Auto Stories (3x Daily, 8h Gap)
+name: Katha Noir Auto Stories (Daily 9:00 PM IST)
 
-# Publishes 3 synced Hinglish Motion Comic Story Reels per day to `katha.noir79`.
-# Strictly finishes multi-part series in order (Part 1 -> Part 2 -> Part 3)
-# before starting the next story or standalone Reel.
+# Publishes today's ready narrated story Reel from `AI Reel Agent Content / Comic Stories / YYYY-MM-DD`
+# straight to `@katha.noir79` every day at 9:00 PM IST (zero Telegram prompts — upload notification only).
 #
-# Exact IST schedule (8-hour gap, zero overlap with `hi` 12:37/20:37 or `machines` 09:47/21:47):
-#   - 01:47 UTC -> 07:17 IST (Morning story drop)
-#   - 09:47 UTC -> 15:17 IST (Afternoon story drop)
-#   - 17:47 UTC -> 23:17 IST (Late-night noir story drop)
+# Exact IST schedule (zero overlap with `hi` 20:47 IST or `machines` 09:47/21:47 IST):
+#   - 15:30 UTC -> 21:00 IST (9:00 PM IST daily)
 on:
   schedule:
-    - cron: '47 1 * * *'
-    - cron: '47 9 * * *'
-    - cron: '47 17 * * *'
+    - cron: '30 15 * * *'
   workflow_dispatch:
     inputs:
       dry_run:
-        description: 'Render only (do not publish to Instagram)'
+        description: 'Prepare locally only (do not publish to Instagram)'
+        required: false
+        default: false
+        type: boolean
+      date:
+        description: 'Optional YYYY-MM-DD date folder override (defaults to today IST)'
+        required: false
+        default: ''
+        type: string
+      force:
+        description: 'Re-upload even if Drive file ID was already recorded'
         required: false
         default: false
         type: boolean
       part_id:
-        description: 'Optional Drive part folder ID override'
+        description: 'Optional legacy Drive part folder ID override'
         required: false
         default: ''
         type: string
@@ -89,14 +94,22 @@ jobs:
         run: |
           python -m insta_agent sync-state --account stories --direction pull
 
-      - name: Render next ordered Comic Story part & publish to Katha Noir
+      - name: Upload today's Comic Stories Reel to Katha Noir
         env:
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_DATE: ${{ inputs.date }}
+          INPUT_FORCE: ${{ inputs.force }}
           INPUT_PART_ID: ${{ inputs.part_id }}
         run: |
           ARGS=()
           if [ "$INPUT_DRY_RUN" = "true" ]; then
             ARGS+=(--dry-run)
+          fi
+          if [ -n "$INPUT_DATE" ]; then
+            ARGS+=(--date "$INPUT_DATE")
+          fi
+          if [ "$INPUT_FORCE" = "true" ]; then
+            ARGS+=(--force)
           fi
           if [ -n "$INPUT_PART_ID" ]; then
             ARGS+=(--part-id "$INPUT_PART_ID")

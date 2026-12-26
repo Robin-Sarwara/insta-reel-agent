@@ -337,12 +337,16 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p_story = sub.add_parser(
         "auto-story-publish",
-        help="Pick the next ordered Comic Story part from Drive, render synced motion comic, and publish to Katha Noir IG",
+        help="Upload today's ready Comic Stories/YYYY-MM-DD Reel to Katha Noir IG (or legacy --part-id render)",
     )
-    p_story.add_argument("--part-id", default="", help="Optional Drive part folder ID override")
-    p_story.add_argument("--dry-run", action="store_true", help="Render locally and skip Instagram upload")
-    p_story.add_argument("--no-sync", action="store_true", help="Skip MMS-300M forced alignment subtitle sync")
+    p_story.add_argument("--date", default="", help="Optional YYYY-MM-DD date folder override (defaults to today in TIMEZONE)")
+    p_story.add_argument("--file", default="", help="Optional video filename override inside the date folder")
+    p_story.add_argument("--part-id", default="", help="Optional legacy Drive part folder ID override")
+    p_story.add_argument("--dry-run", action="store_true", help="Download/prepare locally and skip Instagram upload")
+    p_story.add_argument("--no-sync", action="store_true", help="Skip MMS-300M forced alignment subtitle sync (legacy mode)")
     p_story.add_argument("--no-telegram", action="store_true", help="Disable Telegram alerts")
+    p_story.add_argument("--force", action="store_true", help="Allow re-uploading an already recorded Drive file ID")
+    p_story.add_argument("--mock", action="store_true", help="Use offline mock caption fallback if doc missing")
 
     p_hdr = sub.add_parser(
         "auto-drive-reel",
@@ -533,11 +537,31 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     if args.command == "auto-story-publish":
+        stories_db = Database(base_settings.destination_db_path("stories"))
+        if not str(args.part_id or "").strip():
+            from insta_agent.katha_noir_drive import run_katha_noir_drive_publish
+
+            res = run_katha_noir_drive_publish(
+                base_settings,
+                stories_db,
+                date_str=str(args.date or "").strip(),
+                file_name_override=str(args.file or "").strip(),
+                dry_run=bool(args.dry_run),
+                is_trial=False,
+                mock=bool(args.mock),
+                notify_telegram=not bool(args.no_telegram),
+                force=bool(args.force),
+            )
+            console.print(res)
+            status = str(res.get("status") or "")
+            if status in {"PUBLISHED", "DRY_RUN", "ALREADY_PUBLISHED", "NO_DATE_FOLDER"}:
+                return 0
+            return 1
+
         import shutil
         from datetime import datetime, timezone
         from insta_agent.comic_story import render_comic_story_part
 
-        stories_db = Database(base_settings.destination_db_path("stories"))
         item = choose_next_comic_story_item(
             base_settings,
             stories_db,
