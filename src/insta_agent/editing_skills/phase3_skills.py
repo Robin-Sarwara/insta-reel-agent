@@ -498,7 +498,7 @@ def run_light_simulation_halation_leaks(
     target_dur = max(4.0, min(src_dur, float(plan.target_duration_sec or 8.0)))
     hal_str = max(0.15, min(1.0, float(params.get("halation_strength", 0.55))))
     leak_str = max(0.08, min(0.75, float(params.get("leak_strength", 0.34))))
-    grain_pct = max(1.0, min(12.0, float(params.get("grain_pct", 4.5))))
+    grain_pct = max(1.0, min(12.0, float(params.get("grain_pct", 2.2))))
     grain_std = (grain_pct / 100.0) * 1.1
 
     # Precompute quarter-res grid for silky fast moving light leaks

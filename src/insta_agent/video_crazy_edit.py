@@ -85,6 +85,106 @@ class CrazyVideoCut:
     speed_profile: str
     transition_in: str
     reason: str = ""
+    rotation_cw_deg: int = 0
+
+
+def _rotate_frame_cw(frame: np.ndarray, deg_cw: int) -> np.ndarray:
+    """Rotate a BGR frame clockwise by 0, 90, 180, or 270 degrees."""
+    deg = int(deg_cw) % 360
+    if deg == 90:
+        return cv2.rotate(frame, cv2.ROTATE_90_CLOCKWISE)
+    if deg == 180:
+        return cv2.rotate(frame, cv2.ROTATE_180)
+    if deg == 270:
+        return cv2.rotate(frame, cv2.ROTATE_90_COUNTERCLOCKWISE)
+    return frame
+
+
+def detect_baked_rotation_degrees(
+    settings: Settings,
+    video_path: Path,
+    *,
+    mock: bool = False,
+) -> tuple[int, float, str]:
+    """Detect baked-in sideways/upside-down rotation (0/90/180/270 CW needed to make video upright).
+
+    Only returns a non-zero rotation when Gemini Vision confidence >= 0.85 so upright
+    clips are never accidentally rotated.
+    """
+    if mock or not settings.has_gemini:
+        return 0, 1.0, "mock_or_offline"
+
+    cap = cv2.VideoCapture(str(video_path))
+    if not cap.isOpened():
+        return 0, 0.0, "cannot_open"
+    total_f = max(1, int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 1))
+    candidates: list[tuple[float, bytes]] = []
+    for frac in (0.15, 0.35, 0.55, 0.72, 0.88):
+        cap.set(cv2.CAP_PROP_POS_FRAMES, int(total_f * frac))
+        ok, fr = cap.read()
+        if not ok or fr is None:
+            continue
+        luma = float(np.mean(cv2.cvtColor(fr, cv2.COLOR_BGR2GRAY)))
+        if luma < 8.0:
+            continue
+        h, w = fr.shape[:2]
+        scale = min(1.0, 384.0 / float(max(h, w, 1)))
+        if scale < 1.0:
+            fr = cv2.resize(fr, (max(1, int(w * scale)), max(1, int(h * scale))), interpolation=cv2.INTER_AREA)
+        ok_enc, buf = cv2.imencode(".jpg", fr, [cv2.IMWRITE_JPEG_QUALITY, 80])
+        if ok_enc:
+            candidates.append((luma, bytes(buf.tobytes())))
+    cap.release()
+    if not candidates:
+        return 0, 0.0, "no_bright_frames"
+    candidates.sort(key=lambda x: -x[0])
+    jpegs = [jb for _l, jb in candidates[:3]]
+
+    from typing import Literal as _Lit
+    from google import genai
+    from google.genai import types as gtypes
+    from pydantic import BaseModel
+
+    class _RotationCheck(BaseModel):
+        rotation_cw_needed: _Lit["0", "90", "180", "270"]
+        confidence: float
+        reason: str
+
+    prompt = (
+        "Determine whether these video frames are already upright (0) or recorded sideways/upside-down. "
+        "Return the clockwise rotation in degrees needed so vehicles/people/ground/horizon/text are right-side-up "
+        "(0, 90, 180, or 270). "
+        "Example: if the sky/top of the bike is on the LEFT edge and wheels/ground are on the RIGHT edge, "
+        "return 90 (rotate 90 degrees clockwise). "
+        "If the top is on the RIGHT edge and wheels/ground are on the LEFT edge, "
+        "return 270 (rotate 90 degrees counter-clockwise). "
+        "Return 0 unless confidence >= 0.85."
+    )
+    parts: list[Any] = [gtypes.Part.from_bytes(data=jb, mime_type="image/jpeg") for jb in jpegs]
+    parts.append(prompt)
+    client = genai.Client(api_key=settings.gemini_api_key)
+    for model_name in dict.fromkeys([settings.gemini_utility_model, "gemini-2.5-flash", settings.gemini_text_model]):
+        if not model_name:
+            continue
+        try:
+            res = client.models.generate_content(
+                model=model_name,
+                contents=parts,
+                config=gtypes.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    response_schema=_RotationCheck,
+                    temperature=0.0,
+                ),
+            )
+            parsed = _RotationCheck.model_validate_json(res.text)
+            deg = int(parsed.rotation_cw_needed)
+            conf = float(parsed.confidence)
+            if deg in {90, 180, 270} and conf >= 0.85:
+                return deg, conf, parsed.reason.strip()
+            return 0, conf, parsed.reason.strip()
+        except Exception as exc:
+            logger.warning("Baked rotation check failed on %s for %s: %s", model_name, video_path.name, exc)
+    return 0, 0.0, "vision_error"
 
 
 # ---------------------------------------------------------------------------
@@ -571,7 +671,8 @@ def _sample_cut_frames(cut: CrazyVideoCut, n_out: int) -> list[np.ndarray]:
         p = max(0.0, min(1.0, p))
         src_i = int(round(p * max_i))
         if src_i not in adapted_cache:
-            adapted_cache[src_i] = _frame_to_9x16_smart(raw_pool[src_i])
+            fr_raw = _rotate_frame_cw(raw_pool[src_i], cut.rotation_cw_deg)
+            adapted_cache[src_i] = _frame_to_9x16_smart(fr_raw)
         out.append(adapted_cache[src_i])
     return out
 
@@ -748,6 +849,16 @@ def render_crazy_video_montage(
         beat_times=beats,
     )
 
+    # 2b) Auto-detect & correct baked-in sideways/upside-down phone clips before rendering
+    rot_by_path: dict[str, int] = {}
+    for vp in valid_videos:
+        deg, conf, r_why = detect_baked_rotation_degrees(settings, vp, mock=mock)
+        rot_by_path[str(vp)] = deg
+        if deg:
+            logger.info("Auto-rotating sideways clip %s by %d° CW (conf=%.2f: %s)", vp.name, deg, conf, r_why)
+    for cut in cuts:
+        cut.rotation_cw_deg = rot_by_path.get(cut.source_video, 0)
+
     # 3) Mix sub-bass drop thump + whip-pan whoosh SFX cleanly onto sliced audio
     whip_times = [c.reel_start_sec for c in cuts if c.transition_in in {"whip_left", "whip_right"}]
     sfx_wav = work_dir / "_crazy_sfx_mix.wav"
@@ -914,6 +1025,7 @@ def render_crazy_video_montage(
         "sources_used": sources_used,
         "scenes_count": len(cuts),
         "mean_interframe_motion": mean_motion,
+        "rotations_applied": {Path(k).name: v for k, v in rot_by_path.items()},
         "cut_out_notes": removed_notes,
         "cuts": [asdict(c) for c in cuts],
     }
@@ -930,6 +1042,7 @@ def render_crazy_video_montage(
         "bpm": report_data["bpm"],
         "size_mb": round(output_mp4.stat().st_size / (1024 * 1024), 2),
         "sources_used": sources_used,
+        "rotations_applied": report_data["rotations_applied"],
         "cut_out_notes": removed_notes,
         "cuts": report_data["cuts"],
         "mean_interframe_motion": mean_motion,

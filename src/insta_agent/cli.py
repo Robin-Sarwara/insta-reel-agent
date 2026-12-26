@@ -507,9 +507,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         if job is None:
             console.print(f"[bold red]No ready Drive subject folders found for '{dest}'.[/bold red]")
             return 1
+        effective_style = str(args.style or "").strip() or "auto_best"
         console.print(
             f"[bold cyan]Auto-selected for {dest.upper()}:[/bold cyan] "
-            f"{job.category_name} / {job.folder_name} · style=[bold]{job.viral_style}[/bold]"
+            f"{job.category_name} / {job.folder_name} · style=[bold]{effective_style}[/bold]"
         )
         run_cfg = base_settings.model_copy(
             update={"telegram_bot_token": "", "telegram_chat_id": ""}
@@ -522,7 +523,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             source_mode="drive",
             drive_category=job.category_name,
             drive_folder_id=job.folder_id,
-            viral_style=job.viral_style,  # type: ignore[arg-type]
+            viral_style=effective_style,  # type: ignore[arg-type]
             destination=("telegram" if args.dry_run else dest),  # type: ignore[arg-type]
             interactive_telegram=False,
             mock=bool(args.mock),

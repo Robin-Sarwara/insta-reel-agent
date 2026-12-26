@@ -1,8 +1,8 @@
 name: Apex Editss Auto Reels (2x Daily, 12h Gap)
 
-# Publishes 2 crazy beat-synced 60fps Reels per day to `apex.editss3151`,
-# rotating Drive categories (Cars, Bikes only)
-# and non-repeating crazy VFX edit styles every single run.
+# Publishes 2 beat-synced Reels per day to `apex.editss3151`,
+# rotating Drive categories (Cars, Bikes only) using the Smart Vision Auto-Router
+# + Local Vector Skill & Recipe Index + 87-skill finishing chain every run.
 #
 # Exact IST schedule (12-hour gap, off the top of the hour, zero overlap with `hi`):
 #   - 04:17 UTC -> 09:47 IST (Morning crazy edit)

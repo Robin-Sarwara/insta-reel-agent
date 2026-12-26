@@ -112,3 +112,88 @@ def test_smart_vision_routing_conflict_free_slots_and_cutout_guard(tmp_path: Pat
     assert dec2.base_style != dec1.base_style or dec2.hero_skill != dec1.hero_skill
     assert dec2.hero_skill != dec1.hero_skill
     assert dec2.skill_plan.steps[-1].skill_slug == "final-polish-qc-pass"
+
+
+def test_rotate_frame_cw_and_confidence_guard(tmp_path: Path) -> None:
+    import cv2
+    import numpy as np
+    from insta_agent.video_crazy_edit import _rotate_frame_cw, detect_baked_rotation_degrees
+
+    img = np.zeros((10, 20, 3), dtype=np.uint8)
+    img[0, 0] = (0, 0, 255)  # top-left red marker
+
+    assert _rotate_frame_cw(img, 0).shape == (10, 20, 3)
+    r90 = _rotate_frame_cw(img, 90)
+    assert r90.shape == (20, 10, 3) and tuple(r90[0, -1]) == (0, 0, 255)
+    r180 = _rotate_frame_cw(img, 180)
+    assert r180.shape == (10, 20, 3) and tuple(r180[-1, -1]) == (0, 0, 255)
+    r270 = _rotate_frame_cw(img, 270)
+    assert r270.shape == (20, 10, 3) and tuple(r270[-1, 0]) == (0, 0, 255)
+
+    # Low confidence must return 0 (never rotate upright clips)
+    vp = tmp_path / "bright.mp4"
+    writer = cv2.VideoWriter(str(vp), cv2.VideoWriter_fourcc(*"mp4v"), 10.0, (64, 64))
+    for _ in range(12):
+        writer.write(np.full((64, 64, 3), 140, dtype=np.uint8))
+    writer.release()
+
+    s_live = Settings(gemini_api_key="fake-key", data_dir=tmp_path)
+
+    class _FakeResp:
+        def __init__(self, text: str) -> None:
+            self.text = text
+
+    class _FakeModels:
+        def __init__(self, payload: str) -> None:
+            self._payload = payload
+
+        def generate_content(self, **_kw):
+            return _FakeResp(self._payload)
+
+    class _FakeClient:
+        def __init__(self, payload: str) -> None:
+            self.models = _FakeModels(payload)
+
+    with patch("google.genai.Client", return_value=_FakeClient('{"rotation_cw_needed": "90", "confidence": 0.70, "reason": "unsure"}')):
+        deg_low, _c, _r = detect_baked_rotation_degrees(s_live, vp, mock=False)
+        assert deg_low == 0
+
+    with patch("google.genai.Client", return_value=_FakeClient('{"rotation_cw_needed": "90", "confidence": 0.94, "reason": "sideways"}')):
+        deg_hi, _c2, _r2 = detect_baked_rotation_degrees(s_live, vp, mock=False)
+        assert deg_hi == 90
+
+
+def test_final_polish_qc_pass_bitrate_cap_stays_compact(tmp_path: Path) -> None:
+    import subprocess
+    from insta_agent.config import resolve_ffmpeg_exe
+    from insta_agent.editing_skills.planner import EditingSkillPlan
+    from insta_agent.editing_skills.skills_impl import run_final_polish_qc_pass
+
+    s = Settings(data_dir=tmp_path)
+    ff = resolve_ffmpeg_exe(s)
+    src = tmp_path / "noisy.mp4"
+    out = tmp_path / "polished.mp4"
+    # High-entropy noise clip to stress bitrate cap
+    subprocess.run(
+        [
+            ff, "-y", "-loglevel", "error",
+            "-f", "lavfi", "-i", "testsrc2=size=1080x1920:rate=30:duration=4",
+            "-f", "lavfi", "-i", "sine=frequency=220:duration=4",
+            "-vf", "noise=alls=35:allf=t",
+            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "16",
+            "-c:a", "aac", "-shortest", str(src),
+        ],
+        check=True,
+    )
+    meta = run_final_polish_qc_pass(
+        settings=s,
+        ffmpeg_exe=ff,
+        input_video=src,
+        output_video=out,
+        work_dir=tmp_path / "_w",
+        plan=EditingSkillPlan(goal="cap test", target_duration_sec=4.0),
+        params={},
+        output_dir=tmp_path / "_out",
+    )
+    assert out.exists()
+    assert meta["size_mb"] < 25.0
