@@ -12,10 +12,23 @@ from insta_agent.editing_skills.planner import (
     plan_edit_with_gemini,
 )
 from insta_agent.editing_skills.registry import SkillRegistry, SkillSpec
+from insta_agent.editing_skills.smart_vision import (
+    MediaVisionProfile,
+    SmartVisionDecision,
+    analyze_media_with_vision,
+    apply_smart_vision_finishing_chain,
+    render_smart_vision_edit,
+    route_smart_vision_edit,
+)
 from insta_agent.editing_skills.validator import (
     ValidationCheck,
     ValidationReport,
     validate_edit_output,
+)
+from insta_agent.editing_skills.vector_index import (
+    EditRecipe,
+    LocalVectorIndex,
+    SKILL_SLOT_CATALOG,
 )
 
 __all__ = [
@@ -31,4 +44,13 @@ __all__ = [
     "ExecutionResult",
     "build_video_from_images",
     "execute_skill_plan",
+    "EditRecipe",
+    "LocalVectorIndex",
+    "SKILL_SLOT_CATALOG",
+    "MediaVisionProfile",
+    "SmartVisionDecision",
+    "analyze_media_with_vision",
+    "route_smart_vision_edit",
+    "apply_smart_vision_finishing_chain",
+    "render_smart_vision_edit",
 ]

@@ -3395,31 +3395,40 @@ def run_editor_pipeline(
                 if selected_viral_style is None and any(k in custom_low for k in ("viral", "crazy", "bass", "phonk", "cutout", "split")):
                     selected_viral_style = "viral_mashup"
 
-        # Resolve `auto_best` via AI Vision before choosing music pool & rendering!
+        # Resolve `auto_best` via Smart Vision Auto-Router (Vector Index + 87 Skills + Vision)!
         auto_style_reason = ""
         auto_style_grade: str | None = None
         auto_style_flutter: str | None = None
         requested_style_label: str = str(selected_viral_style or "")
+        sv_decision = None
         if selected_viral_style == "auto_best":
+            from insta_agent.editing_skills.smart_vision import route_smart_vision_edit
+
             recent_ed_styles = db.get_recent_edit_styles(limit=6)
-            decision = select_best_viral_style_ai(
+            img_only = [p for k, p in media_files if k != "video"]
+            vid_only = [p for k, p in media_files if k == "video"]
+            sv_decision = route_smart_vision_edit(
                 settings,
-                image_paths=[p for _, p in media_files],
+                image_paths=img_only,
+                video_paths=vid_only,
                 category_name=active_drive_category,
                 subject_name=active_drive_folder_name,
                 user_instructions=f"{brief.raw_transcript} {brief.normalized_instructions}".strip(),
                 recent_styles=recent_ed_styles,
-                is_ground_vehicle=active_is_ground_vehicle,
                 mock=mock,
             )
-            selected_viral_style = decision.selected_style
-            auto_style_reason = decision.reason
-            auto_style_grade = decision.recommended_grade
-            auto_style_flutter = decision.recommended_flutter
+            selected_viral_style = sv_decision.base_style  # type: ignore[assignment]
+            auto_style_reason = sv_decision.reason
+            auto_style_grade = sv_decision.grade_mode
+            auto_style_flutter = sv_decision.flutter_intensity
             if settings.has_telegram and not mock:
+                chain_txt = " -> ".join(s.skill_slug for s in sv_decision.skill_plan.steps)
+                top_rec = sv_decision.matched_recipes[0][0] if sv_decision.matched_recipes else selected_viral_style
                 send_telegram_message(
                     settings,
-                    f"🤖 Auto-Best AI selected: **{selected_viral_style}**\n• Reason: {auto_style_reason}",
+                    f"🧠 **Smart Vision Plan** ({sv_decision.profile.subject_type} · {sv_decision.profile.energy_level})\n"
+                    f"• Recipe: `{top_rec}` → **{sv_decision.base_engine} [{selected_viral_style}]**\n"
+                    f"• Skills: `{chain_txt}`",
                 )
 
         if selected_viral_style is not None:
@@ -3671,6 +3680,25 @@ def run_editor_pipeline(
                         bass_flutter=(selected_viral_style not in {"soft_cinema_slowmo", "part_flash_glow", "lyrical_car_edit", "portal_slide_reveal"}),
                         song_title=viral_music_title,
                     )
+                # Apply Smart Vision 2-3 skill finishing chain + #126 QC pass when `auto_best` ran live
+                if sv_decision is not None and not mock and settings.has_gemini and out_video.exists() and out_video.stat().st_size > 10_000:
+                    from insta_agent.editing_skills.smart_vision import apply_smart_vision_finishing_chain
+
+                    try:
+                        sv_exec = apply_smart_vision_finishing_chain(
+                            settings,
+                            base_video=out_video,
+                            decision=sv_decision,
+                            output_dir=edit_dir / "_smart_vision_finish",
+                        )
+                        if sv_exec.passed and sv_exec.output_mp4.exists():
+                            shutil.copy2(sv_exec.output_mp4, out_video)
+                        v_res["smart_vision_finishing_passed"] = sv_exec.passed
+                        v_res["smart_vision_skills"] = [s.skill_slug for s in sv_decision.skill_plan.steps]
+                    except Exception as sv_exc:
+                        logger.warning("Smart Vision finishing chain skipped (%s); keeping base render.", sv_exc)
+                        v_res["smart_vision_finishing_passed"] = False
+
                 shutil.rmtree(tmp_dir, ignore_errors=True)
                 mp4_info = verify_mp4(out_video, settings)
                 v_res["mp4_info"] = mp4_info
@@ -3686,11 +3714,14 @@ def run_editor_pipeline(
                 v_res["destination"] = chosen_dest
                 if active_drive_folder_id:
                     try:
+                        hist_style = str(v_res.get("style") or selected_viral_style)
+                        if sv_decision is not None and sv_decision.hero_skill and "+" not in hist_style and settings.has_gemini:
+                            hist_style = f"{hist_style}+{sv_decision.hero_skill}"
                         db.record_drive_edit(
                             folder_id=active_drive_folder_id,
                             folder_name=active_drive_folder_name,
                             category_name=active_drive_category,
-                            edit_style=str(v_res.get("style") or selected_viral_style),
+                            edit_style=hist_style,
                             destination=chosen_dest,
                             music_title=viral_music_title,
                             video_path=str(out_video),
