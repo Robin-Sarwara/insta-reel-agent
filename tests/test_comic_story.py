@@ -92,13 +92,15 @@ def test_comic_stories_hidden_from_edit_and_present_in_reel_type_menu(tmp_path: 
         DriveItem(id="c2", name="Superheroes", is_folder=True),
         DriveItem(id="c3", name="Comic Stories", is_folder=True),
         DriveItem(id="c4", name="Ready to Delete", is_folder=True),
+        DriveItem(id="c5", name="Bikes", is_folder=True),
     ]
     with patch("insta_agent.drive_queue.list_drive_children", return_value=fake_root):
         edit_cats = [c.name for c in list_drive_categories(s)]
         all_cats = [c.name for c in list_drive_categories(s, include_stories=True)]
     assert "Comic Stories" not in edit_cats
+    assert "Superheroes" not in edit_cats
     assert "Ready to Delete" not in edit_cats
-    assert "Cars" in edit_cats and "Superheroes" in edit_cats
+    assert "Cars" in edit_cats and "Bikes" in edit_cats
     assert "Comic Stories" in all_cats
 
 

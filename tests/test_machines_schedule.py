@@ -26,7 +26,7 @@ def _sub(sid: str, name: str) -> DriveItem:
     return DriveItem(id=sid, name=name, is_folder=True)
 
 
-def test_allowed_categories_filters_machines_and_heroes() -> None:
+def test_allowed_categories_filters_machines_only_cars_and_bikes() -> None:
     cats = [
         _cat("1", "Cars"),
         _cat("2", "Bikes"),
@@ -40,9 +40,6 @@ def test_allowed_categories_filters_machines_and_heroes() -> None:
     ]
     mach = [c.name for c in allowed_categories_for_destination(cats, "machines")]
     assert mach == ["Cars", "Bikes"]
-
-    heroes = [c.name for c in allowed_categories_for_destination(cats, "heroes")]
-    assert heroes == ["Superheroes"]
 
 
 def test_pick_crazy_edit_style_never_repeats_recent_and_skips_calm() -> None:

@@ -30,12 +30,11 @@ DRIVE_ROOT_FOLDER_ID = "170B7SvELQWyOPqIO0Wwqc3ZNbxfRbj6S"
 HINDIQUOTES_ROOT_ID = "1EzRq8DWIMoSZ0eNSOyTaE9DUqd4e2I0a"
 ARCHIVE_FOLDER_KEYWORDS = ("archive", "landscape archive", "ready to delete", "to delete", "trash")
 COMIC_STORY_KEYWORDS = ("comic stories", "comic story", "stories")
-NON_EDIT_CATEGORY_KEYWORDS = ("hindiquotes", "realsarcastic", "real stories")
+NON_EDIT_CATEGORY_KEYWORDS = ("hindiquotes", "realsarcastic", "real stories", "superheroes", "superhero")
 
 # (display_name, known_folder_id, is_ground_vehicle)
 KNOWN_DRIVE_CATEGORIES: tuple[tuple[str, str, bool], ...] = (
     ("Cars", "1iYQS2JUeesKo1U_ahRD15cQ3gOeBwlwu", True),
-    ("Superheroes", "1yoF-X0WswTuC9eJbYRFKkr6JR6SvGifl", False),
     ("Bikes", "10oNQs3qblXKd3cIarGE6NKqEZv35Pj4L", True),
     ("Luxury SUVs", "1Zk5MbhBcyxsPTPshhlB2HIlFvpPRNIsj", True),
     ("Trucks", "1t8mG-M0ynqFMuHcogItI7aKYtJo7Q-9c", True),
@@ -381,10 +380,6 @@ MACHINES_CATEGORY_WEIGHTS: dict[str, float] = {
     "bikes": 2.0,
 }
 
-HEROES_CATEGORY_WEIGHTS: dict[str, float] = {
-    "superheroes": 1.0,
-}
-
 CRAZY_GROUND_STYLES: tuple[str, ...] = (
     "part_flash_glow",
     "portal_slide_reveal",
@@ -419,10 +414,10 @@ class AutoDriveJob:
 
 def allowed_categories_for_destination(
     categories: Sequence[DriveItem],
-    account_dest: Literal["machines", "heroes"],
+    account_dest: Literal["machines"] = "machines",
 ) -> list[DriveItem]:
-    """Filter Drive categories strictly to the target Instagram account's niche."""
-    weights = MACHINES_CATEGORY_WEIGHTS if account_dest == "machines" else HEROES_CATEGORY_WEIGHTS
+    """Filter Drive categories strictly to the target Instagram account's niche (Cars & Bikes only)."""
+    _ = account_dest
     excluded_machine_tokens = ("hero", "suv", "truck", "jet", "yacht", "plane")
     out: list[DriveItem] = []
     for cat in categories:
@@ -433,13 +428,10 @@ def allowed_categories_for_destination(
             continue
         if any(k in low for k in NON_EDIT_CATEGORY_KEYWORDS):
             continue
-        if account_dest == "machines" and any(tok in low for tok in excluded_machine_tokens):
+        if any(tok in low for tok in excluded_machine_tokens):
             continue
-        if low in weights or (
-            account_dest == "machines"
-            and any(tok in low for tok in ("car", "bike", "supercar", "superbike"))
-        ) or (
-            account_dest == "heroes" and "hero" in low
+        if low in MACHINES_CATEGORY_WEIGHTS or any(
+            tok in low for tok in ("car", "bike", "supercar", "superbike")
         ):
             out.append(cat)
     return out
@@ -467,7 +459,7 @@ def choose_next_auto_drive_job(
     settings: Settings,
     db: object,
     *,
-    account_dest: Literal["machines", "heroes"] = "machines",
+    account_dest: Literal["machines"] = "machines",
     category_override: str = "",
     folder_id_override: str = "",
     style_override: str = "",
@@ -488,7 +480,7 @@ def choose_next_auto_drive_job(
     if not cats:
         return None
 
-    weights_map = MACHINES_CATEGORY_WEIGHTS if account_dest == "machines" else HEROES_CATEGORY_WEIGHTS
+    weights_map = MACHINES_CATEGORY_WEIGHTS
 
     if category_override.strip():
         low_ov = category_override.strip().lower()

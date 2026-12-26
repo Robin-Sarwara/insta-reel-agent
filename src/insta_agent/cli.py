@@ -240,7 +240,7 @@ def _build_parser() -> argparse.ArgumentParser:
     _add_telegram_pick_args(p_slot)
 
     p_sync = sub.add_parser("sync-state", help="Pull or push account SQLite state DB with Cloudflare R2")
-    p_sync.add_argument("--account", choices=["en", "hi", "machines", "heroes", "stories"], default="hi")
+    p_sync.add_argument("--account", choices=["en", "hi", "machines", "stories"], default="hi")
     p_sync.add_argument("--direction", choices=["pull", "push"], required=True)
 
     p_tg = sub.add_parser("test-telegram", help="Send a test Telegram alert using configured BotFather credentials")
@@ -300,9 +300,9 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Render directly with the 60fps Viral VFX Engine (or auto_best to let AI pick the best style!)",
     )
     p_edit.add_argument("--source", choices=["auto", "drive", "manual"], default="auto", help="Media source: Google Drive Queue, manual upload, or ask via Telegram")
-    p_edit.add_argument("--drive-category", default="", help="Drive category folder name (e.g. Cars, Superheroes, Bikes)")
+    p_edit.add_argument("--drive-category", default="", help="Drive category folder name (e.g. Cars, Bikes)")
     p_edit.add_argument("--drive-folder", default="", help="Drive subject subfolder ID to render directly")
-    p_edit.add_argument("--destination", choices=["auto", "telegram", "heroes", "machines", "quotes"], default="auto", help="Destination for finished edit")
+    p_edit.add_argument("--destination", choices=["auto", "telegram", "machines", "quotes"], default="auto", help="Destination for finished edit")
     p_edit.add_argument("--engine", choices=["auto", "ffmpeg", "invideo"], default=None, help="Editor backend engine (defaults to EDITOR_ENGINE / invideo with automatic ffmpeg fallback)")
     p_edit.add_argument("--target-duration", type=float, default=20.0, help="Target Reel length in seconds for invideo mode")
     p_edit.add_argument("--title", default="", help="Project title for invideo mode")
@@ -325,9 +325,9 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p_auto = sub.add_parser(
         "auto-edit-publish",
-        help="Autonomously pick an unedited Drive folder + non-repeating crazy edit style and publish to Machines/Heroes IG",
+        help="Autonomously pick an unedited Drive folder (Cars/Bikes) + non-repeating crazy edit style and publish to Machines (Apex Editss) IG",
     )
-    p_auto.add_argument("--account", choices=["machines", "heroes"], default="machines")
+    p_auto.add_argument("--account", choices=["machines"], default="machines")
     p_auto.add_argument("--category", default="", help="Optional Drive category override (e.g. Cars, Bikes)")
     p_auto.add_argument("--folder-id", default="", help="Optional Drive subject subfolder ID override")
     p_auto.add_argument("--style", default="", help="Optional viral edit style override")
@@ -477,7 +477,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "sync-state":
         storage = R2Storage(base_settings)
         acct = str(args.account)
-        if acct in {"machines", "heroes", "stories"}:
+        if acct in {"machines", "stories"}:
             local_db = base_settings.destination_db_path(acct)  # type: ignore[arg-type]
         else:
             local_db = base_settings.for_account(acct).db_path  # type: ignore[arg-type]

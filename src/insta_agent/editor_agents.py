@@ -3132,7 +3132,7 @@ def run_editor_pipeline(
     drive_category: str = "",
     drive_folder_id: str = "",
     drive_folder_name: str = "",
-    destination: Literal["auto", "telegram", "heroes", "machines", "quotes"] = "auto",
+    destination: Literal["auto", "telegram", "machines", "quotes"] = "auto",
     interactive_telegram: bool | None = None,
     intake_timeout_sec: int = 600,
     mock: bool = False,
@@ -3562,19 +3562,17 @@ def run_editor_pipeline(
             v_dur = max(10.0, min(26.0, v_dur if v_dur > 0 else 16.5))
 
             # Q5: Ask Destination (Telegram Chat Only vs Instagram Account)
-            chosen_dest: Literal["telegram", "heroes", "machines", "quotes"] = (
+            chosen_dest: Literal["telegram", "machines", "quotes"] = (
                 "telegram" if destination == "auto" else destination
             )
             if destination == "auto" and is_interactive:
-                h_lbl = "🦸 Upload to Heroes IG" + ("" if settings.has_heroes_meta else " (not connected)")
-                m_lbl = "🏎️ Upload to Machines IG" + ("" if settings.has_machines_meta else " (not connected)")
+                m_lbl = "🏎️ Upload to Apex Editss IG" + ("" if settings.has_machines_meta else " (not connected)")
                 q_lbl = "📤 Upload to Quotes IG" + ("" if settings.has_meta else " (not connected)")
-                dest_keys: list[Literal["telegram", "heroes", "machines", "quotes"]] = [
-                    "telegram", "heroes", "machines", "quotes",
+                dest_keys: list[Literal["telegram", "machines", "quotes"]] = [
+                    "telegram", "machines", "quotes",
                 ]
                 dest_opts = [
                     "💬 Send in Telegram Chat Only",
-                    h_lbl,
                     m_lbl,
                     q_lbl,
                 ]
@@ -3704,10 +3702,10 @@ def run_editor_pipeline(
 
                 # Optionally hand off to Instagram upload pipeline if destination IG account is connected!
                 ig_uploaded = False
-                if chosen_dest in {"heroes", "machines", "quotes"} and not mock:
+                if chosen_dest in {"machines", "quotes"} and not mock:
                     target_cfg = (
                         settings.for_edit_destination(chosen_dest)
-                        if chosen_dest in {"heroes", "machines"}
+                        if chosen_dest == "machines"
                         else settings
                     )
                     if target_cfg.has_meta and target_cfg.has_r2:
