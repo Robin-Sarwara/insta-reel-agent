@@ -379,10 +379,6 @@ def download_drive_folder_media(
 MACHINES_CATEGORY_WEIGHTS: dict[str, float] = {
     "cars": 3.0,
     "bikes": 2.0,
-    "luxury suvs": 1.5,
-    "trucks": 1.5,
-    "fighter jets": 1.5,
-    "yachts": 1.0,
 }
 
 HEROES_CATEGORY_WEIGHTS: dict[str, float] = {
@@ -427,6 +423,7 @@ def allowed_categories_for_destination(
 ) -> list[DriveItem]:
     """Filter Drive categories strictly to the target Instagram account's niche."""
     weights = MACHINES_CATEGORY_WEIGHTS if account_dest == "machines" else HEROES_CATEGORY_WEIGHTS
+    excluded_machine_tokens = ("hero", "suv", "truck", "jet", "yacht", "plane")
     out: list[DriveItem] = []
     for cat in categories:
         low = cat.name.strip().lower()
@@ -434,11 +431,13 @@ def allowed_categories_for_destination(
             continue
         if any(k in low for k in COMIC_STORY_KEYWORDS):
             continue
-        if account_dest == "machines" and "hero" in low:
+        if any(k in low for k in NON_EDIT_CATEGORY_KEYWORDS):
+            continue
+        if account_dest == "machines" and any(tok in low for tok in excluded_machine_tokens):
             continue
         if low in weights or (
             account_dest == "machines"
-            and any(tok in low for tok in ("car", "bike", "suv", "truck", "jet", "yacht", "supercar"))
+            and any(tok in low for tok in ("car", "bike", "supercar", "superbike"))
         ) or (
             account_dest == "heroes" and "hero" in low
         ):

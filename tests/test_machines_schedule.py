@@ -39,7 +39,7 @@ def test_allowed_categories_filters_machines_and_heroes() -> None:
         _cat("9", "Ready to Delete"),
     ]
     mach = [c.name for c in allowed_categories_for_destination(cats, "machines")]
-    assert mach == ["Cars", "Bikes", "Luxury SUVs", "Trucks", "Fighter Jets", "Yachts"]
+    assert mach == ["Cars", "Bikes"]
 
     heroes = [c.name for c in allowed_categories_for_destination(cats, "heroes")]
     assert heroes == ["Superheroes"]

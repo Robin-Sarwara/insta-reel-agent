@@ -1,7 +1,7 @@
 name: Apex Editss Auto Reels (2x Daily, 12h Gap)
 
 # Publishes 2 crazy beat-synced 60fps Reels per day to `apex.editss3151`,
-# rotating Drive categories (Cars, Bikes, Luxury SUVs, Trucks, Fighter Jets, Yachts)
+# rotating Drive categories (Cars, Bikes only)
 # and non-repeating crazy VFX edit styles every single run.
 #
 # Exact IST schedule (12-hour gap, off the top of the hour, zero overlap with `hi`):
@@ -19,7 +19,7 @@ on:
         default: false
         type: boolean
       category:
-        description: 'Optional Drive category override (Cars, Bikes, Luxury SUVs, Trucks, Fighter Jets, Yachts)'
+        description: 'Optional Drive category override (Cars, Bikes)'
         required: false
         default: ''
         type: string
