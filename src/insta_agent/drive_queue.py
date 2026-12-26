@@ -27,8 +27,10 @@ from insta_agent.config import Settings
 logger = logging.getLogger(__name__)
 
 DRIVE_ROOT_FOLDER_ID = "170B7SvELQWyOPqIO0Wwqc3ZNbxfRbj6S"
+HINDIQUOTES_ROOT_ID = "1EzRq8DWIMoSZ0eNSOyTaE9DUqd4e2I0a"
 ARCHIVE_FOLDER_KEYWORDS = ("archive", "landscape archive", "ready to delete", "to delete", "trash")
 COMIC_STORY_KEYWORDS = ("comic stories", "comic story", "stories")
+NON_EDIT_CATEGORY_KEYWORDS = ("hindiquotes", "realsarcastic", "real stories")
 
 # (display_name, known_folder_id, is_ground_vehicle)
 KNOWN_DRIVE_CATEGORIES: tuple[tuple[str, str, bool], ...] = (
@@ -226,7 +228,13 @@ def list_drive_categories(
             for c in children
             if c.is_folder
             and not any(k in c.name.lower() for k in ARCHIVE_FOLDER_KEYWORDS)
-            and (include_stories or not any(k in c.name.lower() for k in COMIC_STORY_KEYWORDS))
+            and (
+                include_stories
+                or (
+                    not any(k in c.name.lower() for k in COMIC_STORY_KEYWORDS)
+                    and not any(k in c.name.lower() for k in NON_EDIT_CATEGORY_KEYWORDS)
+                )
+            )
         ]
         if folders:
             return sorted(folders, key=lambda x: x.name.lower())
@@ -673,3 +681,263 @@ def choose_next_comic_story_item(
     if standalones:
         return standalones[0]
     return None
+
+
+# --- Autonomous Daily `hindiquotes` / RealSarcastic Drive Reel Queue ---
+
+
+@dataclass(frozen=True)
+class DailyDriveReelItem:
+    date_str: str
+    date_folder_id: str
+    slot_index: int
+    total_in_folder: int
+    file_id: str
+    file_name: str
+    captions_doc_id: str = ""
+    captions_doc_mime: str = ""
+    voiceover_file_id: str = ""
+    voiceover_file_name: str = ""
+
+
+def _extract_reel_sort_key(name: str) -> tuple[int, str]:
+    m = re.search(r"reel[-_\s]*(\d+)", name or "", flags=re.IGNORECASE)
+    if m:
+        return (int(m.group(1)), (name or "").lower())
+    m2 = re.search(r"(\d+)", name or "")
+    return (int(m2.group(1)) if m2 else 999, (name or "").lower())
+
+
+def find_hindiquotes_root_id(settings: Settings) -> str:
+    """Locate the `hindiquotes` / `RealSarcastic` folder ID under `AI Reel Agent Content`."""
+    try:
+        for c in list_drive_children(settings, settings.drive_root_folder_id.strip() or DRIVE_ROOT_FOLDER_ID):
+            low = c.name.strip().lower()
+            if c.is_folder and ("hindiquotes" in low or "realsarcastic" in low):
+                return c.id
+    except Exception:
+        pass
+    return HINDIQUOTES_ROOT_ID
+
+
+def find_hindiquotes_date_folder(settings: Settings, date_str: str) -> DriveItem | None:
+    """Find the exact `YYYY-MM-DD` date folder under `hindiquotes`."""
+    target = (date_str or "").strip()
+    if not target:
+        return None
+    root_id = find_hindiquotes_root_id(settings)
+    for c in list_drive_children(settings, root_id):
+        if c.is_folder and c.name.strip() == target:
+            return c
+    return None
+
+
+def list_daily_drive_reels(
+    settings: Settings,
+    *,
+    date_str: str,
+) -> tuple[DriveItem | None, list[DailyDriveReelItem]]:
+    """List ready Reel videos inside `hindiquotes/<YYYY-MM-DD>` sorted by reel number."""
+    date_folder = find_hindiquotes_date_folder(settings, date_str)
+    if date_folder is None:
+        return None, []
+    children = list_drive_children(settings, date_folder.id)
+
+    video_exts = {".mp4", ".mov", ".m4v"}
+    audio_exts = {".mp3", ".wav", ".m4a"}
+    videos = sorted(
+        [
+            c
+            for c in children
+            if not c.is_folder
+            and (
+                Path(c.name).suffix.lower() in video_exts
+                or c.mime_type.lower().startswith("video/")
+            )
+        ],
+        key=lambda x: _extract_reel_sort_key(x.name),
+    )
+
+    captions_doc = next(
+        (
+            c
+            for c in children
+            if not c.is_folder
+            and ("caption" in c.name.lower() or "tag" in c.name.lower())
+            and (
+                c.mime_type == "application/vnd.google-apps.document"
+                or Path(c.name).suffix.lower() in {".txt", ".md"}
+                or c.mime_type.lower().startswith("text/")
+            )
+        ),
+        None,
+    )
+
+    vo_by_num: dict[int, DriveItem] = {}
+    for c in children:
+        if c.is_folder:
+            continue
+        low = c.name.lower()
+        if "voice" in low and (
+            Path(c.name).suffix.lower() in audio_exts or c.mime_type.lower().startswith("audio/")
+        ):
+            m = re.search(r"reel[-_\s]*(\d+)", low)
+            if m:
+                vo_by_num[int(m.group(1))] = c
+
+    total = len(videos)
+    items: list[DailyDriveReelItem] = []
+    for idx, vid in enumerate(videos, start=1):
+        r_num, _ = _extract_reel_sort_key(vid.name)
+        vo = vo_by_num.get(r_num) or vo_by_num.get(idx)
+        items.append(
+            DailyDriveReelItem(
+                date_str=date_str,
+                date_folder_id=date_folder.id,
+                slot_index=idx,
+                total_in_folder=total,
+                file_id=vid.id,
+                file_name=vid.name,
+                captions_doc_id=(captions_doc.id if captions_doc else ""),
+                captions_doc_mime=(captions_doc.mime_type if captions_doc else ""),
+                voiceover_file_id=(vo.id if vo else ""),
+                voiceover_file_name=(vo.name if vo else ""),
+            )
+        )
+    return date_folder, items
+
+
+def choose_next_daily_drive_reel(
+    settings: Settings,
+    db: object,
+    *,
+    date_str: str = "",
+    slot_index: int | None = None,
+    file_name_override: str = "",
+    force: bool = False,
+) -> tuple[str, bool, DailyDriveReelItem | None]:
+    """Select the Reel to upload from today's `hindiquotes/<YYYY-MM-DD>` folder.
+
+    Returns `(resolved_date, folder_exists, chosen_item_or_None)`.
+    Idempotent by Drive `file_id` so overlapping triggers never double-post the same slot.
+    """
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    resolved_date = (date_str or "").strip()
+    if not resolved_date:
+        resolved_date = datetime.now(ZoneInfo(settings.timezone)).strftime("%Y-%m-%d")
+
+    date_folder, items = list_daily_drive_reels(settings, date_str=resolved_date)
+    if date_folder is None:
+        return resolved_date, False, None
+    if not items:
+        return resolved_date, True, None
+
+    edited_ids: set[str] = set(db.get_edited_drive_folder_ids())  # type: ignore[attr-defined]
+
+    ov_name = (file_name_override or "").strip().lower()
+    if ov_name:
+        match = next((it for it in items if it.file_name.strip().lower() == ov_name), None)
+        if match is None:
+            return resolved_date, True, None
+        if not force and match.file_id in edited_ids:
+            return resolved_date, True, None
+        return resolved_date, True, match
+
+    if slot_index is not None:
+        idx = int(slot_index)
+        if idx < 1 or idx > len(items):
+            return resolved_date, True, None
+        target = items[idx - 1]
+        if not force and target.file_id in edited_ids:
+            return resolved_date, True, None
+        return resolved_date, True, target
+
+    for it in items:
+        if force or it.file_id not in edited_ids:
+            return resolved_date, True, it
+    return resolved_date, True, None
+
+
+def download_daily_drive_reel(
+    settings: Settings,
+    item: DailyDriveReelItem,
+    dest_dir: Path,
+) -> tuple[Path, str, Path | None]:
+    """Download one daily Reel MP4, its `captions_and_tags` text, and optional voiceover."""
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    video_path = dest_dir / item.file_name
+    captions_text = ""
+    vo_path: Path | None = None
+
+    if settings.has_drive_api:
+        token = _get_drive_access_token(settings)
+        headers = {"Authorization": f"Bearer {token}"}
+        with httpx.Client(timeout=120.0, follow_redirects=True) as client:
+            v_resp = client.get(
+                f"{DRIVE_API_BASE}/files/{item.file_id}",
+                headers=headers,
+                params={"alt": "media"},
+            )
+            v_resp.raise_for_status()
+            video_path.write_bytes(v_resp.content)
+
+            if item.captions_doc_id:
+                try:
+                    if item.captions_doc_mime == "application/vnd.google-apps.document":
+                        c_resp = client.get(
+                            f"{DRIVE_API_BASE}/files/{item.captions_doc_id}/export",
+                            headers=headers,
+                            params={"mimeType": "text/plain"},
+                        )
+                    else:
+                        c_resp = client.get(
+                            f"{DRIVE_API_BASE}/files/{item.captions_doc_id}",
+                            headers=headers,
+                            params={"alt": "media"},
+                        )
+                    c_resp.raise_for_status()
+                    captions_text = c_resp.content.decode("utf-8", errors="replace")
+                except Exception as exc:
+                    logger.warning("Could not fetch captions doc %s: %s", item.captions_doc_id, exc)
+
+            if item.voiceover_file_id and item.voiceover_file_name:
+                try:
+                    a_resp = client.get(
+                        f"{DRIVE_API_BASE}/files/{item.voiceover_file_id}",
+                        headers=headers,
+                        params={"alt": "media"},
+                    )
+                    a_resp.raise_for_status()
+                    vo_path = dest_dir / item.voiceover_file_name
+                    vo_path.write_bytes(a_resp.content)
+                except Exception as exc:
+                    logger.warning("Could not fetch optional voiceover %s: %s", item.voiceover_file_id, exc)
+                    vo_path = None
+        return video_path, captions_text, vo_path
+
+    # Local `gdrive` CLI fallback
+    _run_gdrive_cli(["readonly", "download", item.file_id, "-o", str(video_path)])
+    if item.captions_doc_id:
+        try:
+            cap_out = dest_dir / "_captions_and_tags.txt"
+            if item.captions_doc_mime == "application/vnd.google-apps.document":
+                _run_gdrive_cli(
+                    ["readonly", "export", item.captions_doc_id, "--format", "txt", "-o", str(cap_out)]
+                )
+            else:
+                _run_gdrive_cli(["readonly", "download", item.captions_doc_id, "-o", str(cap_out)])
+            if cap_out.exists():
+                captions_text = cap_out.read_text(encoding="utf-8", errors="replace")
+        except Exception as exc:
+            logger.warning("CLI captions download failed (%s): %s", item.captions_doc_id, exc)
+    if item.voiceover_file_id and item.voiceover_file_name:
+        try:
+            vo_candidate = dest_dir / item.voiceover_file_name
+            _run_gdrive_cli(["readonly", "download", item.voiceover_file_id, "-o", str(vo_candidate)])
+            if vo_candidate.exists():
+                vo_path = vo_candidate
+        except Exception as exc:
+            logger.warning("CLI voiceover download failed (%s): %s", item.voiceover_file_id, exc)
+    return video_path, captions_text, vo_path

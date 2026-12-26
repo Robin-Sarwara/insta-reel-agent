@@ -344,6 +344,20 @@ def _build_parser() -> argparse.ArgumentParser:
     p_story.add_argument("--no-sync", action="store_true", help="Skip MMS-300M forced alignment subtitle sync")
     p_story.add_argument("--no-telegram", action="store_true", help="Disable Telegram alerts")
 
+    p_hdr = sub.add_parser(
+        "auto-drive-reel",
+        help="Autonomously upload today's hindiquotes/YYYY-MM-DD Drive Reel with mood-matched music (zero Telegram questions)",
+    )
+    p_hdr.add_argument("--account", choices=["hi", "en"], default="hi")
+    p_hdr.add_argument("--date", default="", help="Optional YYYY-MM-DD date folder override (defaults to today in TIMEZONE)")
+    p_hdr.add_argument("--slot", type=int, default=None, help="Optional 1-based slot index (1..4) for idempotent scheduled posts")
+    p_hdr.add_argument("--file", default="", help="Optional filename override (e.g. reel-1.mp4)")
+    p_hdr.add_argument("--no-trial", action="store_true", help="Publish straight to Reels feed instead of Trial")
+    p_hdr.add_argument("--dry-run", action="store_true", help="Download + mix music locally without publishing to Instagram")
+    p_hdr.add_argument("--mock", action="store_true", help="Use offline mock mood/audio selection")
+    p_hdr.add_argument("--no-telegram", action="store_true", help="Disable upload notification message")
+    p_hdr.add_argument("--force", action="store_true", help="Allow re-rendering/re-posting an already recorded Drive file ID")
+
     p_skill = sub.add_parser(
         "skill-edit",
         help="Run the modular Phase 1 editing skill engine (selective Gemini planner + executor + validator)",
@@ -592,6 +606,29 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         console.print("[bold green]auto-story-publish finished for KATHA NOIR![/bold green]")
         return 0
+
+    if args.command == "auto-drive-reel":
+        from insta_agent.realsarcastic_drive import run_realsarcastic_drive_publish
+
+        acct_cfg = base_settings.for_account(args.account)
+        acct_db = Database(acct_cfg.db_path)
+        res = run_realsarcastic_drive_publish(
+            acct_cfg,
+            acct_db,
+            date_str=str(args.date or "").strip(),
+            slot_index=args.slot,
+            file_name_override=str(args.file or "").strip(),
+            dry_run=bool(args.dry_run),
+            is_trial=False if args.no_trial else acct_cfg.enable_trial_reels,
+            mock=bool(args.mock),
+            notify_telegram=not bool(args.no_telegram),
+            force=bool(args.force),
+        )
+        console.print(res)
+        status = str(res.get("status") or "")
+        if status in {"PUBLISHED", "DRY_RUN", "ALREADY_PUBLISHED", "NO_DATE_FOLDER"}:
+            return 0
+        return 1
 
     settings = base_settings.for_account(args.account)
     db = Database(settings.db_path)
