@@ -6,8 +6,9 @@ name: Katha Noir Auto Stories (Daily 9:00 PM IST)
 # Exact IST schedule (zero overlap with `hi` 20:47 IST or `machines` 09:47/21:47 IST):
 #   - 15:30 UTC -> 21:00 IST (9:00 PM IST daily)
 on:
-  schedule:
-    - cron: '30 15 * * *'
+  # PAUSED by user — uncomment to resume daily 9:00 PM IST schedule
+  # schedule:
+  #   - cron: '30 15 * * *'
   workflow_dispatch:
     inputs:
       dry_run:
