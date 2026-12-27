@@ -1,21 +1,33 @@
 /**
  * Free Cloudflare Worker Cron Trigger + On-Demand Telegram Webhook for Autonomous Instagram Reels.
- * Dispatches GitHub Actions `auto_reels.yml` at exact IST minutes (4x daily autonomous Drive upload + Sun Insights):
- *   - 47 2 * * *    -> 08:17 IST (slot_morning   -> reel-1)
- *   - 7 7 * * *     -> 12:37 IST (slot_afternoon -> reel-2)
- *   - 37 11 * * *   -> 17:07 IST (slot_evening   -> reel-3)
- *   - 7 15 * * *    -> 20:37 IST (slot_night     -> reel-4)
- *   - 41 17 * * SUN -> Sun 23:11 IST (insights)
+ * Uses 2 Cloudflare cron triggers (`7,17,37,47 * * * *` and `41 17 * * SUN`) to dispatch exact IST times:
+ *   RealSarcastic (`auto_reels.yml`, 4x daily + Sun Insights):
+ *     - 02:47 UTC -> 08:17 IST (slot_morning   -> reel-1)
+ *     - 07:07 UTC -> 12:37 IST (slot_afternoon -> reel-2)
+ *     - 11:37 UTC -> 17:07 IST (slot_evening   -> reel-3)
+ *     - 15:07 UTC -> 20:37 IST (slot_night     -> reel-4)
+ *     - 17:41 UTC SUN -> Sun 23:11 IST (insights)
+ *   Apex Editss (`machines_reels.yml`, 4x daily: 2 Cars + 2 Bikes):
+ *     - 04:17 UTC -> 09:47 IST (Cars #1)
+ *     - 08:17 UTC -> 13:47 IST (Bikes #1)
+ *     - 12:47 UTC -> 18:17 IST (Cars #2)
+ *     - 16:17 UTC -> 21:47 IST (Bikes #2)
  * Also listens on POST /telegram-webhook for owner commands (`create reel`, `reel`, `/reel`, `/dryrun`).
  */
 
-const CRON_ACTION_MAP = {
-  "47 2 * * *": "slot_morning",
-  "7 7 * * *": "slot_afternoon",
-  "37 11 * * *": "slot_evening",
-  "7 15 * * *": "slot_night",
-  "41 17 * * SUN": "insights",
-};
+const UTC_SCHEDULE_TABLE = [
+  // RealSarcastic (hindiquotes) — 4 Reels/day + Sun Insights
+  { hour: 2, minute: 47, day: null, workflow: "auto_reels.yml", label: "08:17 IST RealSarcastic reel-1", inputs: { action: "slot_morning", account: "hi" } },
+  { hour: 7, minute: 7, day: null, workflow: "auto_reels.yml", label: "12:37 IST RealSarcastic reel-2", inputs: { action: "slot_afternoon", account: "hi" } },
+  { hour: 11, minute: 37, day: null, workflow: "auto_reels.yml", label: "17:07 IST RealSarcastic reel-3", inputs: { action: "slot_evening", account: "hi" } },
+  { hour: 15, minute: 7, day: null, workflow: "auto_reels.yml", label: "20:37 IST RealSarcastic reel-4", inputs: { action: "slot_night", account: "hi" } },
+  { hour: 17, minute: 41, day: 0, workflow: "auto_reels.yml", label: "Sun 23:11 IST RealSarcastic insights", inputs: { action: "insights", account: "hi" } },
+  // Apex Editss — 4 Reels/day (2 Cars + 2 Bikes alternating)
+  { hour: 4, minute: 17, day: null, workflow: "machines_reels.yml", label: "09:47 IST Apex Editss Cars #1", inputs: { category: "Cars" } },
+  { hour: 8, minute: 17, day: null, workflow: "machines_reels.yml", label: "13:47 IST Apex Editss Bikes #1", inputs: { category: "Bikes" } },
+  { hour: 12, minute: 47, day: null, workflow: "machines_reels.yml", label: "18:17 IST Apex Editss Cars #2", inputs: { category: "Cars" } },
+  { hour: 16, minute: 17, day: null, workflow: "machines_reels.yml", label: "21:47 IST Apex Editss Bikes #2", inputs: { category: "Bikes" } },
+];
 
 function constantTimeEqual(a, b) {
   if (!a || !b || a.length !== b.length) return false;
@@ -26,10 +38,10 @@ function constantTimeEqual(a, b) {
   return diff === 0;
 }
 
-async function dispatchWorkflow(env, action, account) {
+async function dispatchNamedWorkflow(env, workflowFile, inputs) {
   const repo = env.GH_REPO || "Robin-Sarwara/insta-reel-agent";
   const resp = await fetch(
-    `https://api.github.com/repos/${repo}/actions/workflows/auto_reels.yml/dispatches`,
+    `https://api.github.com/repos/${repo}/actions/workflows/${workflowFile}/dispatches`,
     {
       method: "POST",
       headers: {
@@ -41,18 +53,19 @@ async function dispatchWorkflow(env, action, account) {
       },
       body: JSON.stringify({
         ref: "main",
-        inputs: {
-          action,
-          account,
-        },
+        inputs,
       }),
     }
   );
   if (!resp.ok) {
     const body = await resp.text();
-    throw new Error(`GitHub workflow_dispatch failed for action="${action}": ${resp.status} ${body}`);
+    throw new Error(`GitHub workflow_dispatch failed for ${workflowFile} ${JSON.stringify(inputs)}: ${resp.status} ${body}`);
   }
   return repo;
+}
+
+async function dispatchWorkflow(env, action, account) {
+  return dispatchNamedWorkflow(env, "auto_reels.yml", { action, account });
 }
 
 async function getActiveWorkflowRun(env) {
@@ -311,7 +324,12 @@ export default {
       return Response.json({
         service: "insta-reel-cron",
         status: "ok",
-        schedules: Object.keys(CRON_ACTION_MAP),
+        schedules: UTC_SCHEDULE_TABLE.map((s) => ({
+          utc: `${String(s.hour).padStart(2, "0")}:${String(s.minute).padStart(2, "0")}${s.day === 0 ? " SUN" : ""}`,
+          label: s.label,
+          workflow: s.workflow,
+          inputs: s.inputs,
+        })),
         telegram_webhook: Boolean(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID),
       });
     }
@@ -447,9 +465,23 @@ export default {
   },
 
   async scheduled(event, env) {
-    const action = CRON_ACTION_MAP[event.cron] || "slot_afternoon";
-    const account = env.DEFAULT_ACCOUNT || "hi";
-    const repo = await dispatchWorkflow(env, action, account);
-    console.log(`Dispatched ${repo} workflow action=${action} account=${account} for cron=${event.cron}`);
+    const now = new Date(event.scheduledTime || Date.now());
+    const utcHour = now.getUTCHours();
+    const utcMinute = now.getUTCMinutes();
+    const utcDay = now.getUTCDay();
+    const matches = UTC_SCHEDULE_TABLE.filter(
+      (s) => s.hour === utcHour && s.minute === utcMinute && (s.day === null || s.day === utcDay)
+    );
+    if (!matches.length) {
+      return;
+    }
+    const defaultAccount = env.DEFAULT_ACCOUNT || "hi";
+    for (const job of matches) {
+      const inputs = job.workflow === "auto_reels.yml"
+        ? { ...job.inputs, account: job.inputs.account || defaultAccount }
+        : { ...job.inputs };
+      const repo = await dispatchNamedWorkflow(env, job.workflow, inputs);
+      console.log(`Dispatched ${repo} ${job.workflow} (${job.label}) inputs=${JSON.stringify(inputs)}`);
+    }
   },
 };

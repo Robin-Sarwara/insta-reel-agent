@@ -1,16 +1,15 @@
-name: Apex Editss Auto Reels (2x Daily, 12h Gap)
+name: "Apex Editss Auto Reels (4x Daily - 2 Cars + 2 Bikes)"
 
-# Publishes 2 beat-synced Reels per day to `apex.editss3151`,
-# rotating Drive categories (Cars, Bikes only) using the Smart Vision Auto-Router
-# + Local Vector Skill & Recipe Index + 87-skill finishing chain every run.
+# Publishes 4 beat-synced Reels per day to `apex.editss3151` (strictly 2 Cars + 2 Bikes alternating)
+# using the Smart Vision Auto-Router + Local Vector Skill & Recipe Index + 87-skill finishing chain.
 #
-# Exact IST schedule (12-hour gap, off the top of the hour, zero overlap with `hi`):
-#   - 04:17 UTC -> 09:47 IST (Morning crazy edit)
-#   - 16:17 UTC -> 21:47 IST (Night crazy edit)
+# Exact IST schedule triggered via Cloudflare Worker `insta-reel-cron` (workflow_dispatch):
+#   - 04:17 UTC -> 09:47 IST (Cars #1)
+#   - 08:17 UTC -> 13:47 IST (Bikes #1)
+#   - 12:47 UTC -> 18:17 IST (Cars #2)
+#   - 16:17 UTC -> 21:47 IST (Bikes #2)
+# (Native GitHub `schedule:` removed so ONLY Cloudflare Worker fires — exact minute, zero duplicates!)
 on:
-  schedule:
-    - cron: '17 4 * * *'
-    - cron: '17 16 * * *'
   workflow_dispatch:
     inputs:
       dry_run:
