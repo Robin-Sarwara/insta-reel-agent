@@ -214,6 +214,36 @@ class Database:
                     preferred_polish_skills_json TEXT NOT NULL DEFAULT '[]',
                     performance_score REAL NOT NULL DEFAULT 1.0
                 );
+
+                CREATE TABLE IF NOT EXISTS studio_projects (
+                    project_id TEXT PRIMARY KEY,
+                    stage TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    state_path TEXT NOT NULL,
+                    output_video_path TEXT NOT NULL DEFAULT '',
+                    qa_score REAL,
+                    total_cost_usd REAL NOT NULL DEFAULT 0.0,
+                    error_message TEXT NOT NULL DEFAULT ''
+                );
+
+                CREATE TABLE IF NOT EXISTS studio_stage_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    project_id TEXT NOT NULL,
+                    from_stage TEXT,
+                    to_stage TEXT NOT NULL,
+                    timestamp TEXT NOT NULL,
+                    reason TEXT NOT NULL DEFAULT '',
+                    detail TEXT NOT NULL DEFAULT ''
+                );
+
+                CREATE TABLE IF NOT EXISTS studio_analysis_cache (
+                    cache_key TEXT PRIMARY KEY,
+                    sha256 TEXT NOT NULL,
+                    analysis_type TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
                 """
             )
             # Idempotent column migrations for existing DBs

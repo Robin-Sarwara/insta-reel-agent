@@ -195,6 +195,9 @@ function parseTelegramTrigger(rawText) {
     "reel editor",
     "ai editor",
     "/editor",
+    "studio",
+    "/studio",
+    "ai studio",
   ]);
   if (editTriggers.has(base)) {
     return { kind: "trigger", action: "on_demand_editor", account };

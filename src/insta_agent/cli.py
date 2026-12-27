@@ -393,6 +393,53 @@ def _build_parser() -> argparse.ArgumentParser:
     p_skill.add_argument("--caption", default="", help="Optional caption text")
     p_skill.add_argument("--mock", action="store_true", help="Use deterministic offline planner")
 
+    p_studio = sub.add_parser(
+        "studio",
+        help="Run or inspect the Multi-Agent AI Video Editing Studio pipeline",
+    )
+    studio_sub = p_studio.add_subparsers(dest="studio_command", required=True)
+
+    p_st_run = studio_sub.add_parser("run", help="Run a multi-agent editing project end-to-end")
+    p_st_run.add_argument("--media", nargs="+", required=True, help="Video and/or image paths")
+    p_st_run.add_argument("--music", nargs="*", default=[], help="Optional background music paths")
+    p_st_run.add_argument("--voiceover", nargs="*", default=[], help="Optional voiceover audio paths")
+    p_st_run.add_argument("--instructions", default="", help="Creative instructions")
+    p_st_run.add_argument("--style", default="", help="Optional preferred style/recipe ID")
+    p_st_run.add_argument("--title", default="", help="Optional opening title overlay text")
+    p_st_run.add_argument("--skills", default="", help="Optional comma-separated taught skill slugs from skills/editing/")
+    p_st_run.add_argument("--no-taught-skills", action="store_true", help="Disable auto-bridging the 87 taught skills")
+    p_st_run.add_argument("--auto-music", action="store_true", help="Auto-scout matching music with beat-drop DSP when --music is omitted")
+    p_st_run.add_argument("--music-hint", default="", help="Optional music search hint for --auto-music")
+    p_st_run.add_argument("--account", default="hi", help="Account key used for DB feedback & Telegram rating callbacks")
+    p_st_run.add_argument("--duration", type=float, default=15.0, help="Target duration in seconds")
+    p_st_run.add_argument("--aspect", choices=["9:16", "16:9", "1:1", "4:5"], default="9:16")
+    p_st_run.add_argument("--fps", type=float, default=30.0)
+    p_st_run.add_argument("--max-refinements", type=int, default=2)
+    p_st_run.add_argument("--fast", action="store_true", help="Use faster preview resolution")
+    p_st_run.add_argument("--offline", action="store_true", help="Use deterministic offline reasoning")
+    p_st_run.add_argument("--notify-telegram", action="store_true", help="Send milestone updates and final video to Telegram")
+
+    p_st_status = studio_sub.add_parser("status", help="Inspect a saved studio project state")
+    p_st_status.add_argument("project_id", help="Studio project ID")
+
+    p_st_var = studio_sub.add_parser("variation", help="Render a new variation reusing cached media analysis")
+    p_st_var.add_argument("project_id", help="Parent studio project ID")
+    p_st_var.add_argument("--instructions", default="", help="New creative instructions")
+    p_st_var.add_argument("--style", default="", help="Optional preferred style/recipe ID")
+    p_st_var.add_argument("--title", default="", help="Optional opening title text")
+    p_st_var.add_argument("--skills", default="", help="Optional comma-separated taught skill slugs from skills/editing/")
+    p_st_var.add_argument("--no-taught-skills", action="store_true", help="Disable auto-bridging the 87 taught skills")
+    p_st_var.add_argument("--duration", type=float, default=0.0, help="Optional duration override")
+    p_st_var.add_argument("--offline", action="store_true")
+
+    studio_sub.add_parser("kb-validate", help="Validate knowledge_base schemas, skills, recipes, and references")
+    studio_sub.add_parser("kb-report", help="Print full knowledge base audit including unresolved/blocked research IDs")
+    p_st_imp = studio_sub.add_parser(
+        "import-research",
+        help="Validate and import a Gemini Deep Research JSON pack into knowledge_base/",
+    )
+    p_st_imp.add_argument("pack_dir", help="Path to directory containing skills/, recipes/, decision_rules/, etc.")
+
     return parser
 
 
@@ -736,6 +783,198 @@ def main(argv: Sequence[str] | None = None) -> int:
         if status in {"PUBLISHED", "DRY_RUN", "ALREADY_PUBLISHED", "NO_DATE_FOLDER"}:
             return 0
         return 1
+
+    if args.command == "studio":
+        from insta_agent.notifier import send_studio_progress, send_studio_result
+        from insta_agent.studio.knowledge import KnowledgeBase
+        from insta_agent.studio.orchestrator import MasterOrchestrator
+        from insta_agent.studio.project_store import ProjectStore
+        from insta_agent.studio.schemas import (
+            OutputSettings,
+            ProjectStage,
+            UserInstructions,
+            resolve_dimensions_for_aspect,
+        )
+
+        store = ProjectStore(workspace_root=base_settings.output_dir / "studio_projects", db_path=base_settings.db_path)
+        if args.studio_command == "kb-validate":
+            summary = KnowledgeBase().validate_all()
+            console.print(summary)
+            return 0 if summary["valid"] else 1
+
+        if args.studio_command == "kb-report":
+            import json as _json
+
+            kb = KnowledgeBase()
+            report = kb.validate_all()
+            report["research_provenance"] = kb.research_provenance
+            report["reviewed_skill_aliases"] = dict(sorted(__import__("insta_agent.studio.knowledge", fromlist=["REVIEWED_SKILL_ALIASES"]).REVIEWED_SKILL_ALIASES.items()))
+            console.print(_json.dumps(report, indent=2))
+            return 0 if report["valid"] else 1
+
+        if args.studio_command == "import-research":
+            res = KnowledgeBase().import_research_pack(Path(args.pack_dir))
+            console.print(res)
+            return 0 if res.get("errors", []) == [] and res.get("kb_valid", False) else 1
+
+        if args.studio_command == "status":
+            st = store.load_state(args.project_id)
+            console.print(
+                {
+                    "project_id": st.project_id,
+                    "stage": st.stage.value,
+                    "style": st.creative_strategy.direction.editing_style if st.creative_strategy else "",
+                    "recipe": st.editing_recipe.recipe_id if st.editing_recipe else "",
+                    "skills": [s.skill_id for s in st.editing_recipe.selected_skills] if st.editing_recipe else [],
+                    "output_video": st.render_status.output_path if st.render_status else "",
+                    "qa_score": st.qa_report.overall_quality_score if st.qa_report else None,
+                    "qa_approved": st.qa_report.approved if st.qa_report else None,
+                    "revisions": len(st.revision_history),
+                    "total_cost_usd": st.total_cost_usd,
+                    "error": st.error_message,
+                }
+            )
+            return 0
+
+        if args.studio_command == "variation":
+            parent = store.load_state(args.project_id)
+            oset = parent.output_settings.model_copy()
+            if args.duration and args.duration >= 2.0:
+                oset.target_duration_sec = float(args.duration)
+            orch = MasterOrchestrator(
+                offline=bool(args.offline),
+                store=store,
+                on_progress=lambda st, lbl, det: console.print(f"[cyan]• {lbl}[/cyan]{(' — ' + det) if det else ''}"),
+            )
+            st = orch.run_variation(
+                args.project_id,
+                new_instructions=UserInstructions(
+                    prompt=str(args.instructions or ""),
+                    preferred_style=str(args.style or ""),
+                    title_text=str(args.title or ""),
+                    requested_skills=[s.strip() for s in str(args.skills or "").split(",") if s.strip()],
+                    enable_taught_skills=not bool(args.no_taught_skills),
+                ),
+                output_settings=oset,
+            )
+            console.print(
+                {
+                    "project_id": st.project_id,
+                    "parent_project_id": st.parent_project_id,
+                    "stage": st.stage.value,
+                    "output_video": st.render_status.output_path if st.render_status else "",
+                    "qa_score": st.qa_report.overall_quality_score if st.qa_report else None,
+                }
+            )
+            return 0 if st.stage == ProjectStage.COMPLETED else 1
+
+        if args.studio_command == "run":
+            from insta_agent.notifier import send_telegram_edit_rating_prompt
+
+            acct_settings = base_settings.for_account(args.account)
+            studio_db = Database(acct_settings.db_path)
+            store = ProjectStore(workspace_root=acct_settings.output_dir / "studio_projects", db_path=acct_settings.db_path)
+            w, h = resolve_dimensions_for_aspect(args.aspect, fast=bool(args.fast))
+            notify_tg = bool(args.notify_telegram and acct_settings.has_telegram)
+
+            def _progress(stage: ProjectStage, label: str, detail: str) -> None:
+                console.print(f"[cyan]• {label}[/cyan]{(' — ' + detail) if detail else ''}")
+                if notify_tg and stage in {
+                    ProjectStage.MEDIA_ANALYSIS,
+                    ProjectStage.EDITING_STRATEGY,
+                    ProjectStage.RENDERING,
+                    ProjectStage.QUALITY_REVIEW,
+                    ProjectStage.REFINEMENT,
+                }:
+                    send_studio_progress(acct_settings, project_id="active", stage_label=label, detail=detail)
+
+            orch = MasterOrchestrator(offline=bool(args.offline), store=store, on_progress=_progress)
+            st = orch.run_project(
+                media_paths=[Path(p) for p in args.media],
+                music_paths=[Path(p) for p in (args.music or [])],
+                voiceover_paths=[Path(p) for p in (args.voiceover or [])],
+                user_instructions=UserInstructions(
+                    prompt=str(args.instructions or ""),
+                    preferred_style=str(args.style or ""),
+                    title_text=str(args.title or ""),
+                    requested_skills=[s.strip() for s in str(args.skills or "").split(",") if s.strip()],
+                    enable_taught_skills=not bool(args.no_taught_skills),
+                    auto_fetch_music=bool(args.auto_music and not args.music),
+                    music_search_hint=str(args.music_hint or ""),
+                ),
+                output_settings=OutputSettings(
+                    target_duration_sec=float(args.duration),
+                    aspect_ratio=args.aspect,
+                    width=w,
+                    height=h,
+                    fps=float(args.fps),
+                    max_refinements=int(args.max_refinements),
+                ),
+            )
+            pat_id = 0
+            if st.stage == ProjectStage.COMPLETED and st.render_status and st.render_status.success:
+                ed_style = st.creative_strategy.direction.editing_style if st.creative_strategy else ""
+                sel_skills = [s.skill_id for s in st.editing_recipe.selected_skills] if st.editing_recipe else []
+                taught_app = list(st.render_status.taught_skills_applied or [])
+                hero_sk = taught_app[0] if taught_app else (sel_skills[0] if sel_skills else "")
+                polish_sk = taught_app[1] if len(taught_app) > 1 else (sel_skills[1] if len(sel_skills) > 1 else "")
+                pcv = float((st.qa_report.creative_checks or {}).get("pacing_cv", 0.0)) if st.qa_report else 0.0
+                tl_pat = f"4act_cv_{pcv:.2f}"
+                pat_id = studio_db.record_edit_pattern(
+                    category_name="cli_studio",
+                    subject_name=str(args.title or (st.creative_brief.subject[:50] if st.creative_brief else "Studio Edit")),
+                    base_engine="multi_agent_studio",
+                    base_style=ed_style,
+                    timeline_pattern=tl_pat,
+                    hero_skill=hero_sk,
+                    polish_skill=polish_sk,
+                    skills=sel_skills,
+                    video_path=st.render_status.output_path,
+                )
+                if notify_tg:
+                    send_studio_result(
+                        acct_settings,
+                        project_id=st.project_id,
+                        stage=st.stage.value,
+                        style=ed_style,
+                        skills_used=taught_app or sel_skills[:6],
+                        qa_score=st.qa_report.overall_quality_score if st.qa_report else None,
+                        approved=bool(st.qa_report and st.qa_report.approved),
+                        output_path=st.render_status.output_path,
+                        error_message=st.error_message,
+                    )
+                    send_telegram_edit_rating_prompt(
+                        acct_settings,
+                        account=args.account,
+                        pattern_id=pat_id,
+                        subject_label=str(args.title or (st.creative_brief.subject[:40] if st.creative_brief else "Studio Edit")),
+                        base_style=ed_style,
+                        timeline_pattern=tl_pat,
+                        hero_skill=hero_sk,
+                        polish_skill=polish_sk,
+                    )
+            elif notify_tg:
+                send_studio_result(
+                    acct_settings,
+                    project_id=st.project_id,
+                    stage=st.stage.value,
+                    error_message=st.error_message,
+                )
+            console.print(
+                {
+                    "project_id": st.project_id,
+                    "pattern_id": pat_id,
+                    "stage": st.stage.value,
+                    "style": st.creative_strategy.direction.editing_style if st.creative_strategy else "",
+                    "skills": [s.skill_id for s in st.editing_recipe.selected_skills] if st.editing_recipe else [],
+                    "output_video": st.render_status.output_path if st.render_status else "",
+                    "qa_score": st.qa_report.overall_quality_score if st.qa_report else None,
+                    "qa_approved": st.qa_report.approved if st.qa_report else None,
+                    "total_cost_usd": st.total_cost_usd,
+                    "error": st.error_message,
+                }
+            )
+            return 0 if st.stage == ProjectStage.COMPLETED else 1
 
     settings = base_settings.for_account(args.account)
     db = Database(settings.db_path)

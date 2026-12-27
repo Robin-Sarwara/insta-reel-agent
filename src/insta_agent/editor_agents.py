@@ -3360,7 +3360,9 @@ def run_editor_pipeline(
             mock=mock,
         )
 
-        # Viral Edit Style Category Picker (`auto_best` AI smart mix + compatible categories!)
+        # Multi-Agent AI Studio + Viral Edit Style Category Picker
+        STUDIO_OPTION_LABEL = "🎬 Multi-Agent AI Studio (Pro Pacing + Beat Drop + QA)"
+        use_multi_agent_studio = False
         selected_viral_style: ViralEditStyle | None = viral_style
         compatible_styles = allowed_viral_styles_for_category(
             active_drive_category,
@@ -3368,12 +3370,12 @@ def run_editor_pipeline(
             include_auto=True,
         )
         if selected_viral_style is None and is_interactive:
-            style_options = [label for _, label in compatible_styles] + [
+            style_options = [STUDIO_OPTION_LABEL] + [label for _, label in compatible_styles] + [
                 "✨ Standard Cinematic Edit (Timeline + Slow-Mo + Quotes)"
             ]
             st_act, st_val = request_telegram_creative_choice(
                 settings,
-                question="Choose your Edit Style Category (🤖 Auto-Best lets AI pick the best style for your media!):",
+                question="Choose your Edit Style Category (🎬 Multi-Agent Studio is our newest pro editor with QA + Rating feedback!):",
                 options=style_options,
                 default_index=0,
                 timeout_sec=min(intake_timeout_sec, 120),
@@ -3381,19 +3383,135 @@ def run_editor_pipeline(
             if st_act == "cancel":
                 shutil.rmtree(edit_dir, ignore_errors=True)
                 return {"status": "CANCELLED", "cancelled": True, "stage": "style_category"}
-            if st_act in {"pick", "timeout"} and isinstance(st_val, int) and 0 <= st_val < len(compatible_styles):
-                selected_viral_style = compatible_styles[st_val][0]
+            if st_act in {"pick", "timeout"} and isinstance(st_val, int):
+                if st_val == 0:
+                    use_multi_agent_studio = True
+                elif 1 <= st_val <= len(compatible_styles):
+                    selected_viral_style = compatible_styles[st_val - 1][0]
             elif st_act == "custom" and isinstance(st_val, str):
                 custom_low = st_val.lower()
-                if any(k in custom_low for k in ("auto", "best", "mix", "smart")):
+                if any(k in custom_low for k in ("studio", "multi agent", "multi-agent", "pro pacing")):
+                    use_multi_agent_studio = True
+                elif any(k in custom_low for k in ("auto", "best", "mix", "smart")):
                     selected_viral_style = "auto_best"
                 else:
                     for s_key, _ in compatible_styles:
                         if s_key.replace("_", " ") in custom_low or s_key in custom_low:
                             selected_viral_style = s_key
                             break
-                if selected_viral_style is None and any(k in custom_low for k in ("viral", "crazy", "bass", "phonk", "cutout", "split")):
+                if not use_multi_agent_studio and selected_viral_style is None and any(k in custom_low for k in ("viral", "crazy", "bass", "phonk", "cutout", "split")):
                     selected_viral_style = "viral_mashup"
+
+        # Execute upgraded Multi-Agent AI Studio when chosen via Telegram (+ full Rate-Edit learning loop!)
+        if use_multi_agent_studio:
+            from insta_agent.notifier import send_studio_progress, send_studio_result, send_telegram_edit_rating_prompt
+            from insta_agent.studio.orchestrator import MasterOrchestrator
+            from insta_agent.studio.project_store import ProjectStore
+            from insta_agent.studio.schemas import OutputSettings, ProjectStage, UserInstructions
+
+            studio_store = ProjectStore(
+                workspace_root=settings.output_dir / "studio_projects",
+                db_path=db.db_path,
+            )
+
+            def _tg_prog(stage: ProjectStage, label: str, detail: str) -> None:
+                if settings.has_telegram and not mock and stage in {
+                    ProjectStage.MEDIA_ANALYSIS,
+                    ProjectStage.EDITING_STRATEGY,
+                    ProjectStage.RENDERING,
+                    ProjectStage.QUALITY_REVIEW,
+                    ProjectStage.REFINEMENT,
+                }:
+                    send_studio_progress(settings, project_id="studio", stage_label=label, detail=detail)
+
+            prompt_txt = f"{brief.raw_transcript} {brief.normalized_instructions}".strip() or (
+                "Create a dynamic cinematic reel with beat-drop pacing, smooth speed ramps, and cohesive grading."
+            )
+            title_txt = brief.requested_overlays[0].strip()[:48] if brief.requested_overlays else ""
+            orch = MasterOrchestrator(offline=mock, store=studio_store, on_progress=_tg_prog)
+            st = orch.run_project(
+                media_paths=[Path(p) for _, p in media_files],
+                music_paths=[Path(p) for p in music_files] if music_files else None,
+                user_instructions=UserInstructions(
+                    prompt=prompt_txt,
+                    title_text=title_txt,
+                    preserve_original_audio=True,
+                    enable_captions=bool(brief.auto_subtitles or brief.wants_lyrics_overlay),
+                    enable_taught_skills=True,
+                    auto_fetch_music=(not music_files and not mock),
+                    music_search_hint=str(brief.requested_song_query or "").strip(),
+                ),
+                output_settings=OutputSettings(
+                    target_duration_sec=22.0,
+                    aspect_ratio="9:16",
+                    width=1080,
+                    height=1920,
+                    fps=30.0,
+                    max_refinements=2,
+                ),
+            )
+            if st.stage != ProjectStage.COMPLETED or not st.render_status or not st.render_status.success:
+                err = st.error_message or "Studio pipeline did not complete."
+                if settings.has_telegram and not mock:
+                    send_studio_result(settings, project_id=st.project_id, stage=st.stage.value, error_message=err)
+                shutil.rmtree(edit_dir, ignore_errors=True)
+                return {"status": "FAILED", "engine": "multi_agent_studio", "project_id": st.project_id, "error": err}
+
+            ed_style = st.creative_strategy.direction.editing_style if st.creative_strategy else "fast_social_reel"
+            sel_skills = [s.skill_id for s in st.editing_recipe.selected_skills] if st.editing_recipe else []
+            taught_applied = list(st.render_status.taught_skills_applied or [])
+            hero_sk = taught_applied[0] if taught_applied else (sel_skills[0] if sel_skills else "")
+            polish_sk = taught_applied[1] if len(taught_applied) > 1 else (sel_skills[1] if len(sel_skills) > 1 else "")
+            pacing_cv = float((st.qa_report.creative_checks or {}).get("pacing_cv", 0.0)) if st.qa_report else 0.0
+            tl_pat = f"4act_cv_{pacing_cv:.2f}"
+
+            pat_id = db.record_edit_pattern(
+                category_name=active_drive_category or "telegram_studio",
+                subject_name=active_drive_folder_name or (st.creative_brief.subject[:60] if st.creative_brief else "Studio Edit"),
+                base_engine="multi_agent_studio",
+                base_style=ed_style,
+                timeline_pattern=tl_pat,
+                hero_skill=hero_sk,
+                polish_skill=polish_sk,
+                skills=sel_skills,
+                video_path=st.render_status.output_path,
+            )
+
+            if settings.has_telegram:
+                send_studio_result(
+                    settings,
+                    project_id=st.project_id,
+                    stage=st.stage.value,
+                    style=ed_style,
+                    skills_used=taught_applied or sel_skills[:6],
+                    qa_score=st.qa_report.overall_quality_score if st.qa_report else None,
+                    approved=bool(st.qa_report and st.qa_report.approved),
+                    output_path=st.render_status.output_path,
+                )
+                send_telegram_edit_rating_prompt(
+                    settings,
+                    account=settings.account_key,
+                    pattern_id=pat_id,
+                    subject_label=active_drive_folder_name or active_drive_category or (st.creative_brief.subject[:40] if st.creative_brief else "Studio Edit"),
+                    base_style=ed_style,
+                    timeline_pattern=tl_pat,
+                    hero_skill=hero_sk,
+                    polish_skill=polish_sk,
+                )
+
+            shutil.rmtree(edit_dir, ignore_errors=True)
+            return {
+                "status": "EDITED",
+                "engine": "multi_agent_studio",
+                "project_id": st.project_id,
+                "pattern_id": pat_id,
+                "style": ed_style,
+                "video_path": st.render_status.output_path,
+                "qa_score": st.qa_report.overall_quality_score if st.qa_report else None,
+                "qa_approved": st.qa_report.approved if st.qa_report else None,
+                "skills": sel_skills,
+                "taught_skills_applied": taught_applied,
+            }
 
         # Resolve `auto_best` via Smart Vision Auto-Router (Vector Index + 87 Skills + Vision)!
         auto_style_reason = ""

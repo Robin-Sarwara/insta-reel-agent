@@ -3348,3 +3348,71 @@ def send_telegram_edit_rating_prompt(
         logger.warning("Telegram edit rating prompt error: %s", exc)
         return False
 
+
+def send_studio_progress(
+    settings: Settings,
+    *,
+    project_id: str,
+    stage_label: str,
+    detail: str = "",
+) -> bool:
+    """Send a concise multi-agent studio stage update to Telegram (no chain-of-thought)."""
+    if not settings.has_telegram:
+        return False
+    msg = f"[Studio {project_id}] {stage_label}" + (f" — {detail}" if detail else "")
+    url = f"https://api.telegram.org/bot{settings.telegram_bot_token}/sendMessage"
+    try:
+        with httpx.Client(timeout=12.0) as client:
+            resp = client.post(
+                url,
+                json={"chat_id": settings.telegram_chat_id, "text": msg[:3900], "disable_web_page_preview": True},
+            )
+            return resp.status_code == 200
+    except Exception as exc:
+        logger.debug("Telegram studio progress failed: %s", exc)
+        return False
+
+
+def send_studio_result(
+    settings: Settings,
+    *,
+    project_id: str,
+    stage: str,
+    style: str = "",
+    skills_used: list[str] | None = None,
+    qa_score: float | None = None,
+    approved: bool = False,
+    output_path: str = "",
+    error_message: str = "",
+) -> bool:
+    """Send final multi-agent studio summary (and rendered MP4 when available) to Telegram."""
+    if not settings.has_telegram:
+        return False
+    lines = [f"Studio Project: {project_id}", f"• Status: {stage}"]
+    if style:
+        lines.append(f"• Style: {style}")
+    if skills_used:
+        lines.append(f"• Techniques: {', '.join(skills_used[:8])}")
+    if qa_score is not None:
+        lines.append(f"• QA Score: {qa_score:.1f}/100 ({'Approved' if approved else 'Needs Review'})")
+    if error_message:
+        lines.append(f"• Error: {error_message[:300]}")
+    caption = "\n".join(lines)[:1020]
+
+    out_file = Path(output_path) if output_path else None
+    if out_file and out_file.exists() and out_file.stat().st_size <= 49 * 1024 * 1024:
+        url = f"https://api.telegram.org/bot{settings.telegram_bot_token}/sendVideo"
+        try:
+            with out_file.open("rb") as fh, httpx.Client(timeout=90.0) as client:
+                resp = client.post(
+                    url,
+                    data={"chat_id": settings.telegram_chat_id, "caption": caption, "supports_streaming": "true"},
+                    files={"video": (out_file.name, fh, "video/mp4")},
+                )
+                return resp.status_code == 200
+        except Exception as exc:
+            logger.warning("Telegram studio video send failed: %s", exc)
+
+    return send_studio_progress(settings, project_id=project_id, stage_label=caption)
+
+
