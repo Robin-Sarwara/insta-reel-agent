@@ -11,6 +11,10 @@ from insta_agent.editing_skills.planner import (
     SkillStepPlan,
     plan_edit_with_gemini,
 )
+from insta_agent.editing_skills.feedback_learner import (
+    distill_review_into_rule,
+    process_edit_feedback,
+)
 from insta_agent.editing_skills.registry import SkillRegistry, SkillSpec
 from insta_agent.editing_skills.smart_vision import (
     MediaVisionProfile,
@@ -53,4 +57,6 @@ __all__ = [
     "route_smart_vision_edit",
     "apply_smart_vision_finishing_chain",
     "render_smart_vision_edit",
+    "distill_review_into_rule",
+    "process_edit_feedback",
 ]

@@ -178,8 +178,9 @@ def ensure_ig_compatible_mp4(ffmpeg_exe: str, src_video: Path, out_mp4: Path) ->
 
 _EDIT_NICHE_KEYWORDS = (
     "ferrari", "lamborghini", "lambo", "bmw", "porsche", "mustang", "supra", "gtr", "nissan",
-    "mclaren", "aston", "bugatti", "audi", "koenigsegg", "supercar", "hypercar", "car edit",
-    "caredit", "bike", "superbike", "suv", "truck", "fighter jet", "yacht", "apex editss",
+    "mclaren", "aston", "bugatti", "chiron", "audi", "koenigsegg", "supercar", "hypercar", "car edit",
+    "caredit", "cars", "bike", "bikes", "superbike", "ducati", "panigale", "kawasaki", "ninja",
+    "suv", "truck", "fighter jet", "yacht", "apex", "apex editss",
     "part_flash_glow", "portal_slide_reveal", "car_cutout_funk", "lyrical_car_edit",
     "split_panel_velocity", "stomp_title_strobe", "cinema_strip_hype", "viral_mashup",
     "spiderman", "spider-man", "batman", "ironman", "superhero",

@@ -3406,6 +3406,8 @@ def run_editor_pipeline(
 
             recent_ed_styles = db.get_recent_edit_styles(limit=6)
             recent_patterns = db.get_recent_edit_patterns(limit=25)
+            feedback_profile = db.get_feedback_profile()
+            learned_recipes = db.get_learned_edit_recipes()
             img_only = [p for k, p in media_files if k != "video"]
             vid_only = [p for k, p in media_files if k == "video"]
             sv_decision = route_smart_vision_edit(
@@ -3417,6 +3419,8 @@ def run_editor_pipeline(
                 user_instructions=f"{brief.raw_transcript} {brief.normalized_instructions}".strip(),
                 recent_styles=recent_ed_styles,
                 recent_patterns=recent_patterns,
+                feedback_profile=feedback_profile,
+                learned_recipes=learned_recipes,
                 mock=mock,
             )
             selected_viral_style = sv_decision.base_style  # type: ignore[assignment]
@@ -3767,10 +3771,12 @@ def run_editor_pipeline(
                 if sv_decision is not None:
                     try:
                         ig_mid = ""
+                        ig_link = ""
                         up_obj = v_res.get("ig_upload_result")
                         if isinstance(up_obj, dict):
                             ig_mid = str(up_obj.get("ig_media_id") or "")
-                        db.record_edit_pattern(
+                            ig_link = str(up_obj.get("permalink") or "")
+                        pat_id = db.record_edit_pattern(
                             category_name=active_drive_category,
                             subject_name=active_drive_folder_name,
                             base_engine=sv_decision.base_engine,
@@ -3782,8 +3788,24 @@ def run_editor_pipeline(
                             ig_media_id=ig_mid,
                             video_path=str(out_video),
                         )
+                        v_res["pattern_id"] = pat_id
                         v_res["timeline_pattern"] = sv_decision.timeline_pattern
                         v_res["pattern_signature"] = sv_decision.pattern_signature
+                        if settings.has_telegram and not mock:
+                            from insta_agent.notifier import send_telegram_edit_rating_prompt
+
+                            rating_acct = "machines" if chosen_dest == "machines" else settings.account_key
+                            send_telegram_edit_rating_prompt(
+                                settings,
+                                account=rating_acct,
+                                pattern_id=pat_id,
+                                subject_label=active_drive_folder_name or active_drive_category or v_title,
+                                base_style=str(v_res.get("style") or selected_viral_style),
+                                timeline_pattern=sv_decision.timeline_pattern,
+                                hero_skill=sv_decision.hero_skill,
+                                polish_skill=sv_decision.polish_skill,
+                                permalink=ig_link,
+                            )
                     except Exception as pat_exc:
                         logger.warning("Failed to record edit pattern history: %s", pat_exc)
 

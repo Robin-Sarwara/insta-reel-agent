@@ -178,7 +178,41 @@ class Database:
                     skills_json TEXT NOT NULL DEFAULT '[]',
                     pattern_signature TEXT NOT NULL,
                     ig_media_id TEXT NOT NULL DEFAULT '',
-                    video_path TEXT NOT NULL DEFAULT ''
+                    video_path TEXT NOT NULL DEFAULT '',
+                    user_rating TEXT NOT NULL DEFAULT '',
+                    user_review TEXT NOT NULL DEFAULT '',
+                    rated_at TEXT NOT NULL DEFAULT ''
+                );
+
+                CREATE TABLE IF NOT EXISTS edit_taste_lessons (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    created_at TEXT NOT NULL,
+                    pattern_id INTEGER,
+                    rating TEXT NOT NULL DEFAULT '',
+                    category_name TEXT NOT NULL DEFAULT '',
+                    base_style TEXT NOT NULL DEFAULT '',
+                    hero_skill TEXT NOT NULL DEFAULT '',
+                    polish_skill TEXT NOT NULL DEFAULT '',
+                    timeline_pattern TEXT NOT NULL DEFAULT '',
+                    raw_review TEXT NOT NULL DEFAULT '',
+                    distilled_rule TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS learned_edit_recipes (
+                    recipe_id TEXT PRIMARY KEY,
+                    updated_at TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    description TEXT NOT NULL,
+                    media_mode TEXT NOT NULL DEFAULT 'photos',
+                    subject_types_json TEXT NOT NULL DEFAULT '["car"]',
+                    energy_level TEXT NOT NULL DEFAULT 'hype_aggressive',
+                    base_engine TEXT NOT NULL DEFAULT 'viral_vfx',
+                    base_style TEXT NOT NULL,
+                    grade_mode TEXT NOT NULL DEFAULT 'dark_cinema',
+                    flutter_intensity TEXT NOT NULL DEFAULT 'medium',
+                    preferred_hero_skills_json TEXT NOT NULL DEFAULT '[]',
+                    preferred_polish_skills_json TEXT NOT NULL DEFAULT '[]',
+                    performance_score REAL NOT NULL DEFAULT 1.0
                 );
                 """
             )
@@ -203,6 +237,18 @@ class Database:
             }
             if "likes" not in insight_cols:
                 conn.execute("ALTER TABLE reel_insights ADD COLUMN likes INTEGER NOT NULL DEFAULT 0")
+
+            pat_cols = {
+                str(r["name"])
+                for r in conn.execute("PRAGMA table_info(edit_pattern_history)").fetchall()
+            }
+            for col_name, col_def in (
+                ("user_rating", "TEXT NOT NULL DEFAULT ''"),
+                ("user_review", "TEXT NOT NULL DEFAULT ''"),
+                ("rated_at", "TEXT NOT NULL DEFAULT ''"),
+            ):
+                if col_name not in pat_cols:
+                    conn.execute(f"ALTER TABLE edit_pattern_history ADD COLUMN {col_name} {col_def}")
 
             now = utc_now_iso()
             for pillar in ALL_PILLARS:
@@ -1014,4 +1060,254 @@ class Database:
             str(r["pattern_signature"]).strip()
             for r in self.get_recent_edit_patterns(limit=limit)
             if str(r.get("pattern_signature") or "").strip()
+        }
+
+    def get_edit_pattern(self, pattern_id: int) -> dict | None:
+        """Fetch a single `edit_pattern_history` row by primary key."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM edit_pattern_history WHERE id = ?",
+                (int(pattern_id),),
+            ).fetchone()
+        if row is None:
+            return None
+        item = dict(row)
+        try:
+            parsed = json.loads(str(item.get("skills_json") or "[]"))
+            item["skills"] = [str(x) for x in parsed] if isinstance(parsed, list) else []
+        except (ValueError, TypeError):
+            item["skills"] = []
+        return item
+
+    def save_edit_rating(
+        self,
+        pattern_id: int,
+        *,
+        rating: str = "",
+        review_text: str = "",
+    ) -> dict | None:
+        """Persist human rating (`excellent|good|average|worst`) and/or written review on an edit pattern."""
+        existing = self.get_edit_pattern(pattern_id)
+        if existing is None:
+            return None
+        clean_rating = (rating or "").strip().lower()
+        clean_review = (review_text or "").strip()
+        sets: list[str] = ["rated_at = ?"]
+        params: list[object] = [utc_now_iso()]
+        if clean_rating:
+            sets.append("user_rating = ?")
+            params.append(clean_rating)
+        if clean_review:
+            prev_rev = str(existing.get("user_review") or "").strip()
+            merged_rev = f"{prev_rev} | {clean_review}".strip(" |") if (prev_rev and clean_review not in prev_rev) else clean_review
+            sets.append("user_review = ?")
+            params.append(merged_rev[:1200])
+        params.append(int(pattern_id))
+        with self._connect() as conn:
+            conn.execute(
+                f"UPDATE edit_pattern_history SET {', '.join(sets)} WHERE id = ?",
+                params,
+            )
+        return self.get_edit_pattern(pattern_id)
+
+    def add_edit_taste_lesson(
+        self,
+        *,
+        pattern_id: int | None,
+        rating: str = "",
+        category_name: str = "",
+        base_style: str = "",
+        hero_skill: str = "",
+        polish_skill: str = "",
+        timeline_pattern: str = "",
+        raw_review: str = "",
+        distilled_rule: str,
+    ) -> int:
+        with self._connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO edit_taste_lessons (
+                    created_at, pattern_id, rating, category_name,
+                    base_style, hero_skill, polish_skill, timeline_pattern,
+                    raw_review, distilled_rule
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    utc_now_iso(),
+                    pattern_id,
+                    (rating or "").strip().lower(),
+                    category_name.strip(),
+                    base_style.strip(),
+                    hero_skill.strip(),
+                    polish_skill.strip(),
+                    timeline_pattern.strip(),
+                    (raw_review or "").strip()[:1000],
+                    distilled_rule.strip()[:300],
+                ),
+            )
+            return int(cur.lastrowid)
+
+    def get_recent_taste_lessons(self, limit: int = 12) -> list[dict]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM edit_taste_lessons ORDER BY id DESC LIMIT ?",
+                (max(1, int(limit)),),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def upsert_learned_edit_recipe(
+        self,
+        *,
+        recipe_id: str,
+        title: str,
+        description: str,
+        media_mode: str = "photos",
+        subject_types: Sequence[str] = ("car",),
+        energy_level: str = "hype_aggressive",
+        base_engine: str = "viral_vfx",
+        base_style: str,
+        grade_mode: str = "dark_cinema",
+        flutter_intensity: str = "medium",
+        preferred_hero_skills: Sequence[str] = (),
+        preferred_polish_skills: Sequence[str] = (),
+        performance_score: float = 1.0,
+    ) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO learned_edit_recipes (
+                    recipe_id, updated_at, title, description, media_mode,
+                    subject_types_json, energy_level, base_engine, base_style,
+                    grade_mode, flutter_intensity, preferred_hero_skills_json,
+                    preferred_polish_skills_json, performance_score
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(recipe_id) DO UPDATE SET
+                    updated_at = excluded.updated_at,
+                    title = excluded.title,
+                    description = excluded.description,
+                    media_mode = excluded.media_mode,
+                    subject_types_json = excluded.subject_types_json,
+                    energy_level = excluded.energy_level,
+                    base_engine = excluded.base_engine,
+                    base_style = excluded.base_style,
+                    grade_mode = excluded.grade_mode,
+                    flutter_intensity = excluded.flutter_intensity,
+                    preferred_hero_skills_json = excluded.preferred_hero_skills_json,
+                    preferred_polish_skills_json = excluded.preferred_polish_skills_json,
+                    performance_score = excluded.performance_score
+                """,
+                (
+                    recipe_id.strip(),
+                    utc_now_iso(),
+                    title.strip()[:120],
+                    description.strip()[:600],
+                    media_mode.strip() or "photos",
+                    json.dumps([str(s) for s in subject_types]),
+                    energy_level.strip() or "hype_aggressive",
+                    base_engine.strip() or "viral_vfx",
+                    base_style.strip(),
+                    grade_mode.strip() or "dark_cinema",
+                    flutter_intensity.strip() or "medium",
+                    json.dumps([str(s) for s in preferred_hero_skills if str(s).strip()]),
+                    json.dumps([str(s) for s in preferred_polish_skills if str(s).strip()]),
+                    float(performance_score),
+                ),
+            )
+
+    def get_learned_edit_recipes(self) -> list[dict]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM learned_edit_recipes ORDER BY updated_at DESC"
+            ).fetchall()
+        out: list[dict] = []
+        for r in rows:
+            item = dict(r)
+            for jcol, out_key in (
+                ("subject_types_json", "subject_types"),
+                ("preferred_hero_skills_json", "preferred_hero_skills"),
+                ("preferred_polish_skills_json", "preferred_polish_skills"),
+            ):
+                try:
+                    parsed = json.loads(str(item.get(jcol) or "[]"))
+                    item[out_key] = [str(x) for x in parsed] if isinstance(parsed, list) else []
+                except (ValueError, TypeError):
+                    item[out_key] = []
+            out.append(item)
+        return out
+
+    def get_feedback_profile(self) -> dict[str, object]:
+        """Aggregate human ratings & distilled taste lessons for Smart Vision closed-loop learning."""
+        with self._connect() as conn:
+            all_rows = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT * FROM edit_pattern_history ORDER BY id DESC LIMIT 200"
+                ).fetchall()
+            ]
+
+        blocked_signatures: set[str] = set()
+        rare_signatures: set[str] = set()
+        rating_weights = {
+            "worst": -0.50,
+            "average": -0.20,
+            "good": 0.22,
+            "excellent": 0.40,
+        }
+        style_scores: dict[str, float] = {}
+        skill_scores: dict[str, float] = {}
+        pattern_scores: dict[str, float] = {}
+        style_worst: Counter[str] = Counter()
+        style_pos: Counter[str] = Counter()
+        skill_worst: Counter[str] = Counter()
+        skill_pos: Counter[str] = Counter()
+
+        for idx, row in enumerate(all_rows):
+            rating = str(row.get("user_rating") or "").strip().lower()
+            if not rating:
+                continue
+            sig = str(row.get("pattern_signature") or "").strip()
+            bs = str(row.get("base_style") or "").strip()
+            tp = str(row.get("timeline_pattern") or "").strip()
+            hs = str(row.get("hero_skill") or "").strip()
+            ps = str(row.get("polish_skill") or "").strip()
+
+            if rating == "worst" and sig:
+                blocked_signatures.add(sig)
+            elif rating == "average" and sig and idx < 20:
+                rare_signatures.add(sig)
+
+            w = rating_weights.get(rating, 0.0)
+            if bs:
+                style_scores[bs] = max(-0.8, min(0.8, style_scores.get(bs, 0.0) + w))
+                if rating == "worst":
+                    style_worst[bs] += 1
+                elif rating in {"good", "excellent"}:
+                    style_pos[bs] += 1
+            if tp:
+                pattern_scores[tp] = max(-0.8, min(0.8, pattern_scores.get(tp, 0.0) + w))
+            for sk in (hs, ps):
+                if not sk:
+                    continue
+                skill_scores[sk] = max(-0.8, min(0.8, skill_scores.get(sk, 0.0) + w))
+                if rating == "worst":
+                    skill_worst[sk] += 1
+                elif rating in {"good", "excellent"}:
+                    skill_pos[sk] += 1
+
+        quarantined_styles = {s for s, cnt in style_worst.items() if cnt >= 2 and style_pos.get(s, 0) == 0}
+        quarantined_skills = {s for s, cnt in skill_worst.items() if cnt >= 2 and skill_pos.get(s, 0) == 0}
+        lessons = [
+            str(r["distilled_rule"]).strip()
+            for r in self.get_recent_taste_lessons(limit=10)
+            if str(r.get("distilled_rule") or "").strip()
+        ]
+        return {
+            "blocked_signatures": blocked_signatures,
+            "rare_signatures": rare_signatures,
+            "quarantined_styles": quarantined_styles,
+            "quarantined_skills": quarantined_skills,
+            "style_scores": style_scores,
+            "skill_scores": skill_scores,
+            "pattern_scores": pattern_scores,
+            "taste_lessons": lessons,
         }

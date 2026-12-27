@@ -266,6 +266,17 @@ def _build_parser() -> argparse.ArgumentParser:
     p_pats.add_argument("--account", choices=["machines", "hi", "en", "stories"], default="machines")
     p_pats.add_argument("--limit", type=int, default=20)
 
+    p_rate = sub.add_parser(
+        "record-edit-rating",
+        help="Record a human rating and/or written review for a Smart Vision edit pattern & train taste rules",
+    )
+    p_rate.add_argument("--account", choices=["machines", "hi", "en", "stories"], default="machines")
+    p_rate.add_argument("--pattern-id", type=int, required=True)
+    p_rate.add_argument("--rating", choices=["", "excellent", "good", "average", "worst"], default="")
+    p_rate.add_argument("--review", default="")
+    p_rate.add_argument("--mock", action="store_true")
+    p_rate.add_argument("--no-telegram", action="store_true")
+
     p_daemon = sub.add_parser(
         "daemon",
         help="Start the 24/7 autonomous scheduler (3 Reels/day peak-hour mood-matched per account)",
@@ -492,20 +503,52 @@ def main(argv: Sequence[str] | None = None) -> int:
         table.add_column("Pattern")
         table.add_column("Hero VFX")
         table.add_column("Polish")
+        table.add_column("Rating")
+        table.add_column("Review")
         table.add_column("IG Media ID")
+        rating_icons = {"excellent": "🌟 exc", "good": "👍 good", "average": "😐 avg", "worst": "👎 worst"}
         for r in rows:
+            ur = str(r.get("user_rating") or "").strip().lower()
             table.add_row(
                 str(r.get("id") or ""),
                 str(r.get("created_at") or "")[:10],
-                str(r.get("subject_name") or r.get("category_name") or "-")[:22],
+                str(r.get("subject_name") or r.get("category_name") or "-")[:20],
                 str(r.get("base_style") or ""),
                 str(r.get("timeline_pattern") or ""),
                 str(r.get("hero_skill") or "-"),
                 str(r.get("polish_skill") or "-"),
+                rating_icons.get(ur, "-"),
+                (str(r.get("user_review") or "").strip()[:32] or "-"),
                 str(r.get("ig_media_id") or "-"),
             )
         console.print(table)
+        lessons = p_db.get_recent_taste_lessons(limit=6)
+        if lessons:
+            console.print(f"[bold cyan]Learned Taste Rules ({len(lessons)} recent):[/bold cyan]")
+            for ls in lessons:
+                console.print(f"  • #{ls.get('pattern_id') or '-'} [{ls.get('rating') or 'note'}] {ls.get('distilled_rule')}")
         return 0
+
+    if args.command == "record-edit-rating":
+        from insta_agent.editing_skills.feedback_learner import process_edit_feedback
+
+        acct = str(args.account)
+        if acct in {"machines", "stories"}:
+            r_db_path = base_settings.destination_db_path(acct)  # type: ignore[arg-type]
+        else:
+            r_db_path = base_settings.for_account(acct).db_path  # type: ignore[arg-type]
+        r_db = Database(r_db_path)
+        res = process_edit_feedback(
+            base_settings,
+            r_db,
+            pattern_id=int(args.pattern_id),
+            rating=str(args.rating or ""),
+            review_text=str(args.review or ""),
+            mock=bool(args.mock),
+            notify_telegram=not bool(args.no_telegram),
+        )
+        console.print(res)
+        return 0 if res.get("status") == "RECORDED" else 1
 
     if args.command == "daemon":
         accounts = ("en", "hi") if args.account == "both" else (args.account,)
@@ -561,6 +604,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             source_mode="drive",
             drive_category=job.category_name,
             drive_folder_id=job.folder_id,
+            drive_folder_name=job.folder_name,
             viral_style=effective_style,  # type: ignore[arg-type]
             destination=("telegram" if args.dry_run else dest),  # type: ignore[arg-type]
             interactive_telegram=False,

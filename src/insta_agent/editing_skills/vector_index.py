@@ -363,6 +363,32 @@ def get_skill_slot_rule(slug: str) -> SlotRule:
     )
 
 
+def edit_recipes_from_db_rows(rows: Sequence[dict]) -> list[EditRecipe]:
+    """Convert SQLite `learned_edit_recipes` rows into `EditRecipe` objects for Vector RAG."""
+    out: list[EditRecipe] = []
+    for item in rows:
+        if not isinstance(item, dict) or not item.get("recipe_id"):
+            continue
+        out.append(
+            EditRecipe(
+                recipe_id=str(item["recipe_id"]),
+                title=str(item.get("title") or item["recipe_id"]),
+                description=str(item.get("description") or ""),
+                media_mode=item.get("media_mode") or "photos",  # type: ignore[arg-type]
+                subject_types=tuple(item.get("subject_types") or ("car",)),
+                energy_level=str(item.get("energy_level") or "hype_aggressive"),
+                base_engine=item.get("base_engine") or "viral_vfx",  # type: ignore[arg-type]
+                base_style=str(item.get("base_style") or "viral_mashup"),
+                grade_mode=str(item.get("grade_mode") or "dark_cinema"),
+                flutter_intensity=str(item.get("flutter_intensity") or "medium"),
+                preferred_hero_skills=tuple(item.get("preferred_hero_skills") or ()),
+                preferred_polish_skills=tuple(item.get("preferred_polish_skills") or ()),
+                performance_score=float(item.get("performance_score") or 1.0),
+            )
+        )
+    return out
+
+
 class LocalVectorIndex:
     """NumPy cosine-similarity index over all 87 skills and proven Edit Recipes."""
 
@@ -373,6 +399,7 @@ class LocalVectorIndex:
         registry: SkillRegistry | None = None,
         mock: bool = False,
         cache_dir: Path | None = None,
+        extra_recipes: Sequence[EditRecipe] = (),
     ) -> None:
         self.settings = settings
         self.registry = registry or SkillRegistry()
@@ -382,6 +409,7 @@ class LocalVectorIndex:
         self.npz_path = self.cache_dir / "smart_vision_vectors.npz"
         self.meta_path = self.cache_dir / "smart_vision_meta.json"
         self.custom_recipes_path = self.cache_dir / "smart_vision_custom_recipes.json"
+        self._extra_recipes = list(extra_recipes)
 
         self.backend: str = "offline_hash" if self.mock else EMBED_MODEL
         self.skills: list[SkillSpec] = self.registry.all_skills()
@@ -392,32 +420,17 @@ class LocalVectorIndex:
         self._ensure_index()
 
     def _load_all_recipes(self) -> list[EditRecipe]:
-        out = list(DEFAULT_EDIT_RECIPES)
+        by_id: dict[str, EditRecipe] = {r.recipe_id: r for r in DEFAULT_EDIT_RECIPES}
         if self.custom_recipes_path.exists():
             try:
                 raw_items = json.loads(self.custom_recipes_path.read_text(encoding="utf-8"))
-                for item in raw_items:
-                    if isinstance(item, dict) and item.get("recipe_id"):
-                        out.append(
-                            EditRecipe(
-                                recipe_id=str(item["recipe_id"]),
-                                title=str(item.get("title") or item["recipe_id"]),
-                                description=str(item.get("description") or ""),
-                                media_mode=item.get("media_mode") or "any",
-                                subject_types=tuple(item.get("subject_types") or ("car",)),
-                                energy_level=str(item.get("energy_level") or "hype_aggressive"),
-                                base_engine=item.get("base_engine") or "viral_vfx",
-                                base_style=str(item.get("base_style") or "viral_mashup"),
-                                grade_mode=str(item.get("grade_mode") or "dark_cinema"),
-                                flutter_intensity=str(item.get("flutter_intensity") or "medium"),
-                                preferred_hero_skills=tuple(item.get("preferred_hero_skills") or ()),
-                                preferred_polish_skills=tuple(item.get("preferred_polish_skills") or ()),
-                                performance_score=float(item.get("performance_score") or 1.0),
-                            )
-                        )
+                for rec in edit_recipes_from_db_rows(raw_items):
+                    by_id[rec.recipe_id] = rec
             except Exception as exc:
                 logger.warning("Could not load custom recipes (%s); using defaults.", exc)
-        return out
+        for rec in self._extra_recipes:
+            by_id[rec.recipe_id] = rec
+        return list(by_id.values())
 
     def _skill_doc_text(self, s: SkillSpec) -> str:
         rule = get_skill_slot_rule(s.slug)
@@ -512,6 +525,8 @@ class LocalVectorIndex:
         media_mode: Literal["photos", "videos", "mixed"] = "photos",
         subject_type: str = "",
         exclude_styles: Sequence[str] = (),
+        blocked_styles: Sequence[str] = (),
+        style_score_adjustments: dict[str, float] | None = None,
         top_k: int = 3,
     ) -> list[tuple[EditRecipe, float]]:
         if len(self.recipes) == 0 or len(self._recipe_vecs) == 0:
@@ -520,12 +535,17 @@ class LocalVectorIndex:
         sims = self._recipe_vecs @ q_vec
         target_mode = "videos" if media_mode in {"videos", "mixed"} else "photos"
         excluded = {s.strip() for s in exclude_styles if s.strip()}
+        blocked = {s.strip() for s in blocked_styles if s.strip()}
+        adj = style_score_adjustments or {}
 
         scored: list[tuple[EditRecipe, float]] = []
         for idx, rec in enumerate(self.recipes):
             if rec.media_mode != "any" and rec.media_mode != target_mode:
                 continue
-            score = float(sims[idx]) * max(0.5, rec.performance_score)
+            if rec.performance_score <= 0.1 or rec.base_style in blocked:
+                continue
+            score = float(sims[idx]) * max(0.35, rec.performance_score)
+            score += float(adj.get(rec.base_style, 0.0)) * 0.45
             if subject_type and subject_type in rec.subject_types:
                 score += 0.12
             if rec.base_style in excluded:
@@ -542,6 +562,7 @@ class LocalVectorIndex:
         allowed_slots: Sequence[SlotName] = ("hero_vfx", "polish_grade"),
         require_clean_cutout_ok: bool = True,
         exclude_slugs: Sequence[str] = (),
+        skill_score_adjustments: dict[str, float] | None = None,
         top_k: int = 8,
     ) -> list[tuple[SkillSpec, SlotName, float]]:
         if len(self.skills) == 0 or len(self._skill_vecs) == 0:
@@ -550,6 +571,7 @@ class LocalVectorIndex:
         sims = self._skill_vecs @ q_vec
         allowed_set = set(allowed_slots)
         excluded = {s.strip() for s in exclude_slugs if s.strip()}
+        adj = skill_score_adjustments or {}
 
         scored: list[tuple[SkillSpec, SlotName, float]] = []
         for idx, spec in enumerate(self.skills):
@@ -560,7 +582,8 @@ class LocalVectorIndex:
                 continue
             if rule.requires_clean_cutout and not require_clean_cutout_ok:
                 continue
-            scored.append((spec, rule.slot, round(float(sims[idx]), 4)))
+            final_sc = float(sims[idx]) + float(adj.get(spec.slug, 0.0)) * 0.45
+            scored.append((spec, rule.slot, round(final_sc, 4)))
 
         scored.sort(key=lambda x: -x[2])
         return scored[: max(1, int(top_k))]

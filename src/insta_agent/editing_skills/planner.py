@@ -136,6 +136,7 @@ def plan_edit_with_gemini(
     target_duration_sec: float = 8.0,
     title_text: str = "",
     caption_text: str = "",
+    user_taste_rules: Sequence[str] = (),
     max_skills: int = 4,
     mock: bool = False,
 ) -> PlanResult:
@@ -169,6 +170,13 @@ def plan_edit_with_gemini(
         f"### SKILL SLUG: `{s.slug}` (#{s.skill_id} — {s.name})\n{s.markdown_body[:1800]}"
         for s in retrieved
     )
+    taste_block = ""
+    clean_rules = [str(r).strip() for r in user_taste_rules if str(r).strip()][:10]
+    if clean_rules:
+        taste_block = (
+            "\n\nOwner's STRICT Taste Rules (learned from past Telegram ratings & written reviews — obey these!):\n"
+            + "\n".join(f"- {r}" for r in clean_rules)
+        )
     prompt = f"""
 You are an expert vertical Instagram Reels editing planner.
 Produce a concise, deterministic JSON edit plan using **ONLY** the retrieved skill slugs below (never invent slugs outside this list!).
@@ -181,7 +189,7 @@ Input video metadata:
 
 Desired duration: ~{target_duration_sec:.1f}s
 Requested title text (optional): {title_text!r}
-Requested caption text (optional): {caption_text!r}
+Requested caption text (optional): {caption_text!r}{taste_block}
 
 Allowed skills (ONLY these {len(retrieved)} retrieved entries):
 {skill_docs_block}

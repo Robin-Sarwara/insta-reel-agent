@@ -137,7 +137,7 @@ async function answerCallbackQuery(env, cbId, text = "") {
   }).catch(() => {});
 }
 
-async function clearInlineKeyboard(env, chatId, messageId) {
+async function editInlineKeyboard(env, chatId, messageId, replyMarkup) {
   if (!env.TELEGRAM_BOT_TOKEN || !chatId || !messageId) return;
   await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/editMessageReplyMarkup`, {
     method: "POST",
@@ -145,9 +145,13 @@ async function clearInlineKeyboard(env, chatId, messageId) {
     body: JSON.stringify({
       chat_id: chatId,
       message_id: messageId,
-      reply_markup: { inline_keyboard: [] },
+      reply_markup: replyMarkup,
     }),
   }).catch(() => {});
+}
+
+async function clearInlineKeyboard(env, chatId, messageId) {
+  await editInlineKeyboard(env, chatId, messageId, { inline_keyboard: [] });
 }
 
 function parseTelegramTrigger(rawText) {
@@ -398,6 +402,52 @@ export default {
           );
           await clearInlineKeyboard(env, chatId, cbMessageId);
           await handleTriggerAction(env, chatId, action, acct);
+        } else if (cbData.startsWith("editrate:")) {
+          const parts = cbData.split(":");
+          const acct = (parts[1] || "machines").trim().toLowerCase();
+          const patternId = String(parts[2] || "").trim();
+          const action = (parts[3] || "").trim().toLowerCase();
+          if (!/^\d+$/.test(patternId)) {
+            await answerCallbackQuery(env, cb.id, "Invalid edit ID.");
+          } else if (action === "review") {
+            await answerCallbackQuery(env, cb.id, "Reply with your review!");
+            await sendTelegramReply(
+              env,
+              chatId,
+              `✍️ [review:${acct}:${patternId}] Reply to this message with your review for Edit #${patternId} (what you liked or disliked — e.g. 'motion blur looks bad, remove split panel on luxury cars'):`,
+              { force_reply: true, selective: true, input_field_placeholder: "Write your feedback..." }
+            );
+          } else if (["excellent", "good", "average", "worst"].includes(action)) {
+            const badges = {
+              excellent: "🌟 Excellent",
+              good: "👍 Good",
+              average: "😐 Average",
+              worst: "👎 Worst (Blocked)",
+            };
+            await answerCallbackQuery(env, cb.id, `Saved: ${badges[action]}`);
+            await editInlineKeyboard(env, chatId, cbMessageId, {
+              inline_keyboard: [
+                [{ text: `✅ Rated: ${badges[action]}`, callback_data: "trigger:noop" }],
+                [{ text: "✍️ Add Written Review", callback_data: `editrate:${acct}:${patternId}:review` }],
+              ],
+            });
+            await dispatchNamedWorkflow(env, "record_edit_rating.yml", {
+              account: acct,
+              pattern_id: patternId,
+              rating: action,
+              review_text: "",
+            });
+            await sendTelegramReply(
+              env,
+              chatId,
+              `✍️ [review:${acct}:${patternId}] Rated Edit #${patternId} as ${badges[action]}! Updating Smart Vision now (~30s).\n\nWant to tell me WHY? Simply reply to this message with your feedback (or ignore if done).`,
+              { force_reply: true, selective: true, input_field_placeholder: "Optional: tell me what to fix..." }
+            );
+          } else {
+            await answerCallbackQuery(env, cb.id, "");
+          }
+        } else if (cbData === "trigger:noop") {
+          await answerCallbackQuery(env, cb.id, "Already saved!");
         } else if (cbData === "trigger:status") {
           await answerCallbackQuery(env, cb.id, "Checking status...");
           const { activeRun, latestRun } = await getActiveWorkflowRun(env);
@@ -410,6 +460,27 @@ export default {
           await answerCallbackQuery(env, cb.id, "Stopping Reel Agent...");
           await handleCancelAction(env, chatId);
         }
+        return Response.json({ ok: true });
+      }
+
+      // Capture stateless written review replies for `[review:<account>:<pattern_id>]`
+      const replyText = msg && msg.reply_to_message ? String(msg.reply_to_message.text || "") : "";
+      const revMatch = replyText.match(/\[review:([a-z]+):(\d+)\]/i);
+      if (revMatch && msg && typeof msg.text === "string" && msg.text.trim()) {
+        const revAcct = revMatch[1].toLowerCase();
+        const revPid = revMatch[2];
+        const reviewBody = msg.text.trim().slice(0, 600);
+        await dispatchNamedWorkflow(env, "record_edit_rating.yml", {
+          account: revAcct,
+          pattern_id: revPid,
+          rating: "",
+          review_text: reviewBody,
+        });
+        await sendTelegramReply(
+          env,
+          chatId,
+          `🧠 Got your review for Edit #${revPid}! Distilling your rule & training Smart Vision now (~30s)...`
+        );
         return Response.json({ ok: true });
       }
 

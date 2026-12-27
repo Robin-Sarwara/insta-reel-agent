@@ -3288,3 +3288,63 @@ def request_telegram_upload_caption_approval(
         send_telegram_message(settings, f"⏱️ No reply in {secs_label} — auto-publishing your Reel to Instagram now!")
         return "timeout", ""
 
+
+def send_telegram_edit_rating_prompt(
+    settings: Settings,
+    *,
+    account: str,
+    pattern_id: int,
+    subject_label: str,
+    base_style: str,
+    timeline_pattern: str,
+    hero_skill: str,
+    polish_skill: str,
+    permalink: str = "",
+) -> bool:
+    """Send an always-on Telegram inline rating card (handled 24/7 by Cloudflare Worker)."""
+    if not settings.has_telegram or pattern_id <= 0:
+        return False
+    acct = (account or "machines").strip().lower()
+    link_line = f"\nLink: {permalink}" if permalink else ""
+    text = (
+        f"Rate Edit #{pattern_id} — {subject_label or 'Vehicle Edit'}\n"
+        f"• Style: {base_style} ({timeline_pattern})\n"
+        f"• Skills: {hero_skill or 'base'} + {polish_skill or 'none'}"
+        f"{link_line}\n\n"
+        "Tap a rating below (or tap Write Review to tell me what to fix — Smart Vision learns from every rating!):"
+    )
+    reply_markup = {
+        "inline_keyboard": [
+            [
+                {"text": "🌟 Excellent", "callback_data": f"editrate:{acct}:{pattern_id}:excellent"},
+                {"text": "👍 Good", "callback_data": f"editrate:{acct}:{pattern_id}:good"},
+            ],
+            [
+                {"text": "😐 Average", "callback_data": f"editrate:{acct}:{pattern_id}:average"},
+                {"text": "👎 Worst (Block)", "callback_data": f"editrate:{acct}:{pattern_id}:worst"},
+            ],
+            [
+                {"text": "✍️ Write Review", "callback_data": f"editrate:{acct}:{pattern_id}:review"},
+            ],
+        ]
+    }
+    url = f"https://api.telegram.org/bot{settings.telegram_bot_token}/sendMessage"
+    try:
+        with httpx.Client(timeout=15.0) as client:
+            resp = client.post(
+                url,
+                json={
+                    "chat_id": settings.telegram_chat_id,
+                    "text": text[:3900],
+                    "disable_web_page_preview": True,
+                    "reply_markup": reply_markup,
+                },
+            )
+            if resp.status_code != 200:
+                logger.warning("Telegram edit rating prompt failed (%s): %s", resp.status_code, resp.text[:200])
+                return False
+            return True
+    except Exception as exc:
+        logger.warning("Telegram edit rating prompt error: %s", exc)
+        return False
+

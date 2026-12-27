@@ -38,7 +38,11 @@ from insta_agent.editing_skills.planner import (
     plan_edit_with_gemini,
 )
 from insta_agent.editing_skills.registry import SkillRegistry
-from insta_agent.editing_skills.vector_index import LocalVectorIndex, get_skill_slot_rule
+from insta_agent.editing_skills.vector_index import (
+    LocalVectorIndex,
+    edit_recipes_from_db_rows,
+    get_skill_slot_rule,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -242,6 +246,7 @@ def analyze_media_with_vision(
     video_paths: Sequence[Path] = (),
     subject_hint: str = "",
     user_instructions: str = "",
+    user_taste_rules: Sequence[str] = (),
     mock: bool = False,
 ) -> MediaVisionProfile:
     """Inspect thumbnails/keyframes with Gemini Vision (cheap 512px JPEGs) + local CV fallback."""
@@ -260,13 +265,21 @@ def analyze_media_with_vision(
     if mock or not settings.has_gemini or not thumbs:
         return fallback
 
+    taste_note = ""
+    clean_rules = [str(r).strip() for r in user_taste_rules if str(r).strip()][:8]
+    if clean_rules:
+        taste_note = (
+            "\nOwner's learned taste preferences (from past ratings/reviews — factor these into `vibe_search_query` and `energy_level`):\n"
+            + "\n".join(f"- {r}" for r in clean_rules)
+            + "\n"
+        )
     prompt = f"""
 You are the Smart Vision director for an Instagram Reels editing agent.
 Look closely at the attached frames ({media_mode}) and classify the footage accurately.
 
 Context hint: {subject_hint or "(none)"}
 User request: {user_instructions or "(none)"}
-Measured average frame brightness (0-255): {mean_luma:.1f}
+Measured average frame brightness (0-255): {mean_luma:.1f}{taste_note}
 
 Rules:
 - Set `clean_cutout_subject=true` ONLY if the main subject (car/bike) is crisp, centered, and cleanly separated from the background (NOT blurry shaky wide crowds or obstructed shots).
@@ -334,6 +347,8 @@ def route_smart_vision_edit(
     user_instructions: str = "",
     recent_styles: Sequence[str] = (),
     recent_patterns: Sequence[dict[str, Any]] = (),
+    feedback_profile: dict[str, Any] | None = None,
+    learned_recipes: Sequence[dict[str, Any]] = (),
     target_duration_sec: float = 16.0,
     title_text: str = "",
     mock: bool = False,
@@ -344,8 +359,19 @@ def route_smart_vision_edit(
     from insta_agent.drive_queue import is_ground_vehicle_category
     from insta_agent.viral_vfx import allowed_viral_styles_for_category
 
+    fb = feedback_profile or {}
+    blocked_sigs: set[str] = set(fb.get("blocked_signatures") or ())
+    rare_sigs: set[str] = set(fb.get("rare_signatures") or ())
+    quarantined_styles: set[str] = set(fb.get("quarantined_styles") or ())
+    quarantined_skills: set[str] = set(fb.get("quarantined_skills") or ())
+    style_scores: dict[str, float] = dict(fb.get("style_scores") or {})
+    skill_scores: dict[str, float] = dict(fb.get("skill_scores") or {})
+    pattern_scores: dict[str, float] = dict(fb.get("pattern_scores") or {})
+    taste_lessons: list[str] = [str(r) for r in (fb.get("taste_lessons") or ())]
+
     reg = registry or SkillRegistry()
-    v_idx = vector_index or LocalVectorIndex(settings, registry=reg, mock=mock)
+    extra_recs = edit_recipes_from_db_rows(learned_recipes) if learned_recipes else []
+    v_idx = vector_index or LocalVectorIndex(settings, registry=reg, mock=mock, extra_recipes=extra_recs)
 
     subject_hint = f"{category_name} {subject_name}".strip()
     profile = analyze_media_with_vision(
@@ -354,6 +380,7 @@ def route_smart_vision_edit(
         video_paths=video_paths,
         subject_hint=subject_hint,
         user_instructions=user_instructions,
+        user_taste_rules=taste_lessons,
         mock=mock,
     )
 
@@ -362,25 +389,29 @@ def route_smart_vision_edit(
         "video_crazy_edit" if len(video_paths) > 0 else "viral_vfx"
     )
 
-    # Query Vector DB for top matching Edit Recipes
+    # Query Vector DB for top matching Edit Recipes (honors user ratings & blocks!)
     matched_recipes_raw = v_idx.search_recipes(
         profile.vibe_search_query,
         media_mode=profile.media_mode,
         subject_type=profile.subject_type,
         exclude_styles=list(recent_base_styles),
-        top_k=3,
+        blocked_styles=list(quarantined_styles),
+        style_score_adjustments=style_scores,
+        top_k=5,
     )
     is_gv = (
         is_ground_vehicle_category(category_name)
         if category_name
         else (profile.subject_type in {"car", "bike"})
     )
-    allowed_style_keys = [
+    raw_allowed_style_keys = [
         k
         for k, _lbl in allowed_viral_styles_for_category(
             category_name, is_ground_vehicle=is_gv, include_auto=False
         )
     ]
+    non_quarantined_styles = [k for k in raw_allowed_style_keys if k not in quarantined_styles]
+    allowed_style_keys = non_quarantined_styles or raw_allowed_style_keys
 
     # Pick base style from top vector recipe respecting category constraints & offline fallback compatibility
     chosen_style = ""
@@ -409,19 +440,33 @@ def route_smart_vision_edit(
         if "portal_slide_reveal" in allowed_style_keys and "portal_slide_reveal" not in recent_base_styles:
             chosen_style = "portal_slide_reveal"
 
-    # Query Vector DB for conflict-free finishing skills (STRICTLY max 1 hero_vfx + 1 polish_grade + qc!)
+    # Query Vector DB for conflict-free finishing skills (honors quarantined & rated skills!)
+    hero_exclude = list(recent_hero_skills | quarantined_skills)
     hero_candidates = v_idx.search_skills(
         profile.vibe_search_query,
         allowed_slots=("hero_vfx",),
         require_clean_cutout_ok=profile.clean_cutout_subject,
-        exclude_slugs=list(recent_hero_skills),
-        top_k=5,
+        exclude_slugs=hero_exclude,
+        skill_score_adjustments=skill_scores,
+        top_k=8,
     )
+    if not hero_candidates:
+        # Relax recency first, NEVER relax quarantine unless zero skills remain
+        hero_candidates = v_idx.search_skills(
+            profile.vibe_search_query,
+            allowed_slots=("hero_vfx",),
+            require_clean_cutout_ok=profile.clean_cutout_subject,
+            exclude_slugs=list(quarantined_skills),
+            skill_score_adjustments=skill_scores,
+            top_k=8,
+        )
     polish_candidates = v_idx.search_skills(
         profile.vibe_search_query,
         allowed_slots=("polish_grade",),
         require_clean_cutout_ok=True,
-        top_k=4,
+        exclude_slugs=list(quarantined_skills),
+        skill_score_adjustments=skill_scores,
+        top_k=6,
     )
 
     hero_skill = ""
@@ -430,6 +475,7 @@ def route_smart_vision_edit(
             rule = get_skill_slot_rule(pref)
             if (
                 pref not in recent_hero_skills
+                and pref not in quarantined_skills
                 and reg.get(pref) is not None
                 and (not rule.requires_clean_cutout or profile.clean_cutout_subject)
             ):
@@ -441,18 +487,19 @@ def route_smart_vision_edit(
     polish_skill = ""
     if top_recipe:
         for pref in top_recipe.preferred_polish_skills:
-            if reg.get(pref) is not None:
+            if pref not in quarantined_skills and reg.get(pref) is not None:
                 polish_skill = pref
                 break
     if not polish_skill and polish_candidates:
         polish_skill = polish_candidates[0][0].slug
 
-    # Rotate Timeline Choreography Pattern & guarantee NO duplicate full pattern signature!
+    # Rotate Timeline Choreography Pattern & HARD-BLOCK `worst` + cool down `average` combos!
     used_signatures = {
         str(p.get("pattern_signature") or "").strip()
         for p in recent_patterns
         if str(p.get("pattern_signature") or "").strip()
     }
+    avoid_signatures = blocked_sigs | rare_sigs | used_signatures
     recent_tp = [
         str(p.get("timeline_pattern") or "").strip()
         for p in list(recent_patterns)[:2]
@@ -464,12 +511,18 @@ def route_smart_vision_edit(
         if str(p.get("polish_skill") or "").strip()
     }
 
-    preferred_tps = [
-        tp_key
-        for tp_key, tp_cfg in TIMELINE_PATTERNS.items()
-        if profile.energy_level in tp_cfg["preferred_energies"]
-    ]
-    other_tps = [tp_key for tp_key in TIMELINE_PATTERNS if tp_key not in preferred_tps]
+    preferred_tps = sorted(
+        [
+            tp_key
+            for tp_key, tp_cfg in TIMELINE_PATTERNS.items()
+            if profile.energy_level in tp_cfg["preferred_energies"]
+        ],
+        key=lambda k: -float(pattern_scores.get(k, 0.0)),
+    )
+    other_tps = sorted(
+        [tp_key for tp_key in TIMELINE_PATTERNS if tp_key not in preferred_tps],
+        key=lambda k: -float(pattern_scores.get(k, 0.0)),
+    )
     ordered_tps = [
         *[k for k in preferred_tps if k not in recent_tp],
         *[k for k in other_tps if k not in recent_tp],
@@ -481,40 +534,47 @@ def route_smart_vision_edit(
     def _sig(bs: str, tp: str, hs: str, ps: str) -> str:
         return f"{bs}|{tp}|{hs}|{ps}"
 
-    # If the exact combo signature was used recently, rotate pattern -> polish -> hero
-    if _sig(chosen_style, timeline_pattern, hero_skill, polish_skill) in used_signatures:
-        found_fresh = False
+    # Strictly avoid blocked (`worst`), rare (`average`), and recently used combos!
+    def _pick_fresh_combo(disallowed: set[str]) -> bool:
+        nonlocal chosen_style, timeline_pattern, hero_skill, polish_skill
+        if _sig(chosen_style, timeline_pattern, hero_skill, polish_skill) not in disallowed:
+            return True
         for tp_cand in ordered_tps:
-            if _sig(chosen_style, tp_cand, hero_skill, polish_skill) not in used_signatures:
+            if _sig(chosen_style, tp_cand, hero_skill, polish_skill) not in disallowed:
                 timeline_pattern = tp_cand
-                found_fresh = True
-                break
-        if not found_fresh:
-            polish_pool = [sp.slug for sp, _sl, _sc in polish_candidates if sp.slug != hero_skill]
-            for ps_cand in [*[p for p in polish_pool if p not in recent_polish], *polish_pool]:
+                return True
+        polish_pool = [sp.slug for sp, _sl, _sc in polish_candidates if sp.slug != hero_skill]
+        for ps_cand in [*[p for p in polish_pool if p not in recent_polish], *polish_pool]:
+            for tp_cand in ordered_tps:
+                if _sig(chosen_style, tp_cand, hero_skill, ps_cand) not in disallowed:
+                    polish_skill = ps_cand
+                    timeline_pattern = tp_cand
+                    return True
+        hero_pool = [sp.slug for sp, _sl, _sc in hero_candidates]
+        for hs_cand in hero_pool:
+            for ps_cand in [polish_skill, *[sp.slug for sp, _sl, _sc in polish_candidates if sp.slug != hs_cand]]:
                 for tp_cand in ordered_tps:
-                    if _sig(chosen_style, tp_cand, hero_skill, ps_cand) not in used_signatures:
+                    if _sig(chosen_style, tp_cand, hs_cand, ps_cand) not in disallowed:
+                        hero_skill = hs_cand
                         polish_skill = ps_cand
                         timeline_pattern = tp_cand
-                        found_fresh = True
-                        break
-                if found_fresh:
-                    break
-        if not found_fresh:
-            hero_pool = [sp.slug for sp, _sl, _sc in hero_candidates]
-            for hs_cand in hero_pool:
+                        return True
+        # Rotate base style too before ever touching a blocked combo!
+        for bs_cand in allowed_style_keys:
+            for hs_cand in hero_pool or [hero_skill]:
                 for ps_cand in [polish_skill, *[sp.slug for sp, _sl, _sc in polish_candidates if sp.slug != hs_cand]]:
                     for tp_cand in ordered_tps:
-                        if _sig(chosen_style, tp_cand, hs_cand, ps_cand) not in used_signatures:
+                        if _sig(bs_cand, tp_cand, hs_cand, ps_cand) not in disallowed:
+                            chosen_style = bs_cand
                             hero_skill = hs_cand
                             polish_skill = ps_cand
                             timeline_pattern = tp_cand
-                            found_fresh = True
-                            break
-                    if found_fresh:
-                        break
-                if found_fresh:
-                    break
+                            return True
+        return False
+
+    if not _pick_fresh_combo(avoid_signatures):
+        # Relax recent_used & average only — NEVER relax permanent `blocked_sigs` (`worst`)!
+        _pick_fresh_combo(blocked_sigs)
     elif polish_skill in recent_polish and len(polish_candidates) > 1:
         alt_ps = next(
             (
@@ -522,7 +582,7 @@ def route_smart_vision_edit(
                 for sp, _sl, _sc in polish_candidates
                 if sp.slug not in recent_polish
                 and sp.slug != hero_skill
-                and _sig(chosen_style, timeline_pattern, hero_skill, sp.slug) not in used_signatures
+                and _sig(chosen_style, timeline_pattern, hero_skill, sp.slug) not in avoid_signatures
             ),
             "",
         )
@@ -562,6 +622,7 @@ def route_smart_vision_edit(
         requested_slugs=selected_slugs,
         target_duration_sec=target_duration_sec,
         title_text=title_text,
+        user_taste_rules=taste_lessons,
         max_skills=max(1, len(selected_slugs)),
         mock=mock,
     )
