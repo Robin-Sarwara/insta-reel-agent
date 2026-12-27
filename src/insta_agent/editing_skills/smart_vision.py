@@ -74,6 +74,34 @@ class _GeminiVisionProfileSchema(BaseModel):
     )
 
 
+TIMELINE_PATTERNS: dict[str, dict[str, Any]] = {
+    "drop_climax": {
+        "label": "Drop Climax (3.0s buildup -> drop slam)",
+        "buildup_sec": 3.0,
+        "peak_trigger": "drop",
+        "preferred_energies": ("hype_aggressive", "cinematic_dramatic"),
+    },
+    "instant_hook": {
+        "label": "Instant Hook (1.5s scroll-stopper -> fast rush)",
+        "buildup_sec": 1.5,
+        "peak_trigger": "hook",
+        "preferred_energies": ("hype_aggressive",),
+    },
+    "double_peak": {
+        "label": "Double Peak (2.4s dual climax -> punch loop)",
+        "buildup_sec": 2.4,
+        "peak_trigger": "dual",
+        "preferred_energies": ("hype_aggressive", "cinematic_dramatic"),
+    },
+    "slow_burn": {
+        "label": "Slow-Burn (3.6s glide -> mid-chorus bloom)",
+        "buildup_sec": 3.6,
+        "peak_trigger": "chorus",
+        "preferred_energies": ("luxury_smooth", "story_emotional", "cinematic_dramatic"),
+    },
+}
+
+
 @dataclass
 class SmartVisionDecision:
     profile: MediaVisionProfile
@@ -88,6 +116,9 @@ class SmartVisionDecision:
     hero_skill: str
     polish_skill: str
     reason: str
+    timeline_pattern: str = "drop_climax"
+    buildup_sec: float = 3.0
+    pattern_signature: str = ""
 
 
 def _resize_to_jpeg_bytes(bgr: np.ndarray, max_side: int = 512) -> bytes | None:
@@ -302,6 +333,7 @@ def route_smart_vision_edit(
     subject_name: str = "",
     user_instructions: str = "",
     recent_styles: Sequence[str] = (),
+    recent_patterns: Sequence[dict[str, Any]] = (),
     target_duration_sec: float = 16.0,
     title_text: str = "",
     mock: bool = False,
@@ -415,6 +447,93 @@ def route_smart_vision_edit(
     if not polish_skill and polish_candidates:
         polish_skill = polish_candidates[0][0].slug
 
+    # Rotate Timeline Choreography Pattern & guarantee NO duplicate full pattern signature!
+    used_signatures = {
+        str(p.get("pattern_signature") or "").strip()
+        for p in recent_patterns
+        if str(p.get("pattern_signature") or "").strip()
+    }
+    recent_tp = [
+        str(p.get("timeline_pattern") or "").strip()
+        for p in list(recent_patterns)[:2]
+        if str(p.get("timeline_pattern") or "").strip()
+    ]
+    recent_polish = {
+        str(p.get("polish_skill") or "").strip()
+        for p in list(recent_patterns)[:2]
+        if str(p.get("polish_skill") or "").strip()
+    }
+
+    preferred_tps = [
+        tp_key
+        for tp_key, tp_cfg in TIMELINE_PATTERNS.items()
+        if profile.energy_level in tp_cfg["preferred_energies"]
+    ]
+    other_tps = [tp_key for tp_key in TIMELINE_PATTERNS if tp_key not in preferred_tps]
+    ordered_tps = [
+        *[k for k in preferred_tps if k not in recent_tp],
+        *[k for k in other_tps if k not in recent_tp],
+        *[k for k in preferred_tps if k in recent_tp],
+        *[k for k in other_tps if k in recent_tp],
+    ]
+    timeline_pattern = ordered_tps[0]
+
+    def _sig(bs: str, tp: str, hs: str, ps: str) -> str:
+        return f"{bs}|{tp}|{hs}|{ps}"
+
+    # If the exact combo signature was used recently, rotate pattern -> polish -> hero
+    if _sig(chosen_style, timeline_pattern, hero_skill, polish_skill) in used_signatures:
+        found_fresh = False
+        for tp_cand in ordered_tps:
+            if _sig(chosen_style, tp_cand, hero_skill, polish_skill) not in used_signatures:
+                timeline_pattern = tp_cand
+                found_fresh = True
+                break
+        if not found_fresh:
+            polish_pool = [sp.slug for sp, _sl, _sc in polish_candidates if sp.slug != hero_skill]
+            for ps_cand in [*[p for p in polish_pool if p not in recent_polish], *polish_pool]:
+                for tp_cand in ordered_tps:
+                    if _sig(chosen_style, tp_cand, hero_skill, ps_cand) not in used_signatures:
+                        polish_skill = ps_cand
+                        timeline_pattern = tp_cand
+                        found_fresh = True
+                        break
+                if found_fresh:
+                    break
+        if not found_fresh:
+            hero_pool = [sp.slug for sp, _sl, _sc in hero_candidates]
+            for hs_cand in hero_pool:
+                for ps_cand in [polish_skill, *[sp.slug for sp, _sl, _sc in polish_candidates if sp.slug != hs_cand]]:
+                    for tp_cand in ordered_tps:
+                        if _sig(chosen_style, tp_cand, hs_cand, ps_cand) not in used_signatures:
+                            hero_skill = hs_cand
+                            polish_skill = ps_cand
+                            timeline_pattern = tp_cand
+                            found_fresh = True
+                            break
+                    if found_fresh:
+                        break
+                if found_fresh:
+                    break
+    elif polish_skill in recent_polish and len(polish_candidates) > 1:
+        alt_ps = next(
+            (
+                sp.slug
+                for sp, _sl, _sc in polish_candidates
+                if sp.slug not in recent_polish
+                and sp.slug != hero_skill
+                and _sig(chosen_style, timeline_pattern, hero_skill, sp.slug) not in used_signatures
+            ),
+            "",
+        )
+        if alt_ps:
+            polish_skill = alt_ps
+
+    tp_meta = TIMELINE_PATTERNS[timeline_pattern]
+    buildup_sec = float(tp_meta["buildup_sec"])
+    peak_trigger = str(tp_meta["peak_trigger"])
+    pattern_signature = _sig(chosen_style, timeline_pattern, hero_skill, polish_skill)
+
     selected_slugs: list[str] = []
     if profile.has_speech and reg.get("word-by-word-auto-captions") is not None:
         selected_slugs.append("word-by-word-auto-captions")
@@ -436,6 +555,9 @@ def route_smart_vision_edit(
             "lighting_mood": profile.lighting_mood,
             "energy_level": profile.energy_level,
             "clean_cutout_subject": profile.clean_cutout_subject,
+            "timeline_pattern": timeline_pattern,
+            "buildup_sec": buildup_sec,
+            "peak_trigger": peak_trigger,
         },
         requested_slugs=selected_slugs,
         target_duration_sec=target_duration_sec,
@@ -466,7 +588,8 @@ def route_smart_vision_edit(
     recipe_label = f"{top_recipe.title}" if top_recipe else chosen_style
     reason = (
         f"Vector match '{recipe_label}' ({profile.subject_type}, {profile.lighting_mood}, "
-        f"{profile.energy_level}) -> {base_engine} [{chosen_style}] + {hero_skill or 'clean-base'}."
+        f"{profile.energy_level}) -> {base_engine} [{chosen_style}] | pattern={timeline_pattern} ({buildup_sec:.1f}s) "
+        f"+ {hero_skill or 'clean-base'} + {polish_skill or 'none'}."
     )
 
     cand_scores = [
@@ -486,6 +609,9 @@ def route_smart_vision_edit(
         hero_skill=hero_skill,
         polish_skill=polish_skill,
         reason=reason,
+        timeline_pattern=timeline_pattern,
+        buildup_sec=buildup_sec,
+        pattern_signature=pattern_signature,
     )
 
 
@@ -515,6 +641,9 @@ def apply_smart_vision_finishing_chain(
         "candidate_skill_scores": decision.candidate_skill_scores,
         "hero_skill": decision.hero_skill,
         "polish_skill": decision.polish_skill,
+        "timeline_pattern": decision.timeline_pattern,
+        "buildup_sec": decision.buildup_sec,
+        "pattern_signature": decision.pattern_signature,
         "reason": decision.reason,
         "finishing_passed": exec_res.passed,
         "repair_attempted": exec_res.repair_attempted,
@@ -620,7 +749,7 @@ def render_smart_vision_edit(
             grade_mode=decision.grade_mode,
             no_title=not bool(title_main or subject_name),
             target_duration_sec=target_duration_sec,
-            buildup_sec=2.5,
+            buildup_sec=decision.buildup_sec,
             song_title=song_title,
             mock=mock,
         )
@@ -639,7 +768,7 @@ def render_smart_vision_edit(
             grade_mode=decision.grade_mode,  # type: ignore[arg-type]
             flutter_intensity=decision.flutter_intensity,  # type: ignore[arg-type]
             target_duration_sec=target_duration_sec,
-            buildup_sec=2.5,
+            buildup_sec=decision.buildup_sec,
             fps=60,
             bass_flutter=(decision.base_style not in {"soft_cinema_slowmo", "part_flash_glow", "lyrical_car_edit", "portal_slide_reveal"}),
             song_title=song_title,
@@ -666,6 +795,9 @@ def render_smart_vision_edit(
         "grade_mode": decision.grade_mode,
         "hero_skill": decision.hero_skill,
         "polish_skill": decision.polish_skill,
+        "timeline_pattern": decision.timeline_pattern,
+        "buildup_sec": decision.buildup_sec,
+        "pattern_signature": decision.pattern_signature,
         "skill_steps": [s.skill_slug for s in decision.skill_plan.steps],
         "matched_recipes": decision.matched_recipes,
         "profile": decision.profile.model_dump(),

@@ -3405,6 +3405,7 @@ def run_editor_pipeline(
             from insta_agent.editing_skills.smart_vision import route_smart_vision_edit
 
             recent_ed_styles = db.get_recent_edit_styles(limit=6)
+            recent_patterns = db.get_recent_edit_patterns(limit=25)
             img_only = [p for k, p in media_files if k != "video"]
             vid_only = [p for k, p in media_files if k == "video"]
             sv_decision = route_smart_vision_edit(
@@ -3415,6 +3416,7 @@ def run_editor_pipeline(
                 subject_name=active_drive_folder_name,
                 user_instructions=f"{brief.raw_transcript} {brief.normalized_instructions}".strip(),
                 recent_styles=recent_ed_styles,
+                recent_patterns=recent_patterns,
                 mock=mock,
             )
             selected_viral_style = sv_decision.base_style  # type: ignore[assignment]
@@ -3428,7 +3430,7 @@ def run_editor_pipeline(
                     settings,
                     f"🧠 **Smart Vision Plan** ({sv_decision.profile.subject_type} · {sv_decision.profile.energy_level})\n"
                     f"• Recipe: `{top_rec}` → **{sv_decision.base_engine} [{selected_viral_style}]**\n"
-                    f"• Skills: `{chain_txt}`",
+                    f"• Pattern: `{sv_decision.timeline_pattern}` ({sv_decision.buildup_sec:.1f}s buildup) · Skills: `{chain_txt}`",
                 )
 
         if selected_viral_style is not None:
@@ -3640,6 +3642,7 @@ def run_editor_pipeline(
                             f"🎬 Watching {len(video_media_paths)} real video(s): {len(video_report.highlights)} highlight cuts selected"
                             + (f"\n• Trimmed: {'; '.join(video_report.cut_out_notes[:2])}" if video_report.cut_out_notes else ""),
                         )
+                    eff_buildup = sv_decision.buildup_sec if sv_decision is not None else 3.0
                     v_res = render_crazy_video_montage(
                         settings,
                         video_paths=video_media_paths,
@@ -3654,11 +3657,12 @@ def run_editor_pipeline(
                         grade_mode=eff_grade,
                         no_title=v_no_title,
                         target_duration_sec=v_dur,
-                        buildup_sec=3.0,
+                        buildup_sec=eff_buildup,
                         song_title=viral_music_title,
                         mock=mock,
                     )
                 else:
+                    eff_buildup = sv_decision.buildup_sec if sv_decision is not None else 3.0
                     v_res = render_viral_car_edit(
                         settings,
                         image_paths=[p for _, p in media_files],
@@ -3675,7 +3679,7 @@ def run_editor_pipeline(
                         flutter_intensity=eff_flutter,  # type: ignore[arg-type]
                         no_title=v_no_title,
                         target_duration_sec=v_dur,
-                        buildup_sec=3.0,
+                        buildup_sec=eff_buildup,
                         fps=60,
                         bass_flutter=(selected_viral_style not in {"soft_cinema_slowmo", "part_flash_glow", "lyrical_car_edit", "portal_slide_reveal"}),
                         song_title=viral_music_title,
@@ -3759,6 +3763,29 @@ def run_editor_pipeline(
                             settings,
                             f"ℹ️ '{chosen_dest.upper()}' Instagram account isn't connected yet (add credentials in .env / GitHub Secrets). Sending your edited Reel here instead!",
                         )
+
+                if sv_decision is not None:
+                    try:
+                        ig_mid = ""
+                        up_obj = v_res.get("ig_upload_result")
+                        if isinstance(up_obj, dict):
+                            ig_mid = str(up_obj.get("ig_media_id") or "")
+                        db.record_edit_pattern(
+                            category_name=active_drive_category,
+                            subject_name=active_drive_folder_name,
+                            base_engine=sv_decision.base_engine,
+                            base_style=str(v_res.get("style") or selected_viral_style),
+                            timeline_pattern=sv_decision.timeline_pattern,
+                            hero_skill=sv_decision.hero_skill,
+                            polish_skill=sv_decision.polish_skill,
+                            skills=[s.skill_slug for s in sv_decision.skill_plan.steps],
+                            ig_media_id=ig_mid,
+                            video_path=str(out_video),
+                        )
+                        v_res["timeline_pattern"] = sv_decision.timeline_pattern
+                        v_res["pattern_signature"] = sv_decision.pattern_signature
+                    except Exception as pat_exc:
+                        logger.warning("Failed to record edit pattern history: %s", pat_exc)
 
                 if settings.has_telegram and not mock and not ig_uploaded:
                     tg_cap = (

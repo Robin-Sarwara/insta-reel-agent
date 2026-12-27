@@ -270,3 +270,26 @@ def test_recent_video_ids_last_20_reels_window(tmp_path: Path) -> None:
     assert len(recent) == 20
 
 
+def test_edit_pattern_history_roundtrip(tmp_path: Path) -> None:
+    db = Database(tmp_path / "machines.db")
+    pid = db.record_edit_pattern(
+        category_name="Cars",
+        subject_name="Bugatti Chiron",
+        base_engine="viral_vfx",
+        base_style="soft_cinema_slowmo",
+        timeline_pattern="slow_burn",
+        hero_skill="light-simulation-halation-leaks",
+        polish_skill="music-remix-natural-ending",
+        skills=["light-simulation-halation-leaks", "music-remix-natural-ending", "final-polish-qc-pass"],
+        ig_media_id="17999999999",
+        video_path="out/bugatti.mp4",
+    )
+    assert pid >= 1
+    rows = db.get_recent_edit_patterns(limit=10)
+    assert len(rows) == 1
+    assert rows[0]["timeline_pattern"] == "slow_burn"
+    assert rows[0]["skills"] == ["light-simulation-halation-leaks", "music-remix-natural-ending", "final-polish-qc-pass"]
+    sigs = db.get_recent_pattern_signatures(limit=10)
+    assert "soft_cinema_slowmo|slow_burn|light-simulation-halation-leaks|music-remix-natural-ending" in sigs
+
+

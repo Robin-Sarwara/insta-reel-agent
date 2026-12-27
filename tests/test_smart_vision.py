@@ -197,3 +197,48 @@ def test_final_polish_qc_pass_bitrate_cap_stays_compact(tmp_path: Path) -> None:
     )
     assert out.exists()
     assert meta["size_mb"] < 25.0
+
+
+def test_smart_vision_rotates_timeline_patterns_and_never_repeats_signatures(tmp_path: Path) -> None:
+    s = Settings(data_dir=tmp_path, gemini_api_key="")
+    fake_img = tmp_path / "car.png"
+    fake_img.write_bytes(b"IMG")
+    profile = MediaVisionProfile(
+        media_mode="photos",
+        subject_type="car",
+        energy_level="hype_aggressive",
+        lighting_mood="dark_neon",
+        has_speech=False,
+        clean_cutout_subject=True,
+        visual_summary="Dark studio supercar shots.",
+        vibe_search_query="dark moody studio supercar phonk drop bass",
+    )
+    seen_sigs: set[str] = set()
+    recent_pats: list[dict] = []
+    buildups: set[float] = set()
+    with patch("insta_agent.editing_skills.smart_vision.analyze_media_with_vision", return_value=profile):
+        for _ in range(6):
+            dec = route_smart_vision_edit(
+                s,
+                image_paths=[fake_img],
+                category_name="Cars",
+                subject_name="Porsche 911 GT3",
+                recent_patterns=recent_pats,
+                mock=True,
+            )
+            assert dec.pattern_signature not in seen_sigs, f"Repeated pattern: {dec.pattern_signature}"
+            seen_sigs.add(dec.pattern_signature)
+            buildups.add(dec.buildup_sec)
+            if recent_pats:
+                assert dec.timeline_pattern != recent_pats[0]["timeline_pattern"]
+            recent_pats.insert(
+                0,
+                {
+                    "pattern_signature": dec.pattern_signature,
+                    "timeline_pattern": dec.timeline_pattern,
+                    "hero_skill": dec.hero_skill,
+                    "polish_skill": dec.polish_skill,
+                },
+            )
+    assert len(seen_sigs) == 6
+    assert len(buildups) >= 3

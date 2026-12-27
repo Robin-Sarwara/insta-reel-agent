@@ -259,6 +259,13 @@ def _build_parser() -> argparse.ArgumentParser:
     p_stat = sub.add_parser("status", help="Show recent Reels, pillar weights, and environment readiness")
     p_stat.add_argument("--account", choices=["en", "hi"], default="en")
 
+    p_pats = sub.add_parser(
+        "edit-patterns",
+        help="Inspect stored Smart Vision skill-combo & timeline choreography patterns",
+    )
+    p_pats.add_argument("--account", choices=["machines", "hi", "en", "stories"], default="machines")
+    p_pats.add_argument("--limit", type=int, default=20)
+
     p_daemon = sub.add_parser(
         "daemon",
         help="Start the 24/7 autonomous scheduler (3 Reels/day peak-hour mood-matched per account)",
@@ -468,6 +475,37 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "status":
         return _cmd_status(account=args.account)
+
+    if args.command == "edit-patterns":
+        acct = str(args.account)
+        if acct in {"machines", "stories"}:
+            p_db_path = base_settings.destination_db_path(acct)  # type: ignore[arg-type]
+        else:
+            p_db_path = base_settings.for_account(acct).db_path  # type: ignore[arg-type]
+        p_db = Database(p_db_path)
+        rows = p_db.get_recent_edit_patterns(limit=max(1, int(args.limit)))
+        table = Table(title=f"Stored Edit Patterns ({acct.upper()} · {len(rows)} rows)")
+        table.add_column("ID", justify="right")
+        table.add_column("Date")
+        table.add_column("Subject")
+        table.add_column("Base Style")
+        table.add_column("Pattern")
+        table.add_column("Hero VFX")
+        table.add_column("Polish")
+        table.add_column("IG Media ID")
+        for r in rows:
+            table.add_row(
+                str(r.get("id") or ""),
+                str(r.get("created_at") or "")[:10],
+                str(r.get("subject_name") or r.get("category_name") or "-")[:22],
+                str(r.get("base_style") or ""),
+                str(r.get("timeline_pattern") or ""),
+                str(r.get("hero_skill") or "-"),
+                str(r.get("polish_skill") or "-"),
+                str(r.get("ig_media_id") or "-"),
+            )
+        console.print(table)
+        return 0
 
     if args.command == "daemon":
         accounts = ("en", "hi") if args.account == "both" else (args.account,)

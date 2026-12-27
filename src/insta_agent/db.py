@@ -164,6 +164,22 @@ class Database:
                     music_title TEXT NOT NULL DEFAULT '',
                     video_path TEXT NOT NULL DEFAULT ''
                 );
+
+                CREATE TABLE IF NOT EXISTS edit_pattern_history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    created_at TEXT NOT NULL,
+                    category_name TEXT NOT NULL DEFAULT '',
+                    subject_name TEXT NOT NULL DEFAULT '',
+                    base_engine TEXT NOT NULL,
+                    base_style TEXT NOT NULL,
+                    timeline_pattern TEXT NOT NULL,
+                    hero_skill TEXT NOT NULL DEFAULT '',
+                    polish_skill TEXT NOT NULL DEFAULT '',
+                    skills_json TEXT NOT NULL DEFAULT '[]',
+                    pattern_signature TEXT NOT NULL,
+                    ig_media_id TEXT NOT NULL DEFAULT '',
+                    video_path TEXT NOT NULL DEFAULT ''
+                );
                 """
             )
             # Idempotent column migrations for existing DBs
@@ -928,3 +944,74 @@ class Database:
                 (max(1, int(limit)),),
             ).fetchall()
         return [str(r["category_name"]).strip() for r in rows if str(r["category_name"]).strip()]
+
+    # --- Full Smart Vision Edit Pattern & Combo History ---
+
+    def record_edit_pattern(
+        self,
+        *,
+        category_name: str = "",
+        subject_name: str = "",
+        base_engine: str,
+        base_style: str,
+        timeline_pattern: str,
+        hero_skill: str = "",
+        polish_skill: str = "",
+        skills: Sequence[str] = (),
+        ig_media_id: str = "",
+        video_path: str = "",
+    ) -> int:
+        """Persist the exact `(base_style | timeline_pattern | hero_skill | polish_skill)` pattern."""
+        sig = f"{base_style.strip()}|{timeline_pattern.strip()}|{hero_skill.strip()}|{polish_skill.strip()}"
+        clean_skills = [str(sk).strip() for sk in skills if str(sk).strip()]
+        with self._connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO edit_pattern_history (
+                    created_at, category_name, subject_name, base_engine,
+                    base_style, timeline_pattern, hero_skill, polish_skill,
+                    skills_json, pattern_signature, ig_media_id, video_path
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    utc_now_iso(),
+                    category_name.strip(),
+                    subject_name.strip(),
+                    base_engine.strip(),
+                    base_style.strip(),
+                    timeline_pattern.strip(),
+                    hero_skill.strip(),
+                    polish_skill.strip(),
+                    json.dumps(clean_skills),
+                    sig,
+                    ig_media_id.strip(),
+                    video_path.strip(),
+                ),
+            )
+            return int(cur.lastrowid)
+
+    def get_recent_edit_patterns(self, limit: int = 25) -> list[dict]:
+        """Return newest-first stored Smart Vision edit patterns with parsed `skills` list."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM edit_pattern_history ORDER BY id DESC LIMIT ?",
+                (max(1, int(limit)),),
+            ).fetchall()
+        out: list[dict] = []
+        for r in rows:
+            item = dict(r)
+            try:
+                parsed = json.loads(str(item.get("skills_json") or "[]"))
+                item["skills"] = [str(x) for x in parsed] if isinstance(parsed, list) else []
+            except (ValueError, TypeError):
+                item["skills"] = []
+            out.append(item)
+        return out
+
+    def get_recent_pattern_signatures(self, limit: int = 25) -> set[str]:
+        """Return distinct recent canonical `pattern_signature` strings."""
+        return {
+            str(r["pattern_signature"]).strip()
+            for r in self.get_recent_edit_patterns(limit=limit)
+            if str(r.get("pattern_signature") or "").strip()
+        }
