@@ -1,0 +1,992 @@
+[
+  {
+    "skill_id": "cut_j_cut_audio_lead",
+    "skill_name": "J-Cut (Audio Pre-Lap Split Edit)",
+    "category": "Cutting and Editing Techniques",
+    "description": "Introduces the audio stream of the incoming shot before the visual cut transitions to the incoming picture.",
+    "creative_purpose": "Smooths scene transitions, reinforces edit blindness via continuous sound, pulls viewer attention forward, and mirrors natural perception where sound precedes turning to look.",
+    "best_use_cases": [
+      "Dialogue exchanges",
+      "Scene-to-scene location bridges",
+      "Documentary interview leads",
+      "Retention-focused narrative continuity"
+    ],
+    "input_requirements": [
+      "Adjacent clips A and B",
+      "Usable audio track on clip B",
+      "Clip B source audio handle >= lead_duration_sec"
+    ],
+    "visual_conditions": [
+      "Outgoing shot A ends on a stable reaction, gesture, or closing frame",
+      "Incoming shot B introduces a new speaker, location, or story beat"
+    ],
+    "audio_conditions": [
+      "Clip B contains intelligible speech, evocative location ambience, or rhythmic sound cue",
+      "Tail of clip A has no competing foreground speech unless intentional interruption"
+    ],
+    "emotional_context": [
+      "Conversational flow",
+      "Anticipation",
+      "Suspense",
+      "Reflective continuity"
+    ],
+    "preconditions": [
+      "Word-level transcription and dialogue cleanup completed",
+      "Clip B handle verified by Rulebook checker"
+    ],
+    "parameters": {
+      "lead_duration_sec": {
+        "description": "Time by which incoming audio precedes the visual cut",
+        "recommended_range": "0.15s–0.50s (3–12 frames @24fps) for rapid pacing; 0.50s–3.00s for scene bridges",
+        "default_value": 0.5
+      },
+      "audio_crossfade_ms": {
+        "description": "Micro-fade or crossfade duration at splice boundary to prevent waveform clicks",
+        "recommended_range": "5ms–150ms (dialogue); 250ms–1000ms (ambience)",
+        "default_value": 50
+      },
+      "fade_curve": {
+        "description": "Gain interpolation curve for overlapping audio",
+        "recommended_range": "constant_power | linear | s_curve",
+        "default_value": "constant_power"
+      }
+    },
+    "execution_steps": [
+      "Verify clip B source media has >= lead_duration_sec available handle prior to video in-point.",
+      "Decouple clip B audio segment from video cut point.",
+      "Extend clip B audio in-point earlier by lead_duration_sec onto an adjacent dialogue/ambience track.",
+      "Apply constant_power fade-in of audio_crossfade_ms at the zero-crossing boundary.",
+      "Verify no competing dialogue overlaps in clip A tail; duck outgoing ambient bed if masking occurs."
+    ],
+    "compatible_skills": [
+      "cut_l_cut_audio_trail",
+      "cut_reaction_shot",
+      "audio_room_tone_bed",
+      "audio_dialogue_duck_and_master"
+    ],
+    "conflicting_skills": [
+      "cut_smash_cut",
+      "audio_strategic_silence"
+    ],
+    "avoid_when": [
+      "Deliberate comedic or shock smash cut requires simultaneous audio-visual jolt",
+      "Clip B handle contains clipped prior words or camera crew noise"
+    ],
+    "quality_checks": [
+      "Zero unintended word repetition or clipped leading phoneme verified against WhisperX timestamps",
+      "Zero audible digital clicks or abrupt noise-floor steps",
+      "Combined dialogue peaks remain between -12 dBFS and -6 dBFS"
+    ],
+    "expected_result": "Seamless audiovisual pull into the incoming shot that masks the visual seam and sustains narrative momentum.",
+    "complexity": "beginner"
+  },
+  {
+    "skill_id": "cut_on_action_match",
+    "skill_name": "Cut on Action (Match-on-Action)",
+    "category": "Cutting and Editing Techniques",
+    "description": "Places a hard cut roughly one-third to halfway through a continuous physical movement so the incoming angle completes the exact motion.",
+    "creative_purpose": "Leverages reflexive visual motion tracking to increase edit blindness while maintaining kinetic energy and spatial continuity.",
+    "best_use_cases": [
+      "Action and combat sequences",
+      "Cooking and culinary prep",
+      "Product unboxing and demos",
+      "Everyday character movement (doors, sitting, turning)"
+    ],
+    "input_requirements": [
+      "Two distinct camera angles covering overlapping physical gesture",
+      "Angle difference >= 30 deg OR >= 1 step in shot scale"
+    ],
+    "visual_conditions": [
+      "Clear directional subject motion present in both clips",
+      "Matching screen direction obeying 180-degree axis",
+      "Consistent subject handedness/posture across takes"
+    ],
+    "audio_conditions": [
+      "Continuous diegetic action sound or synced Foley hit at cut point enhances invisibility"
+    ],
+    "emotional_context": [
+      "Seamless immersion",
+      "Kinetic energy",
+      "Physical impact"
+    ],
+    "preconditions": [
+      "Optical-flow direction and pose alignment computed on both candidate shots"
+    ],
+    "parameters": {
+      "cut_phase_ratio": {
+        "description": "Normalized point along the physical gesture trajectory where outgoing shot ends",
+        "recommended_range": "0.33–0.55 of full gesture arc",
+        "default_value": 0.45
+      },
+      "action_overlap_frames": {
+        "description": "Frames of motion overlapped in incoming shot to maintain visual continuity",
+        "recommended_range": "0–3 frames (seamless continuity)",
+        "default_value": 2
+      },
+      "eye_trace_max_delta_pct": {
+        "description": "Heuristic maximum normalized screen distance between focal action coordinates across cut",
+        "recommended_range": "0.05–0.15 of frame width",
+        "default_value": 0.1
+      }
+    },
+    "execution_steps": [
+      "Detect motion onset and gesture apex timestamps in both outgoing clip A and incoming clip B.",
+      "Verify consistent 180-degree screen direction and >=30-degree angle or shot-scale change.",
+      "Set clip A out-point at cut_phase_ratio along the gesture.",
+      "Set clip B in-point matching spatial limb position minus action_overlap_frames.",
+      "Align diegetic contact sound or Foley impact precisely on the cut or contact frame and review at 1.0x real-time playback."
+    ],
+    "compatible_skills": [
+      "audio_foley_sfx_layer",
+      "cut_hard_standard",
+      "story_eye_trace_align"
+    ],
+    "conflicting_skills": [
+      "trans_cross_dissolve",
+      "cut_jump_cut",
+      "trans_morph_cut"
+    ],
+    "avoid_when": [
+      "Gesture has already stopped (cutting on stillness exposes seam)",
+      "Handedness or prop position contradicts across takes",
+      "Intentional surreal rupture is desired"
+    ],
+    "quality_checks": [
+      "Real-time playback shows single fluid gesture with zero unintended double-bounce or skipped middle",
+      "Screen direction preserved without 180-degree axis flip",
+      "Eye-trace focal jump <= eye_trace_max_delta_pct"
+    ],
+    "expected_result": "Invisible kinetic join where viewer attention flows uninterrupted across camera angles.",
+    "complexity": "intermediate"
+  },
+  {
+    "skill_id": "cut_match_visual_motion",
+    "skill_name": "Graphic or Motion Match Cut",
+    "category": "Cutting and Editing Techniques",
+    "description": "Joins two discontinuous scenes or times via aligned visual geometry, composition, subject framing, or camera/object motion vector.",
+    "creative_purpose": "Compresses vast time or geographic distance into a single striking beat while communicating thematic metaphor without explicit narration.",
+    "best_use_cases": [
+      "Cinematic travel transitions",
+      "Time-jump storytelling",
+      "Brand anthems",
+      "Music videos and trailers"
+    ],
+    "input_requirements": [
+      "Candidate shot pair (A, B) surfaced by visual/motion similarity scoring",
+      "Distinct scenes or locations"
+    ],
+    "visual_conditions": [
+      "High framing/shape embedding similarity OR aligned optical-flow vector direction (calibrated per library)",
+      "Compatible lighting direction and luminance across seam"
+    ],
+    "audio_conditions": [
+      "Shared sonic motif, sound bridge, or musical accent reinforces conceptual rhyme"
+    ],
+    "emotional_context": [
+      "Awe",
+      "Thematic revelation",
+      "Poetic linkage",
+      "Kinetic fluidity"
+    ],
+    "preconditions": [
+      "Near-duplicate filtering completed so match links genuinely different scenes rather than retakes"
+    ],
+    "parameters": {
+      "scale_align_tolerance_pct": {
+        "description": "Allowable digital crop/reposition adjustment to align focal geometry cleanly",
+        "recommended_range": "0%–12% (bounded by source resolution headroom)",
+        "default_value": 5
+      },
+      "trim_precision_frames": {
+        "description": "Frame-level search window around candidate boundary for sharpest alignment",
+        "recommended_range": "±1 to ±4 frames",
+        "default_value": 2
+      },
+      "max_consecutive_match_cuts": {
+        "description": "Heuristic quota preventing stylized match cuts from becoming a predictable tic",
+        "recommended_range": "1–2 (narrative/travel); unrestricted only in conceptual match-cut anthems",
+        "default_value": 1
+      }
+    },
+    "execution_steps": [
+      "Retrieve top non-duplicate candidate pair (A, B) with verified thematic or geographic progression.",
+      "Verify compatible luminance/color temperature or schedule mild color bridge across cut boundary.",
+      "Apply minimal spatial reposition/scale within scale_align_tolerance_pct so focal silhouettes overlap.",
+      "Trim outgoing/incoming frames within trim_precision_frames to lock peak geometric or velocity alignment.",
+      "Bridge cut with a continuous J-cut sound cue or acoustic match."
+    ],
+    "compatible_skills": [
+      "cut_j_cut_audio_lead",
+      "audio_whoosh_bpt",
+      "color_shot_match_cdl"
+    ],
+    "conflicting_skills": [
+      "trans_cross_dissolve",
+      "trans_fade_black"
+    ],
+    "avoid_when": [
+      "Lighting and color temperatures clash harshly despite aligned shapes",
+      "No thematic/narrative link justifies drawing attention to the cut",
+      "Already used consecutively in narrative scenes"
+    ],
+    "quality_checks": [
+      "Focal silhouette or motion vector aligns smoothly across the cut frame",
+      "Luminance jump across focal region remains smooth rather than jarring",
+      "Reads cleanly as a purposeful visual statement at 1.0x playback"
+    ],
+    "expected_result": "High-impact poetic cut that seamlessly bridges disparate times or spaces in a single frame.",
+    "complexity": "advanced"
+  },
+  {
+    "skill_id": "trans_morph_cut",
+    "skill_name": "Morph Cut (Optical-Flow Jump-Cut Smoothing)",
+    "category": "Transition Techniques",
+    "description": "Synthesizes intermediate frames using face detection and optical flow across a static talking-head jump cut to hide removed pauses or filler words.",
+    "creative_purpose": "Produces seamless, continuous speech delivery from single-camera interviews without cutting away to B-roll or exposing a jarring jump cut.",
+    "best_use_cases": [
+      "Corporate/executive talking heads",
+      "Single-camera interviews",
+      "Documentary soundbite tightening when B-roll is unavailable"
+    ],
+    "input_requirements": [
+      "Two adjacent segments from the same locked-off static camera shot",
+      "Forward-facing visible subject face"
+    ],
+    "visual_conditions": [
+      "Camera locked on tripod (zero pan/handheld drift)",
+      "Minimal head angle shift across cut (heuristic default <= 3 deg)",
+      "Hands absent or motionless near cut",
+      "Static background and uniform lighting"
+    ],
+    "audio_conditions": [
+      "Cut placed cleanly in a natural micro-pause between words (zero mid-syllable splice)"
+    ],
+    "emotional_context": [
+      "Polished professionalism",
+      "Invisible clarity"
+    ],
+    "preconditions": [
+      "Dialogue audio edit finalized and cleaned before applying visual morph",
+      "Face/hand motion deltas verified below artifact threshold"
+    ],
+    "parameters": {
+      "video_morph_frames": {
+        "description": "Total duration of optical-flow morph window centered on cut (practitioner heuristic)",
+        "recommended_range": "4–8 frames @24–30fps (shorter hides minor shifts cleaner)",
+        "default_value": 6
+      },
+      "audio_crossfade_frames": {
+        "description": "Short constant-power audio crossfade paired with room tone",
+        "recommended_range": "1–3 frames (30ms–100ms)",
+        "default_value": 2
+      }
+    },
+    "execution_steps": [
+      "Verify camera is static, lighting is unchanged, head shift is minimal, and hands are still across the edit point.",
+      "Finalize clean audio splice with room-tone fill and audio_crossfade_frames micro-crossfade.",
+      "Apply optical-flow face-guided morph transition spanning video_morph_frames centered symmetrically on the cut.",
+      "Render preview and inspect mouth, eyes, teeth, and background straight edges frame-by-frame.",
+      "If any melting/warping artifact appears, remove morph immediately and fall back to B-roll cutaway or 1.15x punch-in."
+    ],
+    "compatible_skills": [
+      "audio_room_tone_bed",
+      "audio_dialogue_duck_and_master"
+    ],
+    "conflicting_skills": [
+      "motion_camera_shake",
+      "motion_punch_in_cut",
+      "speed_bezier_ramp"
+    ],
+    "avoid_when": [
+      "Speaker moves hands across torso/face",
+      "Sharp profile angle or edge-cropped face",
+      "Moving background (people/cars/trees) or shifting sunlight",
+      "B-roll cutaway is available and narratively stronger"
+    ],
+    "quality_checks": [
+      "Frame-by-frame inspection confirms zero melting lips, double eyelashes, or swimming background edges",
+      "Audio lip-sync enters next word cleanly without breath stutter"
+    ],
+    "expected_result": "Imperceptible continuous speech delivery that erases edited pauses and stumbles.",
+    "complexity": "intermediate"
+  },
+  {
+    "skill_id": "speed_bezier_ramp",
+    "skill_name": "Bézier Speed Ramp (Time Remapping)",
+    "category": "Speed Manipulation and Time Effects",
+    "description": "Continuously modulates playback velocity within a single clip—accelerating through setup/transit, braking smoothly into a slow-motion hero moment, and accelerating out.",
+    "creative_purpose": "Compresses dead transit space while amplifying kinetic drama and synchronizing peak physical motion precisely to musical downbeats.",
+    "best_use_cases": [
+      "Automotive rolling shots",
+      "Sports & fitness highlights",
+      "Cinematic travel transitions",
+      "Real estate hallway walkthroughs",
+      "Gaming velocity montages"
+    ],
+    "input_requirements": [
+      "Clip captured at >= 60fps (120fps+ preferred) in constant frame rate",
+      "Continuous directional camera or subject motion"
+    ],
+    "visual_conditions": [
+      "Clear single action peak or spatial transit zone",
+      "Low motion blur in source frames if synthetic interpolation is needed",
+      "Minimal limb/foreground occlusion during slowed plateau"
+    ],
+    "audio_conditions": [
+      "Synced to tracked music beat/downbeat; original scratch audio unlinked/muted or selectively replaced with SFX"
+    ],
+    "emotional_context": [
+      "Exhilaration",
+      "Adrenaline",
+      "Slick kinetic energy"
+    ],
+    "preconditions": [
+      "VFR converted to CFR",
+      "Clip isolated cleanly between hard cut boundaries so interpolation never crosses cuts"
+    ],
+    "parameters": {
+      "rush_speed_multiplier": {
+        "description": "Accelerated playback factor during lead-in/transit",
+        "recommended_range": "1.5x–3.0x (action/velocity); 5.0x–8.0x (long real estate hallways)",
+        "default_value": 2.0
+      },
+      "brake_duration_sec": {
+        "description": "Duration of Bézier deceleration curve into slow plateau",
+        "recommended_range": "0.20s–0.30s",
+        "default_value": 0.25
+      },
+      "hero_slow_multiplier": {
+        "description": "Minimum speed during hero action moment (keep >= tl_fps/src_fps to stay native if possible)",
+        "recommended_range": "0.25x–0.50x (never let Bézier curve dip to 0.0x unintentional freeze)",
+        "default_value": 0.4
+      },
+      "interpolation_mode": {
+        "description": "Frame synthesis engine when slowed below native conform ratio",
+        "recommended_range": "native | optical_flow | ai_rife_speedwarp",
+        "default_value": "native"
+      }
+    },
+    "execution_steps": [
+      "Confirm clip is CFR and split cleanly at scene boundaries; unlink/mute distorted scratch audio.",
+      "Pin the hero action peak frame directly onto the target musical beat marker.",
+      "Place speed keyframes bracketing the hero plateau and transit zones.",
+      "Set rush_speed_multiplier on transit segments and hero_slow_multiplier on the hero plateau.",
+      "Shape smooth asymmetric Bézier speed-graph transitions over brake_duration_sec ensuring continuous non-zero velocity.",
+      "Enable synthetic motion blur (180 deg) on fast sections and ai_rife_speedwarp ONLY if hero_slow_multiplier < (tl_fps / src_fps).",
+      "Layer synchronized BPT whoosh peaking at the brake/beat entry."
+    ],
+    "compatible_skills": [
+      "audio_whoosh_bpt",
+      "vfx_synthetic_motion_blur",
+      "audio_impact_sub_drop",
+      "cut_match_visual_motion"
+    ],
+    "conflicting_skills": [
+      "audio_sync_dialogue",
+      "trans_morph_cut",
+      "editorial_luxury_restraint"
+    ],
+    "avoid_when": [
+      "Footage is 24/30fps with rapid limb crossing or complex water/fences",
+      "Short-edit quota of 1–3 hero ramps already met",
+      "Emotional/intimate documentary or luxury restraint scene"
+    ],
+    "quality_checks": [
+      "Hero peak lands within ±1 frame of target musical beat",
+      "Zero unintended 0% speed pause at Bézier inflection points",
+      "Zero optical-flow warping on hands, wheels, HUD elements, or frame edges"
+    ],
+    "expected_result": "Fluid, exhilarating time-warped motion locked seamlessly into musical rhythm.",
+    "complexity": "advanced"
+  },
+  {
+    "skill_id": "motion_active_speaker_reframe_9_16",
+    "skill_name": "Kalman-Smoothed Active-Speaker 9:16 Auto-Reframe",
+    "category": "Camera Movement Simulation and Motion Effects",
+    "description": "Converts landscape (16:9) footage into vertical (9:16) social delivery by dynamically tracking the active speaker or salient subject with smoothed crop trajectories and automatic split-screen fallback.",
+    "creative_purpose": "Prevents static center crops from decapitating off-center speakers while preserving conversational dynamics across multi-person recordings.",
+    "best_use_cases": [
+      "Video podcasts to Reels/TikTok/Shorts",
+      "Interview & webinar vertical cutdowns",
+      "Stage keynotes and product demos"
+    ],
+    "input_requirements": [
+      "Landscape source video (4K UHD strongly preferred for lossless 1215x2160 native vertical crop)",
+      "Synced audio track"
+    ],
+    "visual_conditions": [
+      "Clear face/subject bounding boxes",
+      "Adequate headroom/shoulder room in source composition"
+    ],
+    "audio_conditions": [
+      "Speaker diarization and voice activity timestamps available"
+    ],
+    "emotional_context": [
+      "Intimate direct mobile engagement",
+      "Conversational clarity"
+    ],
+    "preconditions": [
+      "Shot boundary detection completed (reset crop cleanly on cuts, never pan artificially across cuts)",
+      "WhisperX + pyannote speaker diarization completed"
+    ],
+    "parameters": {
+      "crop_aspect_ratio": {
+        "description": "Target output frame geometry",
+        "recommended_range": "9:16 | 4:5 | 1:1",
+        "default_value": "9:16"
+      },
+      "kalman_process_noise": {
+        "description": "Heuristic smoothing stiffness suppressing high-frequency bounding-box jitter while tracking natural leans",
+        "recommended_range": "0.01 (locked studio) – 0.15 (moving action)",
+        "default_value": 0.03
+      },
+      "eye_line_vertical_pct": {
+        "description": "Target vertical frame coordinate for speaker eyes inside vertical safe zone",
+        "recommended_range": "0.30–0.38 from top edge (upper third, clear of top 288px UI margin)",
+        "default_value": 0.34
+      },
+      "overlap_split_threshold_sec": {
+        "description": "Heuristic duration of simultaneous cross-talk triggering automatic 2-panel stacked split screen",
+        "recommended_range": "1.0s–2.5s",
+        "default_value": 1.5
+      }
+    },
+    "execution_steps": [
+      "Segment timeline into individual shots via TransNetV2 so tracking resets cleanly at hard cuts.",
+      "Fuse audio diarization with visual lip-motion scores to identify active speaker(s) per frame.",
+      "If two speakers sit far apart and cross-talk exceeds overlap_split_threshold_sec, switch shot layout to stacked 2-up split screen.",
+      "For single-speaker shots, compute target 9:16 crop center around active face with eyes aligned to eye_line_vertical_pct.",
+      "Pass per-frame crop centers through a linear Kalman filter tuned by kalman_process_noise to eliminate micro-jitter.",
+      "Verify source pixel upscale ratio (flag warning if 1080p source requires 1.78x upscale) and check safe-zone clearance for captions."
+    ],
+    "compatible_skills": [
+      "typo_social_kinetic_captions",
+      "cut_l_cut_audio_trail",
+      "audio_dialogue_duck_and_master"
+    ],
+    "conflicting_skills": [
+      "vfx_film_grain_pre_scale",
+      "static_center_crop"
+    ],
+    "avoid_when": [
+      "Landscape source already contains wide burned-in text/slides spanning full width (switch to letterboxed top/bottom graphic layout instead)"
+    ],
+    "quality_checks": [
+      "Active speaker's face remains centered within safe zone without edge clipping across 100% of frames",
+      "Zero rapid robotic whip-panning between speakers during brief interjections",
+      "Zero crop drift crossing a hard shot boundary"
+    ],
+    "expected_result": "Native-feeling vertical video that tracks dialogue and visual focus smoothly without manual keyframing.",
+    "complexity": "intermediate"
+  },
+  {
+    "skill_id": "vfx_invisible_split_screen_comp",
+    "skill_name": "Invisible Split-Screen Performance Composite",
+    "category": "Cinematic and Visual Effects",
+    "description": "Composites two different takes of the same locked-off multi-person shot using a feathered mask so each actor's optimal timing and emotional delivery coexist seamlessly in a single frame.",
+    "creative_purpose": "Gives the editor pixel-level control over comedic timing, reaction latency, and dramatic pacing inside two-shots without cutting away (Fincher/Baxter technique).",
+    "best_use_cases": [
+      "Scripted narrative dialogue two-shots",
+      "Comedic timing adjustments",
+      "Multi-person interviews/commercials where one talent nails a take while the other lags"
+    ],
+    "input_requirements": [
+      "Two or more takes captured from an identical locked-off tripod camera position",
+      "Consistent lighting and background"
+    ],
+    "visual_conditions": [
+      "Clear spatial separation between subjects with minimal physical overlap",
+      "No background extras, passing cars, or shifting sunlight crossing the seam line"
+    ],
+    "audio_conditions": [
+      "Clean isolated dialogue tracks allowing independent re-timing and room-tone fill"
+    ],
+    "emotional_context": [
+      "Precision drama",
+      "Sharp comedic timing",
+      "Controlled psychological tension"
+    ],
+    "preconditions": [
+      "Picture timing drafted",
+      "Camera lock verified via near-zero homography drift between takes"
+    ],
+    "parameters": {
+      "mask_feather_px": {
+        "description": "Soft edge feather width blending the seam between take A and take B",
+        "recommended_range": "20px–80px (scaled to 1080p/4K frame size)",
+        "default_value": 40
+      },
+      "timing_offset_frames": {
+        "description": "Temporal shift applied to isolated subject layer to tighten or delay reaction",
+        "recommended_range": "-48 to +48 frames",
+        "default_value": -8
+      }
+    },
+    "execution_steps": [
+      "Align Take A (base clean plate on V1) and Take B (isolated subject take on V2) spatially; apply micro-alignment if sub-pixel shift exists.",
+      "Slip Take B temporally by timing_offset_frames to achieve desired reaction beat.",
+      "Draw a clean mask spline along a neutral, low-motion spatial seam separating the two subjects; apply mask_feather_px.",
+      "Match minor exposure/flicker variances between V1 and V2 across the seam.",
+      "Rebuild seamless audio dialogue overlap and continuous room tone beneath the composite."
+    ],
+    "compatible_skills": [
+      "cut_l_cut_audio_trail",
+      "audio_room_tone_bed",
+      "color_managed_film_grade"
+    ],
+    "conflicting_skills": [
+      "handheld_unmatched_plates",
+      "vfx_film_grain_pre_comp"
+    ],
+    "avoid_when": [
+      "Subjects physically cross or embrace across the seam without rotoscoping budget",
+      "Handheld camera trajectories differ markedly between takes",
+      "Rapidly moving clouds/shadows change background exposure"
+    ],
+    "quality_checks": [
+      "Zero visible brightness line, shadow discontinuity, or ghosted background edge along mask seam at 100% zoom",
+      "Dialogue sync and acoustic perspective sound completely natural"
+    ],
+    "expected_result": "Seamless, undetectable single shot combining peak individual performances and razor-sharp emotional timing.",
+    "complexity": "advanced"
+  },
+  {
+    "skill_id": "color_managed_film_grade",
+    "skill_name": "Color-Managed Primary Balance, Shot Match & Film Emulation Pipeline",
+    "category": "Color Grading and Color Correction",
+    "description": "Normalizes heterogeneous camera footage into a scene-referred wide gamut working space, matches shots quantitatively, protects skin tones on the vectorscope I-line, and applies photochemical print emulation and finishing textures.",
+    "creative_purpose": "Eliminates technical color mismatches across mixed cameras while delivering cohesive, organic cinematic contrast and highlight roll-off.",
+    "best_use_cases": [
+      "Narrative films",
+      "Cinematic travel",
+      "Brand films",
+      "Weddings",
+      "Music videos"
+    ],
+    "input_requirements": [
+      "Camera color space/gamma metadata (Log/RAW/Rec.709)",
+      "Target delivery color space (Rec.709 Scene / Broadcast Gamma 2.4 / HDR)"
+    ],
+    "visual_conditions": [
+      "Non-corrupted 8-bit/10-bit/RAW video signal",
+      "Identifiable neutral anchors or human skin regions for validation"
+    ],
+    "audio_conditions": [
+      "None (independent of audio)"
+    ],
+    "emotional_context": [
+      "Warm nostalgia",
+      "Moody cinema",
+      "Editorial prestige",
+      "Cohesive storytelling"
+    ],
+    "preconditions": [
+      "Picture Lock reached",
+      "All VFX/stabilization/sky replacements finalized on ungraded working plates"
+    ],
+    "parameters": {
+      "working_color_space": {
+        "description": "Scene-referred wide grading gamut",
+        "recommended_range": "DaVinci_Wide_Gamut_Intermediate | ACEScct",
+        "default_value": "DaVinci_Wide_Gamut_Intermediate"
+      },
+      "noise_reduction_temporal_frames": {
+        "description": "Upstream temporal denoising radius (0 if clean daylight)",
+        "recommended_range": "0–3 frames (spatial 0%–20%)",
+        "default_value": 2
+      },
+      "target_scene_delta_e00_max": {
+        "description": "Heuristic CIEDE2000 tolerance adapted from display/industrial colorimetry for matching scene anchors",
+        "recommended_range": "1.0–2.5",
+        "default_value": 2.0
+      },
+      "print_emulation_blend_pct": {
+        "description": "Opacity/key-output blend of Kodak 2383 / Fuji 3513 print emulation curve",
+        "recommended_range": "35%–85% (avoid 100% double-stacking on contrasty footage)",
+        "default_value": 65
+      },
+      "film_grain_amount_pct": {
+        "description": "Post-scaling procedural film grain intensity",
+        "recommended_range": "0% (clean commercial) – 25% (35mm cinema)",
+        "default_value": 15
+      },
+      "output_nclc_profile": {
+        "description": "Cross-platform SDR delivery tagging",
+        "recommended_range": "Rec709_Scene_1-1-1 | Rec709_Gamma24_Broadcast",
+        "default_value": "Rec709_Scene_1-1-1"
+      }
+    },
+    "execution_steps": [
+      "Apply upstream temporal/spatial noise reduction ONLY to noisy/low-light clips prior to contrast expansion.",
+      "Apply Input Color Space Transform (CST) mapping each camera's native log/gamut into working_color_space.",
+      "Normalize primary exposure on Waveform (blacks ~0–5 IRE, non-specular highlights ~90–100 IRE) and align neutral whites on RGB Parade.",
+      "Select scene hero shot and match adjacent shots using ASC CDL / Linear MKL transfer until shared neutral/skin CIEDE2000 <= target_scene_delta_e00_max.",
+      "Verify neutrally lit skin tones fall along the Vectorscope I-line (~123 deg) using minimal primary/Hue-vs-Hue adjustments (only override if stylized neon/Wong Kar-wai lighting is intentional).",
+      "Apply creative look and Print Film Emulation (e.g., Kodak 2383 DCTL/Cineon transform) blended at print_emulation_blend_pct.",
+      "Apply subtle highlight-thresholded halation/bloom and post-scaling film grain (film_grain_amount_pct).",
+      "Apply Output CST converting working_color_space to output_nclc_profile and verify broadcast/web gamut legality."
+    ],
+    "compatible_skills": [
+      "vfx_halation_highlights",
+      "vfx_film_grain_post",
+      "color_shot_match_cdl"
+    ],
+    "conflicting_skills": [
+      "uncalibrated_raw_creative_lut",
+      "grain_before_qualifier"
+    ],
+    "avoid_when": [
+      "Screen-capture software tutorial requiring pixel-exact UI colors",
+      "Brand product packshot prohibiting print hue shifts (use neutral commercial balance instead)"
+    ],
+    "quality_checks": [
+      "Zero unintended hard clipping above 100 IRE or crushed blacks losing essential subject detail",
+      "Cross-shot CIEDE2000 <= target_scene_delta_e00_max within continuous scenes",
+      "Skin tones fall cleanly near Vectorscope I-line (~123 deg) unless stylized cast is explicitly requested",
+      "Export color/transfer tags verified for target platform to prevent cross-OS gamma shift"
+    ],
+    "expected_result": "Cohesive, filmic, shot-matched visual presentation across heterogeneous cameras and playback devices.",
+    "complexity": "advanced"
+  },
+  {
+    "skill_id": "typo_ott_subtitles",
+    "skill_name": "Broadcast & OTT Compliant Timed Subtitles (Netflix TTSG Standard)",
+    "category": "Typography, Captions, and Motion Graphics",
+    "description": "Generates grammatically broken, shot-change-snapped, reading-speed-validated subtitles meeting international streaming accessibility specifications.",
+    "creative_purpose": "Guarantees effortless comprehension without distracting viewers from visual storytelling or triggering automated streaming QC rejection.",
+    "best_use_cases": [
+      "Documentary films",
+      "Narrative short films",
+      "Corporate/educational YouTube videos",
+      "OTT streaming deliverables"
+    ],
+    "input_requirements": [
+      "Word-level timecoded transcript (WhisperX)",
+      "Locked shot-boundary timestamp list (TransNetV2)"
+    ],
+    "visual_conditions": [
+      "Check bottom-center screen region for competing lower thirds or burned-in text (relocate to top if collision occurs)"
+    ],
+    "audio_conditions": [
+      "Final locked dialogue track"
+    ],
+    "emotional_context": [
+      "Accessibility",
+      "Clarity",
+      "Unobtrusive professionalism"
+    ],
+    "preconditions": [
+      "Picture Lock reached",
+      "Copy/spelling verified against entity list"
+    ],
+    "parameters": {
+      "max_cps": {
+        "description": "Maximum reading speed in characters per second per individual cue",
+        "recommended_range": "20 CPS (adult English SDH/subtitles); 17 CPS (English templates, kids English, adult Spanish/Portuguese); 13 CPS (kids non-English)",
+        "default_value": 20
+      },
+      "max_chars_per_line": {
+        "description": "Maximum character width per horizontal line (Latin scripts)",
+        "recommended_range": "37–42 characters",
+        "default_value": 42
+      },
+      "max_lines": {
+        "description": "Maximum simultaneous lines per event",
+        "recommended_range": "1–2 lines (strictly never >2)",
+        "default_value": 2
+      },
+      "min_duration_sec": {
+        "description": "Shortest permitted on-screen event duration",
+        "recommended_range": "0.833s (5/6s = 20f @24fps Netflix) – 1.0s (Disney+/Amazon)",
+        "default_value": 0.833
+      },
+      "max_duration_sec": {
+        "description": "Longest permitted on-screen event duration before viewer re-reads",
+        "recommended_range": "6.0s–7.0s",
+        "default_value": 7.0
+      },
+      "min_gap_frames": {
+        "description": "Minimum blank frames between consecutive subtitle events",
+        "recommended_range": "2 frames (close 3–11f gaps @24fps down to 2f)",
+        "default_value": 2
+      },
+      "shot_change_snap_sec": {
+        "description": "Window after a shot cut within which in-time snaps cleanly to the cut frame",
+        "recommended_range": "0.50s (12f @24fps, 15f @30fps)",
+        "default_value": 0.5
+      }
+    },
+    "execution_steps": [
+      "Segment WhisperX word transcript into events obeying max_lines <= 2 and max_chars_per_line <= 42.",
+      "Apply syntactic line breaks after punctuation or before conjunctions/prepositions (never split article/noun, first/last name, or verb/pronoun).",
+      "Compute per-cue CPS; if any cue exceeds max_cps, extend out-time into available silence or concisely edit text without altering meaning.",
+      "Clamp durations to [min_duration_sec, max_duration_sec] and normalize inter-cue gaps (close 3–11f gaps @24fps to 2f).",
+      "Snap in-times starting <= 7 frames before a cut or <= shot_change_snap_sec after a cut directly to the shot change; pull out-times ending immediately before a cut to 2 frames pre-cut.",
+      "Verify zero overlap with lower thirds (move colliding subtitle to top-center) and confirm WCAG >= 4.5:1 contrast."
+    ],
+    "compatible_skills": [
+      "typo_lower_third_clean",
+      "audio_dialogue_duck_and_master"
+    ],
+    "conflicting_skills": [
+      "typo_social_kinetic_captions"
+    ],
+    "avoid_when": [
+      "Vertical 9:16 social feed where word-by-word bold center captions perform better"
+    ],
+    "quality_checks": [
+      "0% of individual cues exceed max_cps or max_chars_per_line",
+      "Zero subtitle events violate shot-change red zone or 2-frame minimum gap",
+      "100% glyph coverage verified in target font (zero missing character boxes)"
+    ],
+    "expected_result": "Broadcast- and OTT-compliant subtitles that flow effortlessly with cuts and speech.",
+    "complexity": "intermediate"
+  },
+  {
+    "skill_id": "audio_dialogue_duck_and_master",
+    "skill_name": "Dialogue-First Mixing, Spectral Ducking & Platform Loudness Mastering",
+    "category": "Sound Design and Audio Engineering",
+    "description": "Cleans, levels, EQs, and gently compresses dialogue, carves spectral and dynamic space in the music bed, bridges room tone, and masters integrated loudness and true peak to exact destination specs.",
+    "creative_purpose": "Guarantees crystal-clear speech intelligibility on phone speakers and cinemas alike while preventing streaming normalizers from degrading mix dynamics.",
+    "best_use_cases": [
+      "All speech-driven videos (YouTube, documentaries, weddings, commercials, podcasts, tutorials)"
+    ],
+    "input_requirements": [
+      "Separated Dialogue, SFX/Foley, Ambience, and Music buses",
+      "Target delivery platform specification"
+    ],
+    "visual_conditions": [
+      "Locked picture timing"
+    ],
+    "audio_conditions": [
+      "Raw speech clips with NISQA/DNSMOS quality profile computed"
+    ],
+    "emotional_context": [
+      "Clarity",
+      "Broadcast polish",
+      "Dynamic emotional contrast"
+    ],
+    "preconditions": [
+      "Picture Lock achieved",
+      "Music track edited cleanly to phrase boundaries"
+    ],
+    "parameters": {
+      "dialogue_peak_target_dbfs": {
+        "description": "Target consistent speech peak range via clip gain + gentle compression",
+        "recommended_range": "-12 dBFS to -6 dBFS",
+        "default_value": -9
+      },
+      "dialogue_hpf_hz": {
+        "description": "High-pass filter cutoff stripping sub-vocal rumble and mic handling thumps",
+        "recommended_range": "80 Hz–120 Hz",
+        "default_value": 90
+      },
+      "music_carve_freq_hz": {
+        "description": "Subtle bell EQ dip applied to music bus during active speech for vocal intelligibility",
+        "recommended_range": "1000 Hz–4000 Hz (-2 dB to -4 dB)",
+        "default_value": 2500
+      },
+      "music_duck_level_db": {
+        "description": "Target music bed level beneath active dialogue",
+        "recommended_range": "-22 dBFS to -18 dBFS",
+        "default_value": -20
+      },
+      "target_integrated_lufs": {
+        "description": "Destination ITU-R BS.1770 integrated loudness target",
+        "recommended_range": "-14 LUFS (YouTube/TikTok/Reels/Spotify) | -16 LUFS (Apple/Podcast stereo) | -19 LUFS (Podcast mono) | -23 LUFS (EBU R128) | -24 LKFS (ATSC A/85) | -27 LKFS dialog-gated (Netflix)",
+        "default_value": -14.0
+      },
+      "true_peak_ceiling_dbtp": {
+        "description": "Oversampled true-peak limiter ceiling preventing inter-sample codec clipping",
+        "recommended_range": "-1.0 dBTP (web/social/EBU prod) | -2.0 dBTP (Netflix/ATSC/Amazon/pre-lossy)",
+        "default_value": -1.0
+      }
+    },
+    "execution_steps": [
+      "Run noise suppression ONLY on speech clips scoring NISQA/DNSMOS < 3.5; preserve natural vocal timbre.",
+      "Normalize clip gain across dialogue clips so lines peak uniformly near dialogue_peak_target_dbfs.",
+      "Apply subtractive dialogue EQ (HPF at dialogue_hpf_hz, -2 to -4 dB mud cut in 200–400 Hz, gentle de-ess 5–8 kHz) followed by 2:1–4:1 compression achieving 3–6 dB gain reduction.",
+      "Insert continuous matched room tone across all dialogue cuts with 5–50 ms micro/constant-power crossfades.",
+      "Route music bus through a dynamic EQ dipping -3 dB at music_carve_freq_hz and sidechain/keyframe ducking down to music_duck_level_db during speech (1.0–1.5 s smooth recovery ramps).",
+      "Measure whole-program ITU-R BS.1770 loudness and engage true-peak limiter on master bus hitting target_integrated_lufs and true_peak_ceiling_dbtp."
+    ],
+    "compatible_skills": [
+      "cut_j_cut_audio_lead",
+      "audio_foley_sfx_layer",
+      "audio_room_tone_bed"
+    ],
+    "conflicting_skills": [
+      "brickwall_loudness_war_mastering",
+      "unattended_peak_normalization"
+    ],
+    "avoid_when": [
+      "Never apply Netflix dialog-gated -27 LKFS targets to instrumental-only music videos (use -14/-16 LUFS streaming music target)"
+    ],
+    "quality_checks": [
+      "Measured integrated loudness within platform tolerance (±0.2 LU for EBU QC; ±2 LU ATSC/Netflix)",
+      "True peak strictly <= true_peak_ceiling_dbtp across 4x oversampled meter",
+      "Phone-speaker audition confirms every word is effortlessly intelligible over music"
+    ],
+    "expected_result": "Clean, dynamic, broadcast-grade audio mix that translates accurately from smartphones to studio monitors.",
+    "complexity": "intermediate"
+  },
+  {
+    "skill_id": "photo_25d_parallax",
+    "skill_name": "Depth-Aware 2.5D Photo Parallax Animation",
+    "category": "Image and Photograph Editing for Videos",
+    "description": "Estimates monocular relative depth, segments foreground/midground/background planes, inpaints disoccluded edges, and drives a subtle virtual 3D camera so near objects glide faster than far backgrounds.",
+    "creative_purpose": "Transforms static high-resolution photographs into living cinematic camera moves rather than flat slideshow crops.",
+    "best_use_cases": [
+      "Documentary archival portraits",
+      "Emotional memory films",
+      "Architectural/real estate stills",
+      "Editorial travel photo stories"
+    ],
+    "input_requirements": [
+      "High-resolution still photograph (width >= 1.25x delivery width, lossless PNG/TIFF preferred)"
+    ],
+    "visual_conditions": [
+      "At least 2 distinct spatial depth layers (foreground + background)",
+      "Adequate edge margin around main subject",
+      "Low hazard score: no prominent mirrors, transparent glass, thin railings/fences, or clipped blown-out windows"
+    ],
+    "audio_conditions": [
+      "Paired with subtle environmental ambience or musical bed to sell physical space"
+    ],
+    "emotional_context": [
+      "Nostalgia",
+      "Immersion",
+      "Cinematic elevation",
+      "Documentary intimacy"
+    ],
+    "preconditions": [
+      "Depth Anything V2 depth map + SAM 2 segmentation + hazard detector passed"
+    ],
+    "parameters": {
+      "camera_move_type": {
+        "description": "3D virtual camera path matched to photo orientation",
+        "recommended_range": "push_in (portraits/9:16) | side_pan (wide 16:9 landscapes) | gentle_orbit | vertigo_dolly",
+        "default_value": "push_in"
+      },
+      "duration_sec": {
+        "description": "Clip runtime across which parallax drift unfolds",
+        "recommended_range": "4.0s–8.0s",
+        "default_value": 5.5
+      },
+      "parallax_strength_pct": {
+        "description": "Virtual camera translation magnitude (conservative prevents edge stretching)",
+        "recommended_range": "3%–8% of frame width",
+        "default_value": 5.0
+      },
+      "easing_curve": {
+        "description": "Temporal camera velocity profile",
+        "recommended_range": "cubic_bezier(0.25, 0.1, 0.25, 1.0) | linear_subtle_drift",
+        "default_value": "cubic_bezier(0.25, 0.1, 0.25, 1.0)"
+      }
+    },
+    "execution_steps": [
+      "Verify source resolution headroom and run depth/hazard audit; if mirrors, glass, thin railings, or flat walls are detected, abort and fall back to photo_ken_burns_exp.",
+      "Compute relative inverse depth map (Depth Anything V2) and clean foreground/background mattes (SAM 2).",
+      "Inpaint disoccluded background regions behind foreground silhouettes cleanly.",
+      "Project layered textured mesh into 3D space and animate virtual camera along camera_move_type over duration_sec using parallax_strength_pct.",
+      "Inspect revealed object boundaries frame-by-frame for stretching or tearing; dial back parallax_strength_pct if edges smear."
+    ],
+    "compatible_skills": [
+      "audio_ambient_bed",
+      "trans_cross_dissolve",
+      "color_managed_film_grade"
+    ],
+    "conflicting_skills": [
+      "photo_ken_burns_exp",
+      "motion_camera_shake"
+    ],
+    "avoid_when": [
+      "Image contains mirrors, glass reflections, stair railings, wire fences, or blown-out white windows",
+      "Flat head-on wall or text-only document scan",
+      "Low-resolution heavily compressed JPEG"
+    ],
+    "quality_checks": [
+      "Zero visible edge-stretching halos or floating foreground cutouts around hair/shoulders",
+      "Frame borders never expose blank black/inpaint margins"
+    ],
+    "expected_result": "Subtle, deeply convincing filmed-camera illusion generated from a single photograph.",
+    "complexity": "advanced"
+  },
+  {
+    "skill_id": "story_inhale_exhale_arc",
+    "skill_name": "Inhale-Exhale Pacing Contrast Architecture",
+    "category": "Advanced Storytelling and Cinematic Editing",
+    "description": "Structures a sequence with a deliberate calm stillness hold ('inhale') prior to escalating fast-paced rhythmic acceleration, followed by a controlled sustained release ('exhale').",
+    "creative_purpose": "Establishes a physiological resting baseline so subsequent fast cutting feels genuinely exhilarating rather than numbing noise ('speed is a ratio, not a rate').",
+    "best_use_cases": [
+      "Action climaxes",
+      "Cinematic travel films",
+      "Sports/automotive hype edits",
+      "Documentary climaxes",
+      "Trailers and music videos"
+    ],
+    "input_requirements": [
+      "High-aesthetic wide/establishing hold clip",
+      "Escalating medium/close kinetic coverage",
+      "Emotional or scenic resolution hold"
+    ],
+    "visual_conditions": [
+      "Clear contrast between low-VAI contemplative shots and high-VAI dynamic action shots"
+    ],
+    "audio_conditions": [
+      "Dynamic range contrast—ambient quiet or sparse pulse building into full percussive/orchestral climax, then decaying"
+    ],
+    "emotional_context": [
+      "Dread",
+      "Anticipation",
+      "Exhilaration",
+      "Catharsis"
+    ],
+    "preconditions": [
+      "Macro narrative arc and music energy envelope mapped"
+    ],
+    "parameters": {
+      "inhale_hold_sec": {
+        "description": "Opening or pre-climax stillness duration establishing resting tempo",
+        "recommended_range": "3.0s–6.0s (short-form/montage); 8.0s–16.0s (cinematic action/film)",
+        "default_value": 4.5
+      },
+      "peak_asl_ratio": {
+        "description": "Target ratio of Peak ASL to Inhale Hold duration controlling perceived acceleration",
+        "recommended_range": "0.10–0.25 (e.g., 4.5 s inhale -> 0.5–1.0 s peak cuts)",
+        "default_value": 0.18
+      },
+      "exhale_hold_sec": {
+        "description": "Sustained resolution hold following climax peak",
+        "recommended_range": "3.0s–8.0s",
+        "default_value": 4.0
+      }
+    },
+    "execution_steps": [
+      "Select the highest-aesthetic wide or intimate low-VAI shot to anchor the inhale_hold_sec opening.",
+      "Introduce sparse location ambience or quiet musical motif before rhythm begins.",
+      "Compress shot durations progressively across build phases toward target peak ASL = inhale_hold_sec * peak_asl_ratio.",
+      "Optionally insert a 0.5–1.5 s acoustic silence pause directly before the climax drop/impact.",
+      "Following climax payoff, release abruptly into a held wide or emotional close-up lasting exhale_hold_sec as sound decays."
+    ],
+    "compatible_skills": [
+      "audio_strategic_silence",
+      "cut_on_action_match",
+      "speed_bezier_ramp",
+      "cut_j_cut_audio_lead"
+    ],
+    "conflicting_skills": [
+      "uniform_constant_asl_cutting",
+      "wall_to_wall_peak_energy"
+    ],
+    "avoid_when": [
+      "10-second cold-traffic paid ad requiring frame-1 immediate visual disruption (compress inhale to 0.5 s pre-drop pause mid-ad instead)"
+    ],
+    "quality_checks": [
+      "Sequence shot-length Coefficient of Variation (CV) >= 0.30 (heuristic default)",
+      "Clear measurable trough-to-peak-to-trough curve in both VAI and RMS audio energy"
+    ],
+    "expected_result": "Viscerally felt acceleration and emotional payoff that engages viewers without inducing sensory exhaustion.",
+    "complexity": "intermediate"
+  }
+]

@@ -1,0 +1,42 @@
+[
+  {
+    "skill_a": "cut_j_cut_audio_lead",
+    "compatible_skills": "cut_l_cut_audio_trail, audio_room_tone_bed, cut_reaction_shot, audio_micro_crossfade",
+    "conflicting_skills_or_conditions": "cut_smash_cut, audio_strategic_silence (erases sharp audiovisual contrast)"
+  },
+  {
+    "skill_a": "speed_bezier_ramp",
+    "compatible_skills": "vfx_synthetic_motion_blur, audio_whoosh_bpt, cut_match_visual_motion, interp_rife_ai",
+    "conflicting_skills_or_conditions": "trans_morph_cut, editorial_luxury_restraint, audio_sync_dialogue (breaks lip/pitch sync)"
+  },
+  {
+    "skill_a": "trans_morph_cut",
+    "compatible_skills": "audio_room_tone_bed, audio_micro_crossfade (2f audio + 4–8f video heuristic)",
+    "conflicting_skills_or_conditions": "motion_camera_shake, speed_bezier_ramp, cut_broll_cover (redundant), dynamic gesturing subjects"
+  },
+  {
+    "skill_a": "color_managed_film_grade (Kodak 2383)",
+    "compatible_skills": "vfx_film_grain_post, vfx_halation_highlights, color_shot_match_cdl",
+    "conflicting_skills_or_conditions": "color_exact_product_packaging (shifts brand hues), vfx_digital_glitch (aesthetic clash)"
+  },
+  {
+    "skill_a": "vfx_film_grain_post",
+    "compatible_skills": "color_managed_film_grade, color_bleach_bypass, color_day_for_night",
+    "conflicting_skills_or_conditions": "Upstream placement before color_hsl_qualifier (corrupts mattes) or before motion_digital_zoom (uneven grain size)"
+  },
+  {
+    "skill_a": "typo_social_kinetic_captions",
+    "compatible_skills": "motion_active_speaker_reframe_9_16, audio_dialogue_duck_and_master, cut_jump_tighten",
+    "conflicting_skills_or_conditions": "typo_ott_subtitles (duplicate text collision), editorial_luxury_restraint"
+  },
+  {
+    "skill_a": "photo_25d_parallax",
+    "compatible_skills": "audio_ambient_bed, vfx_subtle_dust_overlay, trans_cross_dissolve",
+    "conflicting_skills_or_conditions": "photo_ken_burns_exp (redundant motion), mirror/glass/thin-railing source images"
+  },
+  {
+    "skill_a": "audio_strategic_silence",
+    "compatible_skills": "cut_smash_cut, story_inhale_exhale_arc, audio_impact_sub_drop",
+    "conflicting_skills_or_conditions": "audio_wall_to_wall_music, audio_whoosh_bpt (clutters deliberate quiet)"
+  }
+]

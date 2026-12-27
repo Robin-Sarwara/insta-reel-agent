@@ -1,0 +1,43 @@
+{
+  "version": "1.0.0",
+  "source": "sample_seed",
+  "examples": [
+    {
+      "id": "ex_travel_montage",
+      "context": "Mountain video clips, sunset photo, calm acoustic track",
+      "recommended_recipe": "cinematic_travel",
+      "selected_skills": [
+        "exposure_correction",
+        "cinematic_color_grade",
+        "ken_burns_motion",
+        "cinematic_dissolve"
+      ],
+      "notes": "Use gentle dissolves and hold the final sunset shot longer."
+    },
+    {
+      "id": "ex_fast_reel",
+      "context": "Multiple action clips + energetic 128 BPM music",
+      "recommended_recipe": "fast_social_reel",
+      "selected_skills": [
+        "exposure_correction",
+        "cinematic_color_grade",
+        "beat_sync_cut",
+        "speed_ramp"
+      ],
+      "notes": "Keep cuts crisp on strong beats; limit whip transitions."
+    },
+    {
+      "id": "ex_dialogue_story",
+      "context": "Spoken interview video + subtle music bed",
+      "recommended_recipe": "talking_head_dialogue",
+      "selected_skills": [
+        "exposure_correction",
+        "cinematic_color_grade",
+        "audio_ducking",
+        "word_by_word_captions",
+        "j_l_cut"
+      ],
+      "notes": "Dialogue intelligibility is highest priority."
+    }
+  ]
+}

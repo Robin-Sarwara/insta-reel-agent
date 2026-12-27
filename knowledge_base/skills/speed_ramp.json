@@ -1,0 +1,33 @@
+{
+  "id": "speed_ramp",
+  "name": "Dynamic Speed Ramp",
+  "category": "pacing",
+  "version": "1.0.0",
+  "source": "sample_seed",
+  "description": "Adjusts playback speed smoothly on high-action video segments with sufficient visual quality.",
+  "supported_asset_types": [
+    "video"
+  ],
+  "required_inputs": [
+    "motion_score"
+  ],
+  "min_visual_quality": 45,
+  "parameters": {
+    "slow_factor": 0.75,
+    "fast_factor": 1.45,
+    "min_duration_sec": 2.0
+  },
+  "dependencies": [],
+  "conflicts_with": [],
+  "tags": [
+    "video",
+    "action",
+    "dynamic",
+    "reel",
+    "automotive"
+  ],
+  "anti_patterns": [
+    "speed_ramp_on_talking_head",
+    "speed_ramp_on_blurry_footage"
+  ]
+}

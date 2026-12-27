@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ContextDecisionRow",
+  "type": "object",
+  "required": ["scenario", "input_conditions", "editing_decision", "recommended_technique", "key_parameters", "expected_result", "risks_and_mitigations"],
+  "properties": {
+    "scenario": { "type": "string" },
+    "input_conditions": { "type": "string" },
+    "editing_decision": { "type": "string" },
+    "recommended_technique": { "type": "string" },
+    "key_parameters": { "type": "string" },
+    "expected_result": { "type": "string" },
+    "risks_and_mitigations": { "type": "string" }
+  }
+}

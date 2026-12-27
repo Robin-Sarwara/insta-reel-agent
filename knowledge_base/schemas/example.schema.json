@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "EditingExamples",
+  "type": "object",
+  "required": ["version", "source", "examples"],
+  "properties": {
+    "version": { "type": "string" },
+    "source": { "type": "string" },
+    "examples": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "context", "recommended_recipe", "selected_skills", "notes"]
+      }
+    }
+  }
+}

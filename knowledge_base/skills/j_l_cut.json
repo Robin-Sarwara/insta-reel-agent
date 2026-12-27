@@ -1,0 +1,30 @@
+{
+  "id": "j_l_cut",
+  "name": "J-Cut / L-Cut Audio Overlap",
+  "category": "audio",
+  "version": "1.0.0",
+  "source": "sample_seed",
+  "description": "Subtle audio lead/trail overlap across scene boundaries for smoother storytelling flow.",
+  "supported_asset_types": [
+    "video",
+    "audio"
+  ],
+  "required_inputs": [],
+  "min_visual_quality": 0,
+  "parameters": {
+    "lead_sec": 0.25,
+    "trail_sec": 0.25
+  },
+  "dependencies": [],
+  "conflicts_with": [],
+  "tags": [
+    "audio",
+    "story",
+    "dialogue",
+    "smooth",
+    "documentary"
+  ],
+  "anti_patterns": [
+    "abrupt_dialogue_cut"
+  ]
+}

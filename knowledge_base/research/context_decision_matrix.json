@@ -1,0 +1,110 @@
+[
+  {
+    "scenario": "Hard Cut vs. Dissolve",
+    "input_conditions": "Same scene, active dialogue, or continuous action vs. major temporal/era/dream shift with verified handles (>= dur/2)",
+    "editing_decision": "Hard cut by default; Dissolve ONLY on temporal/emotional shift with spare handles",
+    "recommended_technique": "cut_hard_standard vs. trans_cross_dissolve",
+    "key_parameters": "Cut: 0f; Dissolve: 24–48f @24fps (short 6–12f)",
+    "expected_result": "Invisible continuity vs. poetic passage of time",
+    "risks_and_mitigations": "Intra-scene dissolves read as slideshow; missing handle freezes frames (block via Rulebook check)"
+  },
+  {
+    "scenario": "Match Cut vs. Standard Cut",
+    "input_conditions": "High cross-clip framing/shape similarity (heuristic default ≥ 0.80) OR aligned motion vector (heuristic diff ≤ 20°) AND compatible lighting AND thematic link",
+    "editing_decision": "Execute match cut sparingly (1–2 per scene outside conceptual anthems)",
+    "recommended_technique": "cut_match_visual_motion",
+    "key_parameters": "Frame-level align (±1–2f); bridge via J-cut or sound rhyme",
+    "expected_result": "Striking poetic bridge compressing time or space",
+    "risks_and_mitigations": "Shape aligns while light clashes → exposed seam; repeating 3× becomes a stylistic tic"
+  },
+  {
+    "scenario": "Speed Ramping",
+    "input_conditions": "CFR fps >= 60, continuous camera/subject motion, kinetic genre (travel/auto/sports/real-estate hallway), clear peak frame aligned to beat",
+    "editing_decision": "Apply Bézier ramp strictly on hero peaks/hallways (quota ≤ 2–3 per short edit)",
+    "recommended_technique": "speed_bezier_ramp",
+    "key_parameters": "Rush 1.5–3.0× (hallway 5–8×), brake 0.2–0.3 s, slow 0.25–0.50×, non-zero curve velocity",
+    "expected_result": "Exhilarating velocity contrast locking peaks to beats",
+    "risks_and_mitigations": "Stutter on <60 fps; optical-flow warp on crossing limbs; dizzying if overused"
+  },
+  {
+    "scenario": "Slow Motion",
+    "input_conditions": "Emotional/athletic/culinary apex AND (native_fps_ratio clean OR low-occlusion motion eligible for AI interpolation ≤ 2× stretch)",
+    "editing_decision": "Conform cleanly to native ratio (e.g., 40% for 60→24 fps); split all cuts before any interpolation",
+    "recommended_technique": "speed_slow_motion_conform",
+    "key_parameters": "speed_pct = (tl_fps / src_fps) × 100",
+    "expected_result": "Elevated emotional gravity and micro-detail focus (wider gaze dispersion)",
+    "risks_and_mitigations": "Rubbery limbs on 24 fps fast action; kills momentum when applied to mundane motion"
+  },
+  {
+    "scenario": "Punch-In Zoom",
+    "input_conditions": "Static single-cam talking head, jump cut or emphasis beat, spare resolution headroom (4K→1080p ideal), energetic/educational/social format",
+    "editing_decision": "Instant eye-anchored scale step (1.12–1.25×) at cut or paragraph boundary",
+    "recommended_technique": "motion_punch_in_cut",
+    "key_parameters": "scale = 1.15 (1080p cap 1.20–1.40×; 4K cap 2.0×), anchor = eyes_centroid",
+    "expected_result": "Conceals jump cut and resets viewer attention cleanly",
+    "risks_and_mitigations": "Softens 1080p faces; reduces retention in >35 audiences if triggered every sentence"
+  },
+  {
+    "scenario": "Ken Burns vs. 2.5D Parallax",
+    "input_conditions": "Still photo (res >= 1.25× delivery); check depth planes & hazard detector (mirrors, glass, thin railings, blown windows)",
+    "editing_decision": "2.5D Parallax if ≥2 clear depth planes & zero glass/mirror/railing hazards; else compensated Ken Burns",
+    "recommended_technique": "photo_25d_parallax vs. photo_ken_burns_exp",
+    "key_parameters": "Duration 4–8 s; exp-compensated Ken Burns or subtle 3–6% 2.5D drift",
+    "expected_result": "Transforms static photos into cinematic camera moves",
+    "risks_and_mitigations": "Edge tearing/inpainting stretch around railings, glass, or oversized moves"
+  },
+  {
+    "scenario": "Motion Blur (Synthetic)",
+    "input_conditions": "Rapid digital pan, zoom, whip, or impact shake where inter-frame pixel jump looks stepped",
+    "editing_decision": "Enable optical/transform motion blur matched to 180° shutter angle",
+    "recommended_technique": "vfx_synthetic_motion_blur",
+    "key_parameters": "shutter_angle = 180°",
+    "expected_result": "Digital camera motion blends optically with filmed frames",
+    "risks_and_mitigations": "Never blur crisp UI text/subtitles; subtle slow pans need minimal blur"
+  },
+  {
+    "scenario": "Cinematic LUT vs. Managed Grade",
+    "input_conditions": "Mixed lighting/camera gamuts or contrasty Rec.709 clips vs. uniform Log/RAW captures",
+    "editing_decision": "Normalize & match first; apply Print Emulation (Kodak 2383/DCTL) blended 40–80% post-balance; never drop raw creative LUT on mixed footage",
+    "recommended_technique": "color_managed_film_grade",
+    "key_parameters": "DWG/ACEScct pipeline; protect skin I-line (~123°); heuristic scene match ΔE00 ≤ 2.0",
+    "expected_result": "Cohesive filmic palette with preserved skin & highlight roll-off",
+    "risks_and_mitigations": "Clipped whites/blacks, orange/green faces, tinted white walls"
+  },
+  {
+    "scenario": "Animated Captions vs. OTT Subtitles",
+    "input_conditions": "Vertical 9:16 social feed (sound-off mobile scrolling) vs. 16:9 OTT/film/corporate/documentary",
+    "editing_decision": "9:16 Social → 2–4 word highlighted captions in universal safe box; 16:9 OTT → Netflix TTSG compliant 2-line max subtitles",
+    "recommended_technique": "typo_social_kinetic_captions vs. typo_ott_subtitles",
+    "key_parameters": "Social: x 120–780, y 948–1248; OTT: ≤42 chars/line, ≤20 CPS, 0.833–7 s, 2f gap",
+    "expected_result": "Maximizes readability without colliding with UI buttons or action",
+    "risks_and_mitigations": "UI overlap on TikTok/Reels/Shorts; automated OTT QC rejection"
+  },
+  {
+    "scenario": "Sound Effects (Whooshes/Foley)",
+    "input_conditions": "Visible kinetic movement, graphic entrance, scene shift, or silent telephoto action vs. quiet intimate dialogue",
+    "editing_decision": "Sync Foley on physical actions; reserve whooshes/impacts strictly for energetic movement/chapter breaks (never plain continuity cuts)",
+    "recommended_technique": "audio_foley_sfx_layer",
+    "key_parameters": "Align whoosh peak at cut_t + 0f (pre-roll to peak), lower than dialogue & music",
+    "expected_result": "Elevates perceived realism and reinforces edit blindness",
+    "risks_and_mitigations": "Acoustic clutter, masking first spoken consonant, exaggerating small gestures"
+  },
+  {
+    "scenario": "Morph Cut vs. B-Roll Cutaway",
+    "input_conditions": "Single-cam interview jump cut; verify locked tripod, static background/light, motionless hands, minimal head shift (heuristic ≤ 3°)",
+    "editing_decision": "Cover with semantic B-roll first; apply 4–8f Morph Cut ONLY if static-head criteria pass and no B-roll fits",
+    "recommended_technique": "cut_broll_cover vs. trans_morph_cut",
+    "key_parameters": "Morph: 4–8f video + 2f audio across speech pause",
+    "expected_result": "Invisible speech tightening",
+    "risks_and_mitigations": "Uncanny melting mouth/face or warped hands if talent moves"
+  },
+  {
+    "scenario": "Restraint / Leave Untouched",
+    "input_conditions": "Compelling uninterrupted performance, stunning moving take, luxury/documentary emotional beat, or effect quota met",
+    "editing_decision": "Apply zero transitions, zooms, or stylized VFX—hold the shot cleanly",
+    "recommended_technique": "editorial_restraint_hold",
+    "key_parameters": "Unmodified picture; optimize only invisible room tone & neutral color balance",
+    "expected_result": "Authentic emotional weight and rhythmic contrast (\"speed is a ratio\")",
+    "risks_and_mitigations": "Over-editing erodes emotional truth and signals amateur automation"
+  }
+]

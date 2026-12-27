@@ -1,0 +1,54 @@
+{
+  "version": "1.0.0",
+  "source": "sample_seed",
+  "anti_patterns": [
+    {
+      "id": "transition_spam",
+      "name": "Excessive Transitions",
+      "severity": "medium",
+      "description": "Adding animated transitions between every single clip distracts viewers.",
+      "detection_hint": "transition_ratio > 0.65",
+      "remediation": "Replace redundant transitions with direct cuts."
+    },
+    {
+      "id": "black_frames",
+      "name": "Unintended Black Frames",
+      "severity": "critical",
+      "description": "Rendered frames with near-zero luminance indicate failed trims or corrupt decode.",
+      "detection_hint": "mean_luma < 6.0",
+      "remediation": "Re-trim affected clip range or remove bad asset."
+    },
+    {
+      "id": "audio_clipping",
+      "name": "Audio Peak Clipping",
+      "severity": "high",
+      "description": "Peak amplitude >= 0.995 causes harsh digital distortion.",
+      "detection_hint": "peak_amp >= 0.995",
+      "remediation": "Lower track gain and re-mix audio."
+    },
+    {
+      "id": "music_drowns_speech",
+      "name": "Un-ducked Music Over Dialogue",
+      "severity": "high",
+      "description": "Music plays at high volume simultaneously with speech.",
+      "detection_hint": "speech_segments present without ducking",
+      "remediation": "Enable audio_ducking over speech ranges."
+    },
+    {
+      "id": "safe_zone_violation",
+      "name": "Typography Outside Safe Zone",
+      "severity": "medium",
+      "description": "Titles or captions clipped by mobile platform UI overlays.",
+      "detection_hint": "overlay outside [0.06..0.94, 0.08..0.88]",
+      "remediation": "Clamp overlay positions inside safe zone."
+    },
+    {
+      "id": "micro_flash_clip",
+      "name": "Unintentionally Short Clip",
+      "severity": "medium",
+      "description": "Clip shorter than 0.45s causes jarring unintended flicker.",
+      "detection_hint": "clip_duration < 0.45",
+      "remediation": "Extend clip duration or remove redundant micro-clip."
+    }
+  ]
+}

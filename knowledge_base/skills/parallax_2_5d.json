@@ -1,0 +1,34 @@
+{
+  "id": "parallax_2_5d",
+  "name": "2.5D Depth Parallax",
+  "category": "motion",
+  "version": "1.0.0",
+  "source": "sample_seed",
+  "description": "Creates subtle foreground/background differential motion on photos with strong depth separation.",
+  "supported_asset_types": [
+    "image"
+  ],
+  "required_inputs": [
+    "depth_separation_score"
+  ],
+  "min_visual_quality": 55,
+  "parameters": {
+    "fg_zoom_delta": 0.1,
+    "bg_zoom_delta": 0.03,
+    "min_separation_score": 0.45
+  },
+  "dependencies": [],
+  "conflicts_with": [
+    "ken_burns_motion"
+  ],
+  "tags": [
+    "image",
+    "photo",
+    "depth",
+    "luxury",
+    "cinematic"
+  ],
+  "anti_patterns": [
+    "parallax_on_flat_low_res_image"
+  ]
+}

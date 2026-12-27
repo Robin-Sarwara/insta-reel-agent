@@ -1,0 +1,73 @@
+{
+  "version": "1.0.0",
+  "source": "sample_seed",
+  "rules": [
+    {
+      "id": "skip_beats_low_confidence",
+      "condition": {
+        "beat_confidence_lt": 0.45
+      },
+      "action": {
+        "exclude_skill": "beat_sync_cut"
+      },
+      "priority": 90,
+      "reason": "Avoid forcing cuts onto uncertain or non-musical beat estimates."
+    },
+    {
+      "id": "require_ducking_on_speech",
+      "condition": {
+        "has_speech": true,
+        "has_music": true
+      },
+      "action": {
+        "require_skill": "audio_ducking"
+      },
+      "priority": 95,
+      "reason": "Keep spoken dialogue clearly intelligible above background music."
+    },
+    {
+      "id": "avoid_speed_ramp_poor_quality",
+      "condition": {
+        "avg_visual_quality_lt": 40
+      },
+      "action": {
+        "exclude_skill": "speed_ramp"
+      },
+      "priority": 85,
+      "reason": "Speed ramping amplifies blur, noise, and compression artifacts on low-quality footage."
+    },
+    {
+      "id": "avoid_whip_poor_quality",
+      "condition": {
+        "avg_visual_quality_lt": 40
+      },
+      "action": {
+        "exclude_skill": "whip_pan_transition"
+      },
+      "priority": 85,
+      "reason": "Restrained cuts preserve clarity when source footage is dark or blurry."
+    },
+    {
+      "id": "avoid_grain_low_light",
+      "condition": {
+        "avg_brightness_lt": 0.28
+      },
+      "action": {
+        "exclude_skill": "film_grain_vignette"
+      },
+      "priority": 80,
+      "reason": "Adding film grain exacerbates shadow noise in underexposed footage."
+    },
+    {
+      "id": "prefer_exposure_fix_dark",
+      "condition": {
+        "min_brightness_lt": 0.3
+      },
+      "action": {
+        "require_skill": "exposure_correction"
+      },
+      "priority": 100,
+      "reason": "Underexposed shots must be technically lifted before creative grading."
+    }
+  ]
+}

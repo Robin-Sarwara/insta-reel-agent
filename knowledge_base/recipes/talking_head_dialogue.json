@@ -1,0 +1,48 @@
+{
+  "id": "talking_head_dialogue",
+  "name": "Dialogue & Story Cut",
+  "style": "talking_head_dialogue",
+  "version": "1.0.0",
+  "source": "sample_seed",
+  "description": "Speech-first edit prioritizing dialogue clarity, ducked music, J/L cuts, and readable captions.",
+  "suitable_media_profiles": [
+    "dialogue",
+    "video_only",
+    "mixed_media"
+  ],
+  "pacing": "balanced",
+  "target_avg_shot_sec": 3.4,
+  "required_skills": [
+    "exposure_correction",
+    "cinematic_color_grade",
+    "audio_ducking",
+    "word_by_word_captions"
+  ],
+  "optional_skills": [
+    "j_l_cut",
+    "cinematic_dissolve",
+    "ken_burns_motion"
+  ],
+  "avoid_skills": [
+    "speed_ramp",
+    "whip_pan_transition"
+  ],
+  "parameter_overrides": {
+    "audio_ducking": {
+      "duck_gain": 0.22,
+      "normal_gain": 0.55
+    }
+  },
+  "transition_philosophy": "Invisible cuts and gentle audio overlaps preserving speech continuity.",
+  "color_direction": "Natural balanced contrast and faithful tones.",
+  "audio_direction": "Dialogue foregrounded clearly with automatic music ducking.",
+  "typography_direction": "Readable lower-third captions inside safe margins.",
+  "tags": [
+    "speech",
+    "dialogue",
+    "voiceover",
+    "talking",
+    "documentary",
+    "story"
+  ]
+}

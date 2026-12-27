@@ -1,0 +1,50 @@
+{
+  "id": "minimalist_narrative",
+  "name": "Minimalist Storytelling",
+  "style": "minimalist_narrative",
+  "version": "1.0.0",
+  "source": "sample_seed",
+  "description": "Clean unadorned editing letting strong visuals and pacing speak with minimal effects.",
+  "suitable_media_profiles": [
+    "video_only",
+    "mixed_media",
+    "images_only",
+    "poor_quality"
+  ],
+  "pacing": "slow",
+  "target_avg_shot_sec": 3.5,
+  "required_skills": [
+    "exposure_correction",
+    "cinematic_color_grade"
+  ],
+  "optional_skills": [
+    "cinematic_dissolve",
+    "ken_burns_motion",
+    "audio_ducking",
+    "word_by_word_captions"
+  ],
+  "avoid_skills": [
+    "whip_pan_transition",
+    "speed_ramp",
+    "film_grain_vignette"
+  ],
+  "parameter_overrides": {
+    "cinematic_color_grade": {
+      "contrast": 1.04,
+      "saturation": 1.02,
+      "warmth": 0.0
+    }
+  },
+  "transition_philosophy": "Direct cuts with restraint; zero distracting flashy effects.",
+  "color_direction": "Technical correction first; gentle neutral finish.",
+  "audio_direction": "Clean balanced levels with natural transitions.",
+  "typography_direction": "Sparse, crisp captions only where meaningful.",
+  "tags": [
+    "minimal",
+    "clean",
+    "calm",
+    "documentary",
+    "recovery",
+    "simple"
+  ]
+}

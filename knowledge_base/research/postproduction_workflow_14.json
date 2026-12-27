@@ -1,0 +1,114 @@
+[
+  {
+    "stage": "1. Pre-Production / Brief",
+    "inputs": "Script, moodboard, delivery specs",
+    "activities": "Lock target aspect ratios, delivery fps, loudness specs, brand fonts",
+    "outputs": "Signed creative & technical spec",
+    "parallelizable_with": "None",
+    "critical_upstream_dependencies": "None"
+  },
+  {
+    "stage": "2. Ingest, Backup & Verification",
+    "inputs": "Camera cards, audio stems, stills",
+    "activities": "Checksummed multi-drive copy, VFR→CFR transcode (gaming/phone), frame-rate audit",
+    "outputs": "100% verified originals + copy log",
+    "parallelizable_with": "None",
+    "critical_upstream_dependencies": "Stage 1"
+  },
+  {
+    "stage": "3. Organization, Sync & Proxies",
+    "inputs": "Verified originals",
+    "activities": "Timecode/waveform audio sync, A/B-roll binning, lightweight offline proxies (ProRes LT)",
+    "outputs": "Relinkable proxies + synced media",
+    "parallelizable_with": "Automated AI indexing",
+    "critical_upstream_dependencies": "Stage 2"
+  },
+  {
+    "stage": "4. Footage Review & Paper Edit / Radio Cut",
+    "inputs": "Synced media + transcripts",
+    "activities": "Cull defects/retakes, pull selects reels, lock audio-only story spine for speech edits",
+    "outputs": "Structural story approval",
+    "parallelizable_with": "Music scouting",
+    "critical_upstream_dependencies": "Stage 3"
+  },
+  {
+    "stage": "5. Assembly Cut",
+    "inputs": "Selects + outline",
+    "activities": "Lay all story beats sequentially at length; zero color/VFX polish (doc assembly ≤+40% over target TRT)",
+    "outputs": "Complete narrative skeleton",
+    "parallelizable_with": "Temp SFX sourcing",
+    "critical_upstream_dependencies": "Stage 4"
+  },
+  {
+    "stage": "6. Rough Cut",
+    "inputs": "Assembly timeline",
+    "activities": "Sculpt pacing, B-roll placement, J/L dialogue flow, temp sound design/music",
+    "outputs": "Approved structure & rhythm direction",
+    "parallelizable_with": "Rough graphic mockups",
+    "critical_upstream_dependencies": "Stage 5"
+  },
+  {
+    "stage": "7. Fine Cut",
+    "inputs": "Approved rough cut",
+    "activities": "Frame-level trim polish, match-cut alignment, eye-trace & micro-rhythm refinement, temp mix check",
+    "outputs": "Frame-accurate editorial sign-off",
+    "parallelizable_with": "Copy fact-checking",
+    "critical_upstream_dependencies": "Stage 6"
+  },
+  {
+    "stage": "8. PICTURE LOCK GATE",
+    "inputs": "Approved fine cut",
+    "activities": "Freeze all cut frames, durations, speed curves, and sequence frame rate; confirm handles",
+    "outputs": "Locked reference video + OTIO/XML/AAF turnover",
+    "parallelizable_with": "Unlocks Stages 9–12 in parallel",
+    "critical_upstream_dependencies": "Stage 7"
+  },
+  {
+    "stage": "9. VFX, Cleanup & Stabilization",
+    "inputs": "Locked full-res plates + handles",
+    "activities": "Stabilization (before planar tracking!), split-at-cut optical-flow renders, roto, screen/sky replacement, invisible split screens",
+    "outputs": "Final VFX plates returned in ungraded working space",
+    "parallelizable_with": "Stages 10 & 12 (prep)",
+    "critical_upstream_dependencies": "Stage 8 (must complete before final Color Grade on VFX shots)"
+  },
+  {
+    "stage": "10. Sound Design, Foley & Mix",
+    "inputs": "Locked ref + audio AAF w/ handles",
+    "activities": "Dialogue cleanup → clip gain → EQ/comp → room tone → ambience → Foley → designed SFX → music ducking → loudness mastering + M&E stems",
+    "outputs": "Spec-compliant stereo/5.1 master & stems",
+    "parallelizable_with": "Stages 9, 11, 12",
+    "critical_upstream_dependencies": "Stage 8 (Picture Lock)"
+  },
+  {
+    "stage": "11. Color Correction & Grading",
+    "inputs": "Conformed camera originals + final VFX plates",
+    "activities": "Upstream NR → Input CST → Exposure/WB → Shot Match (CDL/MKL) → Secondaries/Skin → Print Emulation → Post-Scale Grain/Halation → Output CST",
+    "outputs": "Scopes legal, shot-matched graded master",
+    "parallelizable_with": "Stage 10",
+    "critical_upstream_dependencies": "Stage 8 + Stage 9 (VFX & stabilization finalized)"
+  },
+  {
+    "stage": "12. Motion Graphics, Titles & Captions",
+    "inputs": "Locked picture + verified copy + safe-zone spec",
+    "activities": "Lower thirds, kinetic type, Netflix TTSG / social safe-zone captions (composited above color grade)",
+    "outputs": "Spell-checked, safe-zone & CPS verified overlays",
+    "parallelizable_with": "Stages 10 & 11",
+    "critical_upstream_dependencies": "Stage 8"
+  },
+  {
+    "stage": "13. Online Conform & Master QC",
+    "inputs": "Graded picture + final mix + graphics/captions",
+    "activities": "Relink full-res originals, frame-by-frame diff vs. offline ref, check LUFS/dBTP, lip sync, dropped frames, NCLC tags, subtitle collisions",
+    "outputs": "Zero QC errors on desktop & phone playback",
+    "parallelizable_with": "None",
+    "critical_upstream_dependencies": "Stages 9, 10, 11, 12"
+  },
+  {
+    "stage": "14. Multi-Format Export & Archive",
+    "inputs": "Verified master timeline",
+    "activities": "Export platform aspect ratios (16:9, 9:16, 4:5) & separate loudness prints (-14 vs. -23/-24/-27); archive originals + OTIO/XML + project",
+    "outputs": "Complete delivery package + recoverable archive",
+    "parallelizable_with": "None",
+    "critical_upstream_dependencies": "Stage 13"
+  }
+]

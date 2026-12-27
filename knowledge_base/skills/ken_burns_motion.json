@@ -1,0 +1,35 @@
+{
+  "id": "ken_burns_motion",
+  "name": "Ken Burns Smooth Zoom/Pan",
+  "category": "motion",
+  "version": "1.0.0",
+  "source": "sample_seed",
+  "description": "Applies gentle, eased scale and pan motion to suitable still photographs.",
+  "supported_asset_types": [
+    "image"
+  ],
+  "required_inputs": [
+    "image_analysis"
+  ],
+  "min_visual_quality": 35,
+  "parameters": {
+    "zoom_start": 1.0,
+    "zoom_end": 1.12,
+    "pan_ratio": 0.04
+  },
+  "dependencies": [],
+  "conflicts_with": [
+    "parallax_2_5d"
+  ],
+  "tags": [
+    "image",
+    "photo",
+    "cinematic",
+    "travel",
+    "story"
+  ],
+  "anti_patterns": [
+    "excessive_zoom_over_1_3x",
+    "animating_blurry_images"
+  ]
+}

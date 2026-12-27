@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AntiPatternGuardrail",
+  "type": "object",
+  "required": ["name", "diagnostic_failure_signal", "editorial_consequence", "automated_prevention_rule"],
+  "properties": {
+    "name": { "type": "string" },
+    "diagnostic_failure_signal": { "type": "string" },
+    "editorial_consequence": { "type": "string" },
+    "automated_prevention_rule": { "type": "string" }
+  }
+}

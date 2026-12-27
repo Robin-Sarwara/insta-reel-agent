@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PostproductionWorkflowStage",
+  "type": "object",
+  "required": ["stage", "inputs", "activities", "outputs", "parallelizable_with", "critical_upstream_dependencies"],
+  "properties": {
+    "stage": { "type": "string" },
+    "inputs": { "type": "string" },
+    "activities": { "type": "string" },
+    "outputs": { "type": "string" },
+    "parallelizable_with": { "type": "string" },
+    "critical_upstream_dependencies": { "type": "string" }
+  }
+}

@@ -1,0 +1,46 @@
+{
+  "id": "photo_story_montage",
+  "name": "Photo Story Montage",
+  "style": "photo_story_montage",
+  "version": "1.0.0",
+  "source": "sample_seed",
+  "description": "Transforms still images into a flowing visual narrative with selective Ken Burns and 2.5D depth.",
+  "suitable_media_profiles": [
+    "images_only",
+    "images_with_music"
+  ],
+  "pacing": "balanced",
+  "target_avg_shot_sec": 2.8,
+  "required_skills": [
+    "exposure_correction",
+    "cinematic_color_grade"
+  ],
+  "optional_skills": [
+    "parallax_2_5d",
+    "ken_burns_motion",
+    "cinematic_dissolve",
+    "beat_sync_cut",
+    "word_by_word_captions",
+    "film_grain_vignette"
+  ],
+  "avoid_skills": [
+    "speed_ramp"
+  ],
+  "parameter_overrides": {
+    "ken_burns_motion": {
+      "zoom_start": 1.0,
+      "zoom_end": 1.1
+    }
+  },
+  "transition_philosophy": "Soft dissolves and clean cuts matched to photo rhythm.",
+  "color_direction": "Unified warm-neutral editorial palette.",
+  "audio_direction": "Background music carries pacing with smooth fades.",
+  "typography_direction": "Clean editorial title and optional closing card.",
+  "tags": [
+    "images",
+    "photo",
+    "montage",
+    "story",
+    "slideshow"
+  ]
+}

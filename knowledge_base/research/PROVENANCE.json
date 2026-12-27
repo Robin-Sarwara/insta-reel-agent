@@ -1,0 +1,72 @@
+{
+  "schema_version": "1.0.0",
+  "source_id": "gemini_research_v1",
+  "source_package": "ai_video_editing_research_package",
+  "imported_at": "2026-12-27T15:07:37.354320+00:00",
+  "files": [
+    {
+      "file": "skills_12.json",
+      "source_rel": "skills/skills_12.json",
+      "bytes": 47480,
+      "sha256": "3eda091b64359724b5cc24e85b616bb4b691089cad99c6371765ddcea9b3c0e9"
+    },
+    {
+      "file": "recipes_executable_6.json",
+      "source_rel": "recipes/recipes_executable_6.json",
+      "bytes": 29303,
+      "sha256": "3bfa4162a25f2f1e8469c6e04dbd9988f001354280450cc09d9c6faf562e4b94"
+    },
+    {
+      "file": "recipes_catalogue_36.json",
+      "source_rel": "recipes/recipes_catalogue_36.json",
+      "bytes": 109471,
+      "sha256": "3ef78184c94cccf0c59130d1d112c47ded5597f1e6b6323a062e66ef4ab91127"
+    },
+    {
+      "file": "context_decision_matrix.json",
+      "source_rel": "decision_rules/context_decision_matrix.json",
+      "bytes": 8022,
+      "sha256": "843f0372868f7480230d69d45f36c868f6e318832d0c1c46af2b5d19c887d0c3"
+    },
+    {
+      "file": "anti_patterns_17.json",
+      "source_rel": "guardrails/anti_patterns_17.json",
+      "bytes": 7177,
+      "sha256": "358cfff10854899c95978e565a20e1e1c7e19af26a22ae0f3a15c637dda96c63"
+    },
+    {
+      "file": "skill_compatibility_matrix.json",
+      "source_rel": "guardrails/skill_compatibility_matrix.json",
+      "bytes": 2245,
+      "sha256": "826866c0949387812ee1403c837b9541c03614cad53605d743c66519fbcafb00"
+    },
+    {
+      "file": "postproduction_stages_index.json",
+      "source_rel": "workflows/postproduction_stages_index.json",
+      "bytes": 1081,
+      "sha256": "61aa3d039ab43ef3d9cebf6fb4e09f3a33759e5bc466b67f57a51ce69e298ff3"
+    },
+    {
+      "file": "postproduction_workflow_14.json",
+      "source_rel": "workflows/postproduction_workflow_14.json",
+      "bytes": 5428,
+      "sha256": "234d4f71da592679dffc4cb7010726dc01dc9a55b84febde1ee57239cd7d5273"
+    },
+    {
+      "file": "multimodal_analysis_modules_14.json",
+      "source_rel": "analysis/multimodal_analysis_modules_14.json",
+      "bytes": 7216,
+      "sha256": "b82f59609addcb43de564d7582d9753622e3220d10a4152efa138c2cf4116894"
+    },
+    {
+      "file": "selects_culling_funnel.txt",
+      "source_rel": "analysis/selects_culling_funnel.txt",
+      "bytes": 799,
+      "sha256": "d1030cf65222b44423c78ebbbe94b1dd2c39fe88a57e50354cce79e5cb3283f8"
+    }
+  ],
+  "notes": [
+    "All 36 catalogue recipes are preserved with executable=false for retrieval/ranking only.",
+    "Numeric thresholds labelled as heuristics remain tunable defaults with provenance."
+  ]
+}

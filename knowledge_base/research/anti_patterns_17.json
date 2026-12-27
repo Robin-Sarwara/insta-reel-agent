@@ -1,0 +1,104 @@
+[
+  {
+    "name": "1. Excessive Transitions",
+    "diagnostic_failure_signal": "Non-cut transition share > 15% of cuts (or frequent mid-scene dissolves/wipes)",
+    "editorial_consequence": "Reads as amateur slideshow; erodes immediacy and hides weak story structure",
+    "automated_prevention_rule": "Enforce heuristic hard_cut_ratio >= 0.85 (≥0.95 narrative/doc); permit dissolves/wipes strictly at act/scene/section boundaries"
+  },
+  {
+    "name": "2. Unnecessary Zooms",
+    "diagnostic_failure_signal": "Punch-ins or digital zooms every 2–4 s irrespective of semantic beat or viewer age",
+    "editorial_consequence": "Induces viewer fatigue; an AIR Media-Tech study cited by Pixflow reported audiences over 35 retained worse with zoom+whoosh spam",
+    "automated_prevention_rule": "Require semantic trigger (jump-cut seam, key noun, paragraph shift) + demographic cooldown (e.g., ≥6 s fast social, ≥15 s adult >35, disabled in luxury/cinema)"
+  },
+  {
+    "name": "3. Random Slow Motion",
+    "diagnostic_failure_signal": "Slowing mundane motion or pushing <50% speed on 24/30 fps action",
+    "editorial_consequence": "Stalls pacing; creates choppy frame repeats or rubbery optical-flow warps",
+    "automated_prevention_rule": "Require high action/emotion salience AND (native_fps_ratio clean OR low occlusion/blur risk for ≤2× AI stretch)"
+  },
+  {
+    "name": "4. Overused Speed Ramps",
+    "diagnostic_failure_signal": "Speed ramps across >30% of clips or >3 consecutive shots",
+    "editorial_consequence": "Converts velocity contrast into exhausting visual noise",
+    "automated_prevention_rule": "Cap at 1–3 hero ramps per short edit/montage (or architectural hallways)"
+  },
+  {
+    "name": "5. Inconsistent Color Grading",
+    "diagnostic_failure_signal": "Adjacent shots in same scene exhibit visible white-balance/exposure jumps (ΔE00 ≥ 3.0) or drifting skin hues",
+    "editorial_consequence": "Breaks spatial illusion immediately; feels stitched from unrelated stock",
+    "automated_prevention_rule": "Enforce upstream color management + primary balance + quantitative cross-shot match (target ΔE00 ≤ 2.0 on shared anchors)"
+  },
+  {
+    "name": "6. Excessive Sound Effects",
+    "diagnostic_failure_signal": "Whoosh/riser placed on routine continuity cuts or tiny gestures",
+    "editorial_consequence": "Acoustic fatigue; small moves sound comically exaggerated; masks initial speech consonants",
+    "automated_prevention_rule": "Ban whooshes on ordinary continuity/dialogue cuts; save for real kinetic motion or chapter shifts; audit speech consonant clearance"
+  },
+  {
+    "name": "7. Music Overpowering Dialogue",
+    "diagnostic_failure_signal": "Music loud enough to mask consonants or clashing in 1–4 kHz vocal band",
+    "editorial_consequence": "Violates the non-negotiable rule of picture mixing: audience must understand every word",
+    "automated_prevention_rule": "Sit music -22 to -18 dB beneath -12 to -6 dB dialogue + apply 1–4 kHz (-2 to -4 dB) EQ carve + sidechain ducking"
+  },
+  {
+    "name": "8. Repetitive Shots",
+    "diagnostic_failure_signal": "Consecutive clips sharing identical angle, shot scale, or near-duplicate visual embedding",
+    "editorial_consequence": "Halts visual progression and accelerates viewer habituation",
+    "automated_prevention_rule": "Block adjacent clips from the same retake/near-duplicate cluster or identical (angle, scale) unless intentional jump-cut/callback"
+  },
+  {
+    "name": "9. Monotonous / Bad Pacing",
+    "diagnostic_failure_signal": "Flat uniform clip durations (low CV) or zero contrast holds around climaxes",
+    "editorial_consequence": "Predictable rhythm bores viewers; nonstop speed removes emotional contrast",
+    "automated_prevention_rule": "Enforce shot-length variance (heuristic CV ≥ 0.30 outside metric montage) and insert deliberate stillness holds"
+  },
+  {
+    "name": "10. Unnecessary Motion Graphics",
+    "diagnostic_failure_signal": "Maps, icons, or callouts conveying no novel information",
+    "editorial_consequence": "Competes visually with subject/narration without aiding comprehension",
+    "automated_prevention_rule": "Require functional justification: must identify speaker, clarify geography/data, or anchor muted-feed hook"
+  },
+  {
+    "name": "11. Poor Typography & Safe-Zone Clashes",
+    "diagnostic_failure_signal": ">2 font families, WCAG contrast < 4.5:1, CPS > 20, or text behind app UI chrome",
+    "editorial_consequence": "Illegible text triggers instant scroll-away and fails automated OTT QC",
+    "automated_prevention_rule": "Hard pre-commit Rulebook check: safe-zone pixel masks, WCAG ≥ 4.5:1 luma contrast, per-cue CPS & font glyph check"
+  },
+  {
+    "name": "12. Inconsistent Visual Styles",
+    "diagnostic_failure_signal": "Combining glitch wipes, vintage film burns, corporate slides, and clean dissolves in one video",
+    "editorial_consequence": "Fractures brand identity and screams random template assembly",
+    "automated_prevention_rule": "Lock one coherent VisualStyleGrammar per project (maximum 2 signature aesthetic devices)"
+  },
+  {
+    "name": "13. Distracting VFX",
+    "diagnostic_failure_signal": "Low-threshold bloom washing out midtones, unmotivated lens flares, full-clip chromatic aberration",
+    "editorial_consequence": "Draws attention to cheap post plugins instead of narrative",
+    "automated_prevention_rule": "Enforce high highlight thresholds on bloom/halation and conservative blend output"
+  },
+  {
+    "name": "14. Artificial Image Animation",
+    "diagnostic_failure_signal": "Linear un-eased Ken Burns or 2.5D parallax stretching mirrors, glass, and stair railings",
+    "editorial_consequence": "Creates robotic slideshow drift or rubbery edge artifacts",
+    "automated_prevention_rule": "Mandatory hazard screening before 2.5D parallax; mandatory exponential scale compensation & ease curves on Ken Burns"
+  },
+  {
+    "name": "15. Over-Sharpening",
+    "diagnostic_failure_signal": "Heavy RGB sharpening causing white halos and chromatic noise amplification",
+    "editorial_consequence": "Produces harsh digital smartphone look destroying filmic texture",
+    "automated_prevention_rule": "Restrict sharpening to Luma channel (L in LAB space) at conservative strength, or bypass on crisp 4K footage"
+  },
+  {
+    "name": "16. Excessive Stabilization",
+    "diagnostic_failure_signal": "Warp Stabilizer > 15% strength on wide-angle or rolling-shutter footage",
+    "editorial_consequence": "Induces corner wobble, jello distortion, and excessive crop loss",
+    "automated_prevention_rule": "Cap stabilization at 5–10% (position/rotation only if corners warp); retain organic subtle handheld feel when appropriate"
+  },
+  {
+    "name": "17. Unmotivated Cuts",
+    "diagnostic_failure_signal": "Cutting away from a live beat without emotional, narrative, rhythmic, or visual motivation",
+    "editorial_consequence": "Disrupts immersion and discards authentic performances",
+    "automated_prevention_rule": "Enforce Rule 1 of Cutting (\"Never make a cut without a positive reason\")—every timeline cut logs its explicit Murch justification tag"
+  }
+]

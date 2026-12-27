@@ -1,0 +1,849 @@
+[
+  {
+    "recipe_id": "recipe_cinematic_travel_visual_poem",
+    "recipe_name": "Cinematic Travel Visual Poem",
+    "video_category": [
+      "Cinematic Travel",
+      "Destination Brand Film"
+    ],
+    "creative_goal": "Transport viewers into a destination's physical scale, cultural texture, and human soul through kinetic match-cutting and immersive soundscapes.",
+    "mood": [
+      "Awe-inspiring",
+      "Adventurous",
+      "Intimate",
+      "Rhythmic"
+    ],
+    "required_footage": [
+      "Wide aerial/landscape establishing shots",
+      "Close-up human portraits/eyes",
+      "Cultural/tactile macro details",
+      "Directional moving-camera clips (60fps+ preferred)",
+      "Field ambience or foley-matchable visual actions"
+    ],
+    "recommended_analysis": [
+      "TransNetV2 shot segmentation",
+      "RAFT optical flow direction extraction",
+      "Match-cut visual/motion graph retrieval",
+      "DOVER aesthetic/technical scoring",
+      "Beat This! + All-In-One music beat & section segmentation"
+    ],
+    "skill_sequence": [
+      {
+        "step": 1,
+        "skill_id": "story_inhale_exhale_arc",
+        "purpose": "Establish calm wide geographic baseline before kinetic acceleration",
+        "conditions": [
+          "High-aesthetic wide/aerial shot available"
+        ],
+        "parameters": {
+          "inhale_hold_sec": 4.5,
+          "peak_asl_ratio": 0.18,
+          "exhale_hold_sec": 5.0
+        },
+        "dependencies": []
+      },
+      {
+        "step": 2,
+        "skill_id": "cut_j_cut_audio_lead",
+        "purpose": "Introduce evocative location ambience (wind, street, voices) prior to visual reveals",
+        "conditions": [
+          "Field audio or curated ambient bed available"
+        ],
+        "parameters": {
+          "lead_duration_sec": 0.6,
+          "audio_crossfade_ms": 150,
+          "fade_curve": "constant_power"
+        },
+        "dependencies": [
+          1
+        ]
+      },
+      {
+        "step": 3,
+        "skill_id": "cut_match_visual_motion",
+        "purpose": "Connect disparate locations fluidly via aligned camera pans or geometric shapes",
+        "conditions": [
+          "High-confidence visual or directional motion match-cut pair detected"
+        ],
+        "parameters": {
+          "scale_align_tolerance_pct": 5,
+          "trim_precision_frames": 2,
+          "max_consecutive_match_cuts": 2
+        },
+        "dependencies": [
+          1
+        ]
+      },
+      {
+        "step": 4,
+        "skill_id": "speed_bezier_ramp",
+        "purpose": "Accelerate movement transitions into musical downbeats on hero kinetic shots",
+        "conditions": [
+          "Clip CFR fps >= 60",
+          "Continuous camera/subject movement",
+          "Short-edit ramp quota <= 3"
+        ],
+        "parameters": {
+          "rush_speed_multiplier": 2.2,
+          "brake_duration_sec": 0.25,
+          "hero_slow_multiplier": 0.4,
+          "interpolation_mode": "native"
+        },
+        "dependencies": [
+          3
+        ]
+      },
+      {
+        "step": 5,
+        "skill_id": "audio_dialogue_duck_and_master",
+        "purpose": "Blend 3-layer soundscape (Ambience + Tactile Foley + Score) to web loudness spec",
+        "conditions": [
+          "Picture Lock reached"
+        ],
+        "parameters": {
+          "target_integrated_lufs": -14.0,
+          "true_peak_ceiling_dbtp": -1.0
+        },
+        "dependencies": [
+          2,
+          3,
+          4
+        ]
+      },
+      {
+        "step": 6,
+        "skill_id": "color_managed_film_grade",
+        "purpose": "Unify mixed mirrorless/drone cameras into warm organic film print palette",
+        "conditions": [
+          "Picture Lock and stabilization finalized"
+        ],
+        "parameters": {
+          "working_color_space": "DaVinci_Wide_Gamut_Intermediate",
+          "target_scene_delta_e00_max": 2.0,
+          "print_emulation_blend_pct": 65,
+          "film_grain_amount_pct": 15,
+          "output_nclc_profile": "Rec709_Scene_1-1-1"
+        },
+        "dependencies": [
+          4
+        ]
+      }
+    ],
+    "audio_strategy": [
+      "Start with pure environmental ambience before music fade-in",
+      "Layer synced tactile foley (footsteps, water, market, birds) beneath score",
+      "Sync structural section shifts and hero ramps to tracked musical downbeats"
+    ],
+    "color_strategy": [
+      "Normalize heterogeneous cameras (mirrorless/drone/action) to DWG",
+      "Match white balance and exposure across adjacent shots (heuristic ΔE00 <= 2.0)",
+      "Apply warm/filmic Kodak 2383 emulation with skin tones anchored on I-line"
+    ],
+    "visual_style": [
+      "24fps cinematic cadence",
+      "Motivated motion/shape cuts over synthetic preset wipes",
+      "Interleave human portrait holds for emotional intimacy"
+    ],
+    "avoid": [
+      "Synthetic whip-pan/zoom presets on static shots",
+      "Cutting mechanically on every beat",
+      "Muting environmental sound in favor of wall-to-wall music"
+    ],
+    "fallback_strategy": [
+      "If source footage is 24/30fps without 60fps: disable speed_bezier_ramp and rely on directional match cuts, J/L sound bridges, and gentle 4% digital push-ins",
+      "If location audio is wind-ruined: synthesize clean matched ambient beds and studio foley textures"
+    ],
+    "quality_checks": [
+      "Integrated loudness -14 LUFS (±1 LU), true peak <= -1.0 dBTP",
+      "Sequence shot-length CV confirms deliberate contrast between stillness and energy",
+      "Zero optical-flow edge warping on speed ramps"
+    ]
+  },
+  {
+    "recipe_id": "recipe_fast_social_retention_reel",
+    "recipe_name": "High-Retention Vertical Social Media Value Reel",
+    "video_category": [
+      "Instagram Reels",
+      "TikTok",
+      "YouTube Shorts"
+    ],
+    "creative_goal": "Capture muted mobile scrollers within 1.5 seconds, eliminate dead air, deliver dense clear value, and trigger seamless re-watch loops.",
+    "mood": [
+      "Energetic",
+      "Sharp",
+      "Confident",
+      "Direct"
+    ],
+    "required_footage": [
+      "Talking-head A-roll (4K vertical or 4K 16:9 for lossless crop)",
+      "Clean voice audio",
+      "Supporting visual B-roll or UI/product proof"
+    ],
+    "recommended_analysis": [
+      "WhisperX word-aligned transcription & pause detection",
+      "Active-speaker face tracking",
+      "B-Script semantic B-roll matching",
+      "NISQA speech quality scoring"
+    ],
+    "skill_sequence": [
+      {
+        "step": 1,
+        "skill_id": "motion_active_speaker_reframe_9_16",
+        "purpose": "Frame active speaker cleanly inside 9:16 vertical canvas with eyes in upper third",
+        "conditions": [
+          "Source aspect ratio != 9:16 OR speaker off-center"
+        ],
+        "parameters": {
+          "crop_aspect_ratio": "9:16",
+          "kalman_process_noise": 0.03,
+          "eye_line_vertical_pct": 0.34
+        },
+        "dependencies": []
+      },
+      {
+        "step": 2,
+        "skill_id": "cut_j_cut_audio_lead",
+        "purpose": "Tighten dialogue pauses and overlap audio 3–5 frames across topic cuts to remove exit ramps",
+        "conditions": [
+          "Speech transcript aligned"
+        ],
+        "parameters": {
+          "lead_duration_sec": 0.15,
+          "audio_crossfade_ms": 30,
+          "fade_curve": "constant_power"
+        },
+        "dependencies": [
+          1
+        ]
+      },
+      {
+        "step": 3,
+        "skill_id": "cut_on_action_match",
+        "purpose": "Integrate semantic B-roll visual proof on key nouns every 2–4 seconds",
+        "conditions": [
+          "Matched B-roll available"
+        ],
+        "parameters": {
+          "cut_phase_ratio": 0.4,
+          "action_overlap_frames": 1
+        },
+        "dependencies": [
+          2
+        ]
+      },
+      {
+        "step": 4,
+        "skill_id": "audio_dialogue_duck_and_master",
+        "purpose": "Deliver punchy smartphone-optimized voice (-8 dBFS peak) over subtle ducked groove at -14 LUFS",
+        "conditions": [
+          "Picture Lock reached"
+        ],
+        "parameters": {
+          "dialogue_peak_target_dbfs": -8,
+          "dialogue_hpf_hz": 100,
+          "music_carve_freq_hz": 2500,
+          "music_duck_level_db": -22,
+          "target_integrated_lufs": -14.0,
+          "true_peak_ceiling_dbtp": -1.0
+        },
+        "dependencies": [
+          2,
+          3
+        ]
+      },
+      {
+        "step": 5,
+        "skill_id": "color_managed_film_grade",
+        "purpose": "Apply clean vibrant mobile-legible commercial balance with flattering skin tones",
+        "conditions": [
+          "Picture Lock reached"
+        ],
+        "parameters": {
+          "print_emulation_blend_pct": 0,
+          "film_grain_amount_pct": 0,
+          "target_scene_delta_e00_max": 2.0,
+          "output_nclc_profile": "Rec709_Scene_1-1-1"
+        },
+        "dependencies": [
+          3
+        ]
+      }
+    ],
+    "audio_strategy": [
+      "Strip dead air and filler words cleanly without clipping consonants",
+      "Keep voice front-and-center (-8 dBFS peaks) with light subtle pop/click SFX on visual callouts",
+      "Avoid over-loud whooshes masking spoken words"
+    ],
+    "color_strategy": [
+      "Bright, high-clarity Rec.709 contrast readable on dim mobile screens",
+      "Accurate natural skin tones along Vectorscope I-line"
+    ],
+    "visual_style": [
+      "9:16 vertical 1080x1920",
+      "Alternating 100% / 115% eye-anchored punch-ins on jump cuts",
+      "Bold 2–4 word highlighted captions strictly inside universal safe box (x 120–780, y 948–1248)",
+      "Seamless audio-visual loop connecting end frame back to frame 1"
+    ],
+    "avoid": [
+      "Slow greeting intros ('Hey guys...')",
+      "Placing captions in bottom 672px UI dead zone or TikTok right button column",
+      "2-second fade-out ending",
+      "Zooming >1.20x on 1080p source"
+    ],
+    "fallback_strategy": [
+      "If zero B-roll supplied: alternate subtle 1.15x punch-ins with clean split-screen graphic callouts/diagrams inside the safe zone"
+    ],
+    "quality_checks": [
+      "Zero pixels of captions/titles cross TikTok/Reels/Shorts UI safe-zone masks",
+      "Visual change occurs every 1.5–3.5 seconds",
+      "Integrated loudness -14 LUFS, true peak <= -1.0 dBTP"
+    ]
+  },
+  {
+    "recipe_id": "recipe_emotional_wedding_memory",
+    "recipe_name": "Emotional Cinematic Wedding & Memory Film",
+    "video_category": [
+      "Wedding Films",
+      "Emotional Memories",
+      "Anniversary Tribute"
+    ],
+    "creative_goal": "Weave authentic human vows, laughter, live moments, and optional still photographs into a deeply moving, timeless emotional arc.",
+    "mood": [
+      "Romantic",
+      "Nostalgic",
+      "Tender",
+      "Uplifting"
+    ],
+    "required_footage": [
+      "Clean speech/vow/toast audio",
+      "Emotional facial close-ups and candid reactions",
+      "48–60fps slow-motion moments (optional)",
+      "High-res still photos (for memory hybrid)"
+    ],
+    "recommended_analysis": [
+      "WhisperX speech transcription & emotional line ranking",
+      "DNSMOS/NISQA speech quality audit",
+      "DOVER aesthetic scoring",
+      "Depth Anything V2 photo hazard audit (if stills included)"
+    ],
+    "skill_sequence": [
+      {
+        "step": 1,
+        "skill_id": "story_inhale_exhale_arc",
+        "purpose": "Open with serene wide atmosphere and slow emotional pacing before vow/toast build",
+        "conditions": [
+          "High-aesthetic venue or nostalgic opening clip available"
+        ],
+        "parameters": {
+          "inhale_hold_sec": 5.0,
+          "peak_asl_ratio": 0.3,
+          "exhale_hold_sec": 6.0
+        },
+        "dependencies": []
+      },
+      {
+        "step": 2,
+        "skill_id": "cut_j_cut_audio_lead",
+        "purpose": "Thread ceremony vows and reception toasts non-linearly over emotional portraits and prep shots",
+        "conditions": [
+          "Clean speech lines selected"
+        ],
+        "parameters": {
+          "lead_duration_sec": 1.2,
+          "audio_crossfade_ms": 120,
+          "fade_curve": "constant_power"
+        },
+        "dependencies": [
+          1
+        ]
+      },
+      {
+        "step": 3,
+        "skill_id": "photo_25d_parallax",
+        "purpose": "Elevate high-resolution layered family/couple stills into subtle spatial camera moves",
+        "conditions": [
+          "Static photographs included AND parallax hazard check passed"
+        ],
+        "parameters": {
+          "camera_move_type": "push_in",
+          "duration_sec": 5.5,
+          "parallax_strength_pct": 4.5
+        },
+        "dependencies": [
+          1
+        ]
+      },
+      {
+        "step": 4,
+        "skill_id": "audio_dialogue_duck_and_master",
+        "purpose": "Keep whispered vows crystal clear over swelling orchestral/piano score while retaining laughter and applause",
+        "conditions": [
+          "Picture Lock reached"
+        ],
+        "parameters": {
+          "dialogue_peak_target_dbfs": -9,
+          "dialogue_hpf_hz": 85,
+          "music_carve_freq_hz": 2500,
+          "music_duck_level_db": -22,
+          "target_integrated_lufs": -14.0,
+          "true_peak_ceiling_dbtp": -1.0
+        },
+        "dependencies": [
+          2,
+          3
+        ]
+      },
+      {
+        "step": 5,
+        "skill_id": "color_managed_film_grade",
+        "purpose": "Match multi-camera skin tones accurately, keep wedding whites pure neutral, and add warm gentle film emulation",
+        "conditions": [
+          "Picture Lock reached"
+        ],
+        "parameters": {
+          "working_color_space": "DaVinci_Wide_Gamut_Intermediate",
+          "target_scene_delta_e00_max": 1.8,
+          "print_emulation_blend_pct": 45,
+          "film_grain_amount_pct": 10,
+          "output_nclc_profile": "Rec709_Scene_1-1-1"
+        },
+        "dependencies": [
+          2,
+          3
+        ]
+      }
+    ],
+    "audio_strategy": [
+      "Clean wind/crowd noise on vows using AI voice isolation before ducking music",
+      "Preserve authentic natural laughter, cheers, and emotional silence pauses",
+      "Swell music cleanly into non-speech romantic slow-motion montages"
+    ],
+    "color_strategy": [
+      "Protect pure white highlights on dresses (<98 IRE, neutral RGB parade)",
+      "Anchor all skin tones accurately on vectorscope I-line",
+      "Warm golden midtone lift with gentle organic contrast"
+    ],
+    "visual_style": [
+      "Longer emotional holds (3–6 s)",
+      "Native 40–50% slow motion on glances and embraces",
+      "Minimalist thin-serif opening/closing title only"
+    ],
+    "avoid": [
+      "Aggressive speed ramps during vows",
+      "Teal-and-orange LUTs tinting white dresses cyan",
+      "Flashy glitch/whip transitions",
+      "Over-compressed frantic jump cuts"
+    ],
+    "fallback_strategy": [
+      "If guest phone footage mixes 9:16 and 16:9: frame vertical clips over tasteful soft blurred background or diptych pairs",
+      "If vow audio is unrecoverable: pivot to purely music-driven emotional montage anchored by clean ambient applause and title quotes"
+    ],
+    "quality_checks": [
+      "100% vow/speech lines intelligible with zero clipping or music masking",
+      "White dresses measure neutral without yellow/cyan cast",
+      "Smooth crossfades with zero digital clicks"
+    ]
+  },
+  {
+    "recipe_id": "recipe_documentary_verite_interview",
+    "recipe_name": "Documentary Interview & Vérité Narrative",
+    "video_category": [
+      "Documentary Films",
+      "Mini-Doc",
+      "Brand Documentary"
+    ],
+    "creative_goal": "Discover and shape an emotionally truthful factual story using a paper-edited radio spine, observational breathing room, and disciplined journalism standards.",
+    "mood": [
+      "Authentic",
+      "Empathetic",
+      "Grounded",
+      "Compelling"
+    ],
+    "required_footage": [
+      "Subject interview(s) with clean dialogue",
+      "Observational vérité action scenes",
+      "Archival photos/documents (optional)",
+      "Natural location sound"
+    ],
+    "recommended_analysis": [
+      "WhisperX full transcription & diarization",
+      "Auto A-roll/B-roll separation",
+      "B-Script semantic B-roll retrieval",
+      "TransNetV2 shot detection",
+      "NISQA speech quality scoring"
+    ],
+    "skill_sequence": [
+      {
+        "step": 1,
+        "skill_id": "cut_j_cut_audio_lead",
+        "purpose": "Bridge interview audio spine seamlessly into and out of observational vérité scenes",
+        "conditions": [
+          "Radio cut story spine approved"
+        ],
+        "parameters": {
+          "lead_duration_sec": 0.8,
+          "audio_crossfade_ms": 80,
+          "fade_curve": "constant_power"
+        },
+        "dependencies": []
+      },
+      {
+        "step": 2,
+        "skill_id": "trans_morph_cut",
+        "purpose": "Smooth unavoidable single-cam interview condensations ONLY when static-head criteria pass and no B-roll fits",
+        "conditions": [
+          "Static locked camera",
+          "Minimal head pose shift",
+          "Zero hand motion",
+          "No semantic B-roll available"
+        ],
+        "parameters": {
+          "video_morph_frames": 6,
+          "audio_crossfade_frames": 2
+        },
+        "dependencies": [
+          1
+        ]
+      },
+      {
+        "step": 3,
+        "skill_id": "audio_dialogue_duck_and_master",
+        "purpose": "Prioritize raw human vocal truth and continuous location room tone; drop music entirely before vulnerable revelations",
+        "conditions": [
+          "Picture Lock reached"
+        ],
+        "parameters": {
+          "dialogue_peak_target_dbfs": -10,
+          "dialogue_hpf_hz": 85,
+          "music_carve_freq_hz": 2500,
+          "music_duck_level_db": -22,
+          "target_integrated_lufs": -23.0,
+          "true_peak_ceiling_dbtp": -2.0
+        },
+        "dependencies": [
+          1,
+          2
+        ]
+      },
+      {
+        "step": 4,
+        "skill_id": "color_managed_film_grade",
+        "purpose": "Match multi-location lighting naturally without heavy artificial stylization",
+        "conditions": [
+          "Picture Lock reached"
+        ],
+        "parameters": {
+          "working_color_space": "DaVinci_Wide_Gamut_Intermediate",
+          "target_scene_delta_e00_max": 2.0,
+          "print_emulation_blend_pct": 35,
+          "film_grain_amount_pct": 8,
+          "output_nclc_profile": "Rec709_Scene_1-1-1"
+        },
+        "dependencies": [
+          2
+        ]
+      },
+      {
+        "step": 5,
+        "skill_id": "typo_ott_subtitles",
+        "purpose": "Generate Netflix TTSG compliant subtitles avoiding collision with understated documentary lower thirds",
+        "conditions": [
+          "Copy fact-checked and Picture Lock reached"
+        ],
+        "parameters": {
+          "max_cps": 20,
+          "max_chars_per_line": 42,
+          "max_lines": 2,
+          "min_duration_sec": 0.833,
+          "shot_change_snap_sec": 0.5
+        },
+        "dependencies": [
+          3,
+          4
+        ]
+      }
+    ],
+    "audio_strategy": [
+      "Verify story plays coherently as an audio-only radio cut before cutting B-roll",
+      "Use score sparingly—cut music prior to climactic emotional confessions to harness raw silence",
+      "Maintain continuous location room tone under every interview edit"
+    ],
+    "color_strategy": [
+      "Naturalistic documentary balance preserving real location light",
+      "Keep archival footage authentic without fake heavy retro filters"
+    ],
+    "visual_style": [
+      "96%+ clean straight cuts",
+      "Understated sans-serif lower thirds (4–6 s hold, fade or clean mask reveal)",
+      "Hold on human eyes and unscripted pauses"
+    ],
+    "avoid": [
+      "Generative visual bridges (violates nonfiction integrity)",
+      "Wall-to-wall manipulative underscore",
+      "Speed ramps or flashy social transitions",
+      "Uncanny Morph Cuts over hand gestures"
+    ],
+    "fallback_strategy": [
+      "If vérité footage is scarce: weave archival stills (2.5D parallax or restrained Ken Burns) and atmospheric environment B-roll over the interview spine"
+    ],
+    "quality_checks": [
+      "Zero factual/spelling errors in lower thirds or subtitles",
+      "Broadcast/OTT loudness & CPS rules pass 100%",
+      "Zero audible room-tone dropouts at dialogue splices"
+    ]
+  },
+  {
+    "recipe_id": "recipe_automotive_sports_velocity",
+    "recipe_name": "High-Impact Automotive & Sports Velocity Showcase",
+    "video_category": [
+      "Automotive Videos",
+      "Sports Highlights",
+      "Gaming Montages"
+    ],
+    "creative_goal": "Fuse visceral real-world sound design, beat-locked action peaks, and disciplined speed-contrast ramps into an adrenaline-charged showcase.",
+    "mood": [
+      "Adrenaline",
+      "Powerful",
+      "Precision",
+      "Kinetic"
+    ],
+    "required_footage": [
+      "High-frame-rate (60–120fps CFR) rolling shots or athletic/gameplay peaks",
+      "Sculpted detail close-ups",
+      "Authentic drivetrain/sport/game audio"
+    ],
+    "recommended_analysis": [
+      "Beat This! downbeat & drop detection",
+      "Action peak timestamp detection",
+      "Optical flow velocity & direction mapping",
+      "VFR-to-CFR verification"
+    ],
+    "skill_sequence": [
+      {
+        "step": 1,
+        "skill_id": "story_inhale_exhale_arc",
+        "purpose": "Open with immediate 2 s peak hook, step back into sculpted detail build, explode on bass drop, and hold final hero exhale",
+        "conditions": [
+          "Top 2 hero clips identified"
+        ],
+        "parameters": {
+          "inhale_hold_sec": 3.0,
+          "peak_asl_ratio": 0.2,
+          "exhale_hold_sec": 3.5
+        },
+        "dependencies": []
+      },
+      {
+        "step": 2,
+        "skill_id": "cut_on_action_match",
+        "purpose": "Chain kinetic passes, gear shifts, or athletic strikes along consistent screen direction",
+        "conditions": [
+          "Directional motion vectors aligned"
+        ],
+        "parameters": {
+          "cut_phase_ratio": 0.45,
+          "action_overlap_frames": 1
+        },
+        "dependencies": [
+          1
+        ]
+      },
+      {
+        "step": 3,
+        "skill_id": "speed_bezier_ramp",
+        "purpose": "Ramp 2–3 hero rolling shots or impact plays tightly onto tracked musical drops",
+        "conditions": [
+          "Source CFR >= 60fps",
+          "Max 3 ramps per short edit"
+        ],
+        "parameters": {
+          "rush_speed_multiplier": 2.3,
+          "brake_duration_sec": 0.22,
+          "hero_slow_multiplier": 0.35,
+          "interpolation_mode": "native"
+        },
+        "dependencies": [
+          2
+        ]
+      },
+      {
+        "step": 4,
+        "skill_id": "audio_dialogue_duck_and_master",
+        "purpose": "Layer authentic engine/sport/game transients cleanly above beat-matched track at -14 LUFS",
+        "conditions": [
+          "Picture Lock reached"
+        ],
+        "parameters": {
+          "target_integrated_lufs": -14.0,
+          "true_peak_ceiling_dbtp": -1.0
+        },
+        "dependencies": [
+          3
+        ]
+      },
+      {
+        "step": 5,
+        "skill_id": "color_managed_film_grade",
+        "purpose": "Deliver crisp dark asphalt/stadium contrast while preserving exact factory paint/team colors",
+        "conditions": [
+          "Picture Lock reached"
+        ],
+        "parameters": {
+          "working_color_space": "DaVinci_Wide_Gamut_Intermediate",
+          "target_scene_delta_e00_max": 1.8,
+          "print_emulation_blend_pct": 40,
+          "film_grain_amount_pct": 8,
+          "output_nclc_profile": "Rec709_Scene_1-1-1"
+        },
+        "dependencies": [
+          3
+        ]
+      }
+    ],
+    "audio_strategy": [
+      "Mute wind-ruined camera audio and rebuild 3 layers: Authentic matching Engine/Play SFX + Tactile Detail Foley (shifts, tires, crowd, gunshots) + Beat-aligned whoosh/impact",
+      "Verify mid-high frequency punch on phone speakers"
+    ],
+    "color_strategy": [
+      "Deep grounded blacks and crisp metallic/specular roll-off",
+      "Protect true vehicle paint or team jersey hues via HSL"
+    ],
+    "visual_style": [
+      "Fast 0.5–1.0 s action bursts contrasted against 2–3 s held rolling/reaction shots",
+      "Optional 0.1 s white flash & 0.3 s micro-shake strictly on drop/kill frames only"
+    ],
+    "avoid": [
+      "Wrong engine cylinder audio (e.g., V8 over 4-cylinder)",
+      "Slowing 60fps to 25% without clean interpolation",
+      "Flashes on every cut",
+      "Optical-flow distortion on game HUDs/wheel spokes"
+    ],
+    "fallback_strategy": [
+      "If source footage is 30fps: eliminate deep slowdowns and rely on razor-sharp beat-locked hard cuts, 115% impact zooms, and layered mechanical/crowd audio"
+    ],
+    "quality_checks": [
+      "Every hero hit lands within ±1 frame of beat marker (verified at 0.5x & 1.0x speed)",
+      "HUD/crosshair or vehicle paint remains crisp and unwarped",
+      "Loudness -14 LUFS, true peak <= -1.0 dBTP"
+    ]
+  },
+  {
+    "recipe_id": "recipe_luxury_brand_craftsmanship",
+    "recipe_name": "Luxury Brand Craftsmanship & Restraint Film",
+    "video_category": [
+      "Luxury Advertisements",
+      "High-Fashion Heritage",
+      "Prestige Hospitality"
+    ],
+    "creative_goal": "Elevate perceived brand equity and timeless desire through architectural composition, visual patience, and bespoke acoustic texture.",
+    "mood": [
+      "Prestigious",
+      "Serene",
+      "Sensual",
+      "Timeless"
+    ],
+    "required_footage": [
+      "Cinema-grade curated architecture & interiors",
+      "Macro artisan craftsmanship/material textures",
+      "Soft controlled directional lighting",
+      "Poised talent presence"
+    ],
+    "recommended_analysis": [
+      "DOVER high-bar aesthetic filtering",
+      "Color palette harmony extraction",
+      "Audio noise floor & foley cue spotting"
+    ],
+    "skill_sequence": [
+      {
+        "step": 1,
+        "skill_id": "story_inhale_exhale_arc",
+        "purpose": "Establish unhurried, confident visual breathing room signaling prestige",
+        "conditions": [
+          "Top DOVER aesthetic wide/macro shots selected"
+        ],
+        "parameters": {
+          "inhale_hold_sec": 6.0,
+          "peak_asl_ratio": 0.5,
+          "exhale_hold_sec": 6.0
+        },
+        "dependencies": []
+      },
+      {
+        "step": 2,
+        "skill_id": "cut_j_cut_audio_lead",
+        "purpose": "Lead gently with delicate atelier acoustics (silk brush, watch tick, footsteps on stone) across slow cuts",
+        "conditions": [
+          "Bespoke high-fidelity Foley/ambience available"
+        ],
+        "parameters": {
+          "lead_duration_sec": 0.9,
+          "audio_crossfade_ms": 250,
+          "fade_curve": "s_curve"
+        },
+        "dependencies": [
+          1
+        ]
+      },
+      {
+        "step": 3,
+        "skill_id": "audio_dialogue_duck_and_master",
+        "purpose": "Deliver wide-dynamic-range bespoke score + whisper-quiet tactile Foley mix",
+        "conditions": [
+          "Picture Lock reached"
+        ],
+        "parameters": {
+          "target_integrated_lufs": -16.0,
+          "true_peak_ceiling_dbtp": -2.0
+        },
+        "dependencies": [
+          2
+        ]
+      },
+      {
+        "step": 4,
+        "skill_id": "color_managed_film_grade",
+        "purpose": "Execute ultra-consistent editorial color with creamy highlight roll-off, rich deep neutrals, and immaculate skin/material fidelity",
+        "conditions": [
+          "Picture Lock reached"
+        ],
+        "parameters": {
+          "working_color_space": "ACEScct",
+          "target_scene_delta_e00_max": 1.2,
+          "print_emulation_blend_pct": 50,
+          "film_grain_amount_pct": 8,
+          "output_nclc_profile": "Rec709_Scene_1-1-1"
+        },
+        "dependencies": [
+          1
+        ]
+      }
+    ],
+    "audio_strategy": [
+      "Bespoke minimalist classical/ambient score paired with hyper-detailed close Foley",
+      "Preserve wide dynamic breathing room and deliberate silence—never over-compress"
+    ],
+    "color_strategy": [
+      "Meticulous shot-to-shot consistency (heuristic ΔE00 <= 1.2)",
+      "Soft architectural contrast, true material/metal rendering, zero garish oversaturation"
+    ],
+    "visual_style": [
+      "Slow deliberate ASL (3.5–7.0 s) maintained even on 15 s social cutdowns",
+      "92%+ pure straight cuts, rare slow 36–48f dissolves",
+      "Ultra-minimal final brand wordmark only"
+    ],
+    "avoid": [
+      "Fast retention jump cuts",
+      "Speed ramps, whip pans, glitch effects, or whoosh SFX",
+      "Discount/price/urgency overlays",
+      "Generic stock clips",
+      "Word-by-word social captions"
+    ],
+    "fallback_strategy": [
+      "If source footage lacks physical dolly motion: apply ultra-subtle 2–3% stabilized push-ins with soft ease curves and elevate luxury perception through bespoke Foley and flawless color cohesion"
+    ],
+    "quality_checks": [
+      "Zero jarring cuts, zero trendy effects, tight cross-shot color consistency",
+      "Clean dynamic range with zero peak distortion (<= -2.0 dBTP)"
+    ]
+  }
+]

@@ -1,0 +1,100 @@
+[
+  {
+    "module_number": 1,
+    "module_name": "Shot Boundary Detection",
+    "objective": "Partition continuous video files into atomic shots (hard cuts & dissolves)",
+    "recommended_methods": "TransNetV2 (96.2% F1 BBC / 93.9% RAI / 77.9% ClipShots; ~87% accuracy vs. ~65% histogram methods) or AutoShot (CVPRW 2023, +4.2% F1 on short-form); PySceneDetect (ContentDetector) only as fast CPU prior",
+    "output_metadata": "shot_id, in_tc, out_tc, transition_type, boundary_prob"
+  },
+  {
+    "module_number": 2,
+    "module_name": "Scene & Event Segmentation",
+    "objective": "Cluster adjacent shots into coherent locations, scenes, and events",
+    "recommended_methods": "MovieCLIP (179 cinema scene categories) or Places365 + GSBS / BrainIAK HMM boundary segmentation on multimodal embeddings",
+    "output_metadata": "scene_id, setting_label, indoor_outdoor, time_of_day, event_salience"
+  },
+  {
+    "module_number": 3,
+    "module_name": "Entity, Face, Action & Dialogue Grounding",
+    "objective": "Identify recurring people, objects, actions, and active speakers",
+    "recommended_methods": "Vision-Language Models (Qwen2.5-VL / Qwen3-VL dense timestamped captions), face identity embeddings + mouth-motion change tracking",
+    "output_metadata": "entities[], face_ids[], active_speaker_id, action_verbs[], semantic_caption"
+  },
+  {
+    "module_number": 4,
+    "module_name": "Shot Scale & Camera Motion Estimation",
+    "objective": "Classify framing size and decompose camera vs. subject movement",
+    "recommended_methods": "MovieShots SGNet (ECCV 2020: 5 scales LS/FS/MS/CS/ECS + 4 motions Static/Motion/Push/Pull) + RAFT optical flow decomposed via Essential Matrix (E) into camera rotation/translation vs. foreground motion",
+    "output_metadata": "shot_scale, camera_motion_class, dominant_flow_angle_deg, flow_magnitude_px, subject_centroid_xy"
+  },
+  {
+    "module_number": 5,
+    "module_name": "Gaze, Head Pose & Eyeline Tracking",
+    "objective": "Enforce 180° rule, eyeline matches, and Murch eye-trace continuity",
+    "recommended_methods": "L2CS-Net (3.92° MPIIGaze / 10.41° Gaze360 yaw & pitch) + Gaze-LLE (DINOv2 gaze heatmap + in/out-frame probability)",
+    "output_metadata": "gaze_yaw_deg, gaze_pitch_deg, screen_look_direction, eyeline_target_xy"
+  },
+  {
+    "module_number": 6,
+    "module_name": "Technical & Aesthetic Quality Scoring",
+    "objective": "Separate hero shots from mediocre coverage",
+    "recommended_methods": "DOVER / DOVER++ (ICCV 2023 disentangled Aesthetic Q_A + Technical Q_T; MOS ≈ 0.428 Q_A + 0.572 Q_T) + Q-Align / VMBench MSS for temporal frame-quality drops",
+    "output_metadata": "dover_aesthetic, dover_technical, best_frame_ts, temporal_artifact_flags[]"
+  },
+  {
+    "module_number": 7,
+    "module_name": "ROI-Aware Blur, Exposure & Shake Filtering",
+    "objective": "Reject unusable footage without falsely flagging shallow-DOF bokeh or intentional pans",
+    "recommended_methods": "Laplacian Variance (Var(∇²I), calibrated per sensor/resolution) computed strictly inside salient subject/face ROI (never whole frame, which penalizes cinematic bokeh!); histogram clipping ratios (Y < 15, Y > 240); high-frequency homography jitter vs. smooth low-frequency camera trajectories",
+    "output_metadata": "roi_sharpness_var, under_clip_ratio, over_clip_ratio, hf_jitter_hz, rolling_shutter_skew, usable_subranges[]"
+  },
+  {
+    "module_number": 8,
+    "module_name": "Near-Duplicate & Retake Clustering",
+    "objective": "Collapse repeated takes, false starts, and identical B-roll passes",
+    "recommended_methods": "Dual-signal deduplication: 64-bit DCT pHash (fast exact/near copies surviving recompression) + CLIP / DINOv2 (DINOHash) embeddings (surviving crops/rotations/reframes) + WhisperX transcript n-gram matching for speech retakes",
+    "output_metadata": "take_cluster_id, is_retake, best_take_rank, false_start_intervals[]"
+  },
+  {
+    "module_number": 9,
+    "module_name": "Audio Intelligence & Quality Grading",
+    "objective": "Extract word-accurate speech, speakers, audio defects, and musical structure",
+    "recommended_methods": "Silero VAD → WhisperX (wav2vec2 ±50 ms word timestamps) + pyannote.audio (dual-VAD AND-masked diarization) + NISQA v2 / DNSMOS (MOS 1–5; <3.0 degraded; Noisiness/Coloration/Discontinuity) + Beat This! (ISMIR 2024 downbeats) & All-In-One (WASPAA 2023 song sections)",
+    "output_metadata": "words[{w, start, end, spk}], pauses[], nisqa_mos, bpm_curve, downbeats[], song_sections[]"
+  },
+  {
+    "module_number": 10,
+    "module_name": "Match-Cut Candidate Discovery",
+    "objective": "Identify cross-scene framing and motion match cuts across large clip libraries",
+    "recommended_methods": "Netflix Match Cutting 5-stage pipeline (Chen, Ziai, Tucker, Pardo et al., WACV 2023): shot split → near-duplicate filter → character-framing & optical-flow motion embeddings → pairwise similarity → top-K candidate graph",
+    "output_metadata": "match_cut_edges[{shot_a, shot_b, type, score, luma_compat, cut_frame_a, cut_frame_b}]"
+  },
+  {
+    "module_number": 11,
+    "module_name": "Slow-Motion & Speed-Ramp Eligibility",
+    "objective": "Score which shots support clean slow motion or velocity ramps",
+    "recommended_methods": "Verify source_fps >= 48 (CFR), low shutter motion blur, minimal limb/foreground occlusion, absence of fine repeating patterns (fences/spokes), and single clear action peak",
+    "output_metadata": "max_clean_slowdown_pct, interp_risk_score, action_peak_ts, ramp_eligible"
+  },
+  {
+    "module_number": 12,
+    "module_name": "A-Roll / B-Roll Separation & Semantic Matching",
+    "objective": "Split narrative speech spine from cutaways and align B-roll to spoken nouns",
+    "recommended_methods": "Route sustained speaking shots to A-roll and silent/cutaway motion to B-roll; apply B-Script / Auto-Director Two-Stage Retrieve-then-Rerank (dense text-visual retrieval + MLLM cross-modal reranking weighting semantic fidelity 0.5, atmospheric coherence 0.3, temporal suitability 0.2)",
+    "output_metadata": "roll_type (A_ROLL|B_ROLL), broll_matches[{transcript_span, broll_shot_id, rerank_score}]"
+  },
+  {
+    "module_number": 13,
+    "module_name": "Photograph Animation Suitability Audit",
+    "objective": "Select optimal animation strategy for every still image",
+    "recommended_methods": "Depth Anything V2 inverse depth + SAM 2 foreground/midground/background layer count + mirror/glass/thin-railing/blown-window hazard detector + resolution headroom calculation",
+    "output_metadata": "depth_plane_count, parallax_hazard_score, recommended_photo_skill, focal_anchor_xy, max_lossless_scale"
+  },
+  {
+    "module_number": 14,
+    "module_name": "Story Graph & Coverage Synthesis",
+    "objective": "Build coherent narratives from loose footage and expose coverage gaps",
+    "recommended_methods": "Expand brief into weighted production tags (scene, action, style, story, shot — Crayotter weighted coverage objective) + L-Storyboard unified language table & multi-temperature StoryFlow sequence ordering",
+    "output_metadata": "coverage_score, missing_tags[], ordered_story_beats[], hero_shot_assignments"
+  }
+]

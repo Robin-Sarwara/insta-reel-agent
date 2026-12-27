@@ -1,0 +1,34 @@
+{
+  "id": "cinematic_color_grade",
+  "name": "Unified Cinematic Grade",
+  "category": "color",
+  "version": "1.0.0",
+  "source": "sample_seed",
+  "description": "Consistent contrast, saturation, and subtle warm/cool balance across all shots.",
+  "supported_asset_types": [
+    "video",
+    "image"
+  ],
+  "required_inputs": [],
+  "min_visual_quality": 0,
+  "parameters": {
+    "contrast": 1.08,
+    "saturation": 1.08,
+    "warmth": 0.03,
+    "brightness": 0.0
+  },
+  "dependencies": [
+    "exposure_correction"
+  ],
+  "conflicts_with": [],
+  "tags": [
+    "color",
+    "grade",
+    "cinematic",
+    "consistency"
+  ],
+  "anti_patterns": [
+    "oversaturated_skin_tones",
+    "crushed_blacks"
+  ]
+}

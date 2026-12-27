@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CatalogueRecipe",
+  "type": "object",
+  "required": ["recipe_id", "recipe_number", "source_heading", "executable", "fields"],
+  "properties": {
+    "recipe_id": { "type": "string" },
+    "recipe_number": { "type": "integer" },
+    "source_heading": { "type": "string" },
+    "executable": { "type": "boolean", "enum": [false] },
+    "fields": { "type": "object" }
+  }
+}

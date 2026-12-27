@@ -1,0 +1,50 @@
+{
+  "id": "fast_social_reel",
+  "name": "Fast-Paced Social Reel",
+  "style": "fast_social_reel",
+  "version": "1.0.0",
+  "source": "sample_seed",
+  "description": "High-energy beat-synced montage built for vertical reels with sharp cuts and selective whip transitions.",
+  "suitable_media_profiles": [
+    "video_only",
+    "mixed_media",
+    "multi_video",
+    "music_driven"
+  ],
+  "pacing": "rapid",
+  "target_avg_shot_sec": 1.8,
+  "required_skills": [
+    "exposure_correction",
+    "cinematic_color_grade"
+  ],
+  "optional_skills": [
+    "beat_sync_cut",
+    "speed_ramp",
+    "whip_pan_transition",
+    "ken_burns_motion",
+    "word_by_word_captions"
+  ],
+  "avoid_skills": [
+    "cinematic_dissolve"
+  ],
+  "parameter_overrides": {
+    "cinematic_color_grade": {
+      "contrast": 1.12,
+      "saturation": 1.12,
+      "warmth": 0.01
+    }
+  },
+  "transition_philosophy": "Crisp beat cuts primarily; maximum 1-2 directional whip transitions per 15s.",
+  "color_direction": "Punchy crisp contrast with clean highlights.",
+  "audio_direction": "Strong beat alignment when BPM confidence is high; -14 LUFS target.",
+  "typography_direction": "Bold, short hook title inside safe zone with high contrast.",
+  "tags": [
+    "reel",
+    "fast",
+    "social",
+    "automotive",
+    "energy",
+    "montage",
+    "beats"
+  ]
+}

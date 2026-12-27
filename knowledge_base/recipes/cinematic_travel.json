@@ -1,0 +1,47 @@
+{
+  "id": "cinematic_travel",
+  "name": "Cinematic Travel Film",
+  "style": "cinematic_travel",
+  "version": "1.0.0",
+  "source": "sample_seed",
+  "description": "Balanced visual storytelling with gentle motion, dissolves, and unified warm cinematic color.",
+  "suitable_media_profiles": [
+    "video_only",
+    "mixed_media",
+    "images_with_music"
+  ],
+  "pacing": "balanced",
+  "target_avg_shot_sec": 3.0,
+  "required_skills": [
+    "exposure_correction",
+    "cinematic_color_grade"
+  ],
+  "optional_skills": [
+    "ken_burns_motion",
+    "cinematic_dissolve",
+    "beat_sync_cut",
+    "film_grain_vignette",
+    "word_by_word_captions"
+  ],
+  "avoid_skills": [
+    "whip_pan_transition"
+  ],
+  "parameter_overrides": {
+    "cinematic_color_grade": {
+      "contrast": 1.07,
+      "saturation": 1.1,
+      "warmth": 0.05
+    }
+  },
+  "transition_philosophy": "Restrained hard cuts with occasional soft dissolves between scenes.",
+  "color_direction": "Warm golden highlights, balanced shadows, shot-matched exposure.",
+  "audio_direction": "Music-led flow with gentle fade-in/out and ducking if speech appears.",
+  "typography_direction": "Minimal clean title card at opening or end; subtle safe-zone subtitles.",
+  "tags": [
+    "travel",
+    "landscape",
+    "cinematic",
+    "warm",
+    "balanced"
+  ]
+}

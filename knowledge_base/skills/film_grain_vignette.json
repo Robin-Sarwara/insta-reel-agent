@@ -1,0 +1,32 @@
+{
+  "id": "film_grain_vignette",
+  "name": "Subtle Vignette & Film Texture",
+  "category": "vfx",
+  "version": "1.0.0",
+  "source": "sample_seed",
+  "description": "Restrained edge vignette and light grain for cohesive filmic atmosphere.",
+  "supported_asset_types": [
+    "video",
+    "image"
+  ],
+  "required_inputs": [],
+  "min_visual_quality": 25,
+  "parameters": {
+    "vignette_angle": 0.42,
+    "grain_strength": 3
+  },
+  "dependencies": [
+    "cinematic_color_grade"
+  ],
+  "conflicts_with": [],
+  "tags": [
+    "vfx",
+    "film",
+    "cinematic",
+    "texture",
+    "luxury"
+  ],
+  "anti_patterns": [
+    "heavy_grain_on_noisy_low_light"
+  ]
+}

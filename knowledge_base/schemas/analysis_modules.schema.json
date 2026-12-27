@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AnalysisModule",
+  "type": "object",
+  "required": ["module_number", "module_name", "objective", "recommended_methods", "output_metadata"],
+  "properties": {
+    "module_number": { "type": "integer" },
+    "module_name": { "type": "string" },
+    "objective": { "type": "string" },
+    "recommended_methods": { "type": "string" },
+    "output_metadata": { "type": "string" }
+  }
+}

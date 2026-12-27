@@ -1,0 +1,51 @@
+{
+  "version": "1.0.0",
+  "source": "sample_seed",
+  "compatible_pairs": [
+    {
+      "a": "exposure_correction",
+      "b": "cinematic_color_grade",
+      "note": "Technical correction precedes creative grade."
+    },
+    {
+      "a": "audio_ducking",
+      "b": "word_by_word_captions",
+      "note": "Ideal pairing for dialogue clarity."
+    },
+    {
+      "a": "beat_sync_cut",
+      "b": "speed_ramp",
+      "note": "Strong rhythmic pairing on action footage."
+    },
+    {
+      "a": "ken_burns_motion",
+      "b": "cinematic_dissolve",
+      "note": "Smooth photo story cadence."
+    },
+    {
+      "a": "parallax_2_5d",
+      "b": "film_grain_vignette",
+      "note": "Elevated luxury photo presentation."
+    }
+  ],
+  "incompatible_pairs": [
+    {
+      "a": "ken_burns_motion",
+      "b": "parallax_2_5d",
+      "reason": "Choose one primary motion model per photo montage to stay visually coherent."
+    },
+    {
+      "a": "whip_pan_transition",
+      "b": "cinematic_dissolve",
+      "reason": "Conflicting transition languages; pick energetic whip OR gentle dissolve."
+    }
+  ],
+  "dependencies": {
+    "cinematic_color_grade": [
+      "exposure_correction"
+    ],
+    "film_grain_vignette": [
+      "cinematic_color_grade"
+    ]
+  }
+}

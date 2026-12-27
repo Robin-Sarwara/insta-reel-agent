@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DecisionRules",
+  "type": "object",
+  "required": ["version", "source", "rules"],
+  "properties": {
+    "version": { "type": "string" },
+    "source": { "type": "string" },
+    "rules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "condition", "action", "reason"],
+        "properties": {
+          "id": { "type": "string" },
+          "condition": { "type": "object" },
+          "action": { "type": "object" },
+          "priority": { "type": "integer" },
+          "reason": { "type": "string" }
+        }
+      }
+    }
+  }
+}

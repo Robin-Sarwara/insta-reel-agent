@@ -1,0 +1,34 @@
+{
+  "id": "beat_sync_cut",
+  "name": "Beat-Synchronized Cuts",
+  "category": "pacing",
+  "version": "1.0.0",
+  "source": "sample_seed",
+  "description": "Aligns clip cut boundaries to detected high-confidence music beat timestamps.",
+  "supported_asset_types": [
+    "video",
+    "image"
+  ],
+  "required_inputs": [
+    "beat_timestamps"
+  ],
+  "min_visual_quality": 20,
+  "parameters": {
+    "snap_tolerance_sec": 0.14,
+    "min_beat_confidence": 0.45,
+    "min_clip_sec": 0.8
+  },
+  "dependencies": [],
+  "conflicts_with": [],
+  "tags": [
+    "music",
+    "rhythmic",
+    "reel",
+    "montage",
+    "beats"
+  ],
+  "anti_patterns": [
+    "cutting_on_low_confidence_beats",
+    "micro_cuts_under_0_5s"
+  ]
+}

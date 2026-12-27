@@ -1,0 +1,32 @@
+{
+  "id": "exposure_correction",
+  "name": "Technical Exposure & Contrast Correction",
+  "category": "cleanup",
+  "version": "1.0.0",
+  "source": "sample_seed",
+  "description": "Normalizes underexposed or flat footage before creative color grading is applied.",
+  "supported_asset_types": [
+    "video",
+    "image"
+  ],
+  "required_inputs": [
+    "brightness_mean"
+  ],
+  "min_visual_quality": 0,
+  "parameters": {
+    "target_brightness": 0.46,
+    "max_lift": 0.16,
+    "max_drop": -0.1
+  },
+  "dependencies": [],
+  "conflicts_with": [],
+  "tags": [
+    "cleanup",
+    "technical",
+    "exposure",
+    "low_light"
+  ],
+  "anti_patterns": [
+    "clipping_highlights"
+  ]
+}

@@ -1,0 +1,32 @@
+{
+  "id": "whip_pan_transition",
+  "name": "Directional Whip Transition",
+  "category": "transition",
+  "version": "1.0.0",
+  "source": "sample_seed",
+  "description": "Fast directional slide/whip transition used sparingly on high-energy beats.",
+  "supported_asset_types": [
+    "video",
+    "image"
+  ],
+  "required_inputs": [],
+  "min_visual_quality": 40,
+  "parameters": {
+    "duration_sec": 0.25,
+    "max_per_15s": 2,
+    "direction": "slideleft"
+  },
+  "dependencies": [],
+  "conflicts_with": [
+    "cinematic_dissolve"
+  ],
+  "tags": [
+    "transition",
+    "dynamic",
+    "fast",
+    "reel"
+  ],
+  "anti_patterns": [
+    "transition_on_every_cut"
+  ]
+}

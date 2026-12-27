@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ExecutableResearchRecipe",
+  "type": "object",
+  "required": [
+    "recipe_id",
+    "recipe_name",
+    "video_category",
+    "creative_goal",
+    "mood",
+    "required_footage",
+    "skill_sequence",
+    "avoid",
+    "fallback_strategy",
+    "quality_checks"
+  ],
+  "properties": {
+    "recipe_id": { "type": "string" },
+    "recipe_name": { "type": "string" },
+    "video_category": { "type": "array" },
+    "creative_goal": { "type": "string" },
+    "mood": { "type": "array" },
+    "required_footage": { "type": "array" },
+    "skill_sequence": { "type": "array" },
+    "avoid": { "type": "array" },
+    "fallback_strategy": { "type": "array" },
+    "quality_checks": { "type": "array" }
+  }
+}

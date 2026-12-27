@@ -1,0 +1,58 @@
+[
+  {
+    "stage_number": 1,
+    "stage_name": "Pre-Production / Brief"
+  },
+  {
+    "stage_number": 2,
+    "stage_name": "Ingest, Backup & Verification"
+  },
+  {
+    "stage_number": 3,
+    "stage_name": "Organization, Sync & Proxies"
+  },
+  {
+    "stage_number": 4,
+    "stage_name": "Footage Review & Paper Edit / Radio Cut"
+  },
+  {
+    "stage_number": 5,
+    "stage_name": "Assembly Cut"
+  },
+  {
+    "stage_number": 6,
+    "stage_name": "Rough Cut"
+  },
+  {
+    "stage_number": 7,
+    "stage_name": "Fine Cut"
+  },
+  {
+    "stage_number": 8,
+    "stage_name": "PICTURE LOCK GATE"
+  },
+  {
+    "stage_number": 9,
+    "stage_name": "VFX, Cleanup & Stabilization"
+  },
+  {
+    "stage_number": 10,
+    "stage_name": "Sound Design, Foley & Mix"
+  },
+  {
+    "stage_number": 11,
+    "stage_name": "Color Correction & Grading"
+  },
+  {
+    "stage_number": 12,
+    "stage_name": "Motion Graphics, Titles & Captions"
+  },
+  {
+    "stage_number": 13,
+    "stage_name": "Online Conform & Master QC"
+  },
+  {
+    "stage_number": 14,
+    "stage_name": "Multi-Format Export & Archive"
+  }
+]

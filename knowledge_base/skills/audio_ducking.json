@@ -1,0 +1,33 @@
+{
+  "id": "audio_ducking",
+  "name": "Speech-Aware Music Ducking",
+  "category": "audio",
+  "version": "1.0.0",
+  "source": "sample_seed",
+  "description": "Reduces background music level automatically during spoken dialogue or voiceover segments.",
+  "supported_asset_types": [
+    "audio",
+    "video"
+  ],
+  "required_inputs": [
+    "speech_segments"
+  ],
+  "min_visual_quality": 0,
+  "parameters": {
+    "duck_gain": 0.25,
+    "normal_gain": 0.65,
+    "fade_sec": 0.35
+  },
+  "dependencies": [],
+  "conflicts_with": [],
+  "tags": [
+    "audio",
+    "dialogue",
+    "voiceover",
+    "ducking",
+    "clarity"
+  ],
+  "anti_patterns": [
+    "music_masking_dialogue"
+  ]
+}

@@ -1,0 +1,48 @@
+{
+  "id": "luxury_showcase",
+  "name": "Luxury Commercial Showcase",
+  "style": "luxury_showcase",
+  "version": "1.0.0",
+  "source": "sample_seed",
+  "description": "Sleek slow-paced commercial look with polished contrast, depth motion, and refined vignette.",
+  "suitable_media_profiles": [
+    "video_only",
+    "mixed_media",
+    "images_only"
+  ],
+  "pacing": "slow",
+  "target_avg_shot_sec": 3.2,
+  "required_skills": [
+    "exposure_correction",
+    "cinematic_color_grade",
+    "film_grain_vignette"
+  ],
+  "optional_skills": [
+    "parallax_2_5d",
+    "ken_burns_motion",
+    "speed_ramp",
+    "cinematic_dissolve",
+    "word_by_word_captions"
+  ],
+  "avoid_skills": [
+    "whip_pan_transition"
+  ],
+  "parameter_overrides": {
+    "cinematic_color_grade": {
+      "contrast": 1.11,
+      "saturation": 0.96,
+      "warmth": 0.02
+    }
+  },
+  "transition_philosophy": "Deliberate cuts and soft fades for prestige pacing.",
+  "color_direction": "Rich blacks, controlled highlights, subtle filmic texture.",
+  "audio_direction": "Controlled atmospheric audio bed with smooth fade out.",
+  "typography_direction": "Minimalist uppercase title with ample negative space.",
+  "tags": [
+    "luxury",
+    "commercial",
+    "product",
+    "sleek",
+    "premium"
+  ]
+}

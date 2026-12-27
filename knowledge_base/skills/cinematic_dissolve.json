@@ -1,0 +1,32 @@
+{
+  "id": "cinematic_dissolve",
+  "name": "Soft Cross Dissolve",
+  "category": "transition",
+  "version": "1.0.0",
+  "source": "sample_seed",
+  "description": "Gentle cross-fade transition for calm storytelling, travel, and emotional photo montages.",
+  "supported_asset_types": [
+    "video",
+    "image"
+  ],
+  "required_inputs": [],
+  "min_visual_quality": 10,
+  "parameters": {
+    "duration_sec": 0.45,
+    "max_per_15s": 3
+  },
+  "dependencies": [],
+  "conflicts_with": [
+    "whip_pan_transition"
+  ],
+  "tags": [
+    "transition",
+    "cinematic",
+    "travel",
+    "calm",
+    "story"
+  ],
+  "anti_patterns": [
+    "long_dissolve_on_short_clip"
+  ]
+}

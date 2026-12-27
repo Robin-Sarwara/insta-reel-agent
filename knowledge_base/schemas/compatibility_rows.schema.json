@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CompatibilityRow",
+  "type": "object",
+  "required": ["skill_a", "compatible_skills", "conflicting_skills_or_conditions"],
+  "properties": {
+    "skill_a": { "type": "string" },
+    "compatible_skills": { "type": "string" },
+    "conflicting_skills_or_conditions": { "type": "string" }
+  }
+}

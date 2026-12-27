@@ -1,0 +1,34 @@
+{
+  "id": "word_by_word_captions",
+  "name": "Safe-Zone Captions & Titles",
+  "category": "typography",
+  "version": "1.0.0",
+  "source": "sample_seed",
+  "description": "Clean readable titles and subtitle cards constrained to platform safe zones.",
+  "supported_asset_types": [
+    "video",
+    "image"
+  ],
+  "required_inputs": [],
+  "min_visual_quality": 0,
+  "parameters": {
+    "safe_x_min": 0.08,
+    "safe_x_max": 0.92,
+    "safe_y_min": 0.12,
+    "safe_y_max": 0.82,
+    "font_scale": 1.0
+  },
+  "dependencies": [],
+  "conflicts_with": [],
+  "tags": [
+    "typography",
+    "captions",
+    "titles",
+    "dialogue",
+    "reel"
+  ],
+  "anti_patterns": [
+    "text_outside_safe_zone",
+    "unreadable_low_contrast_text"
+  ]
+}
