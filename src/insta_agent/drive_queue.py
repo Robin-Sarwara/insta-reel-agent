@@ -209,7 +209,30 @@ def list_drive_children(settings: Settings, folder_id: str) -> list[DriveItem]:
                     break
         return items
 
-    proc = _run_gdrive_cli(["readonly", "ls", folder_id])
+    proc = _run_gdrive_cli(["readonly", "ls", folder_id, "--max", "0", "--json"])
+    try:
+        raw_list = json.loads(proc.stdout or "[]")
+        if isinstance(raw_list, dict):
+            raw_list = raw_list.get("files") or raw_list.get("items") or []
+        if isinstance(raw_list, list):
+            cli_items: list[DriveItem] = []
+            for f in raw_list:
+                if not isinstance(f, dict) or not f.get("id"):
+                    continue
+                mime = str(f.get("mimeType") or f.get("mime_type") or f.get("type") or "")
+                is_dir = mime in {"application/vnd.google-apps.folder", "folder"}
+                cli_items.append(
+                    DriveItem(
+                        id=str(f["id"]),
+                        name=str(f.get("name") or ""),
+                        is_folder=is_dir,
+                        mime_type=mime,
+                        size_label=str(f.get("size") or ""),
+                    )
+                )
+            return cli_items
+    except Exception:
+        pass
     return _parse_gdrive_ls_output(proc.stdout)
 
 
@@ -1511,8 +1534,8 @@ def download_youtube_job_assets(
     if job.metadata_file_id:
         m_out = dest_dir / (job.metadata_file_name or "metadata.txt")
         try:
-            if job.metadata_mime_type == "application/vnd.google-apps.document":
-                _run_gdrive_cli(["readonly", "export", job.metadata_file_id, "--format", "txt", "-o", str(m_out)])
+            if _is_google_doc_mime(job.metadata_mime_type):
+                _run_gdrive_cli(["readonly", "export", job.metadata_file_id, str(m_out), "--format", "txt"])
             else:
                 _run_gdrive_cli(["readonly", "download", job.metadata_file_id, "-o", str(m_out)])
             if m_out.exists():
@@ -1528,3 +1551,291 @@ def download_youtube_job_assets(
         except Exception as exc:
             logger.warning("Local gdrive thumbnail download failed: %s", exc)
     return video_path, meta_text, thumb_path
+
+
+# ---------------------------------------------------------------------------
+# Long-Form YouTube Biopic Assembler Queue (`youtube content / biopics / <Person>/`)
+# ---------------------------------------------------------------------------
+
+
+def _is_google_doc_mime(mime_type: str) -> bool:
+    low = (mime_type or "").strip().lower()
+    return low in {"application/vnd.google-apps.document", "document"}
+
+
+@dataclass(frozen=True)
+class BiopicProjectJob:
+    person_name: str
+    folder_id: str
+    guide_file_id: str = ""
+    guide_file_name: str = ""
+    guide_mime_type: str = ""
+    upload_doc_id: str = ""
+    upload_doc_name: str = ""
+    upload_doc_mime_type: str = ""
+    thumbnail_file_id: str = ""
+    thumbnail_file_name: str = ""
+    audio_file_id: str = ""
+    audio_file_name: str = ""
+    srt_file_id: str = ""
+    srt_file_name: str = ""
+    images: tuple[DriveItem, ...] = ()
+
+
+def list_youtube_biopic_projects(
+    settings: Settings,
+    *,
+    biopics_parent_name: str = "youtube content",
+    biopics_folder_name: str = "biopics",
+) -> list[BiopicProjectJob]:
+    """Scan `AI Reel Agent Content/youtube content/biopics/<Person>/` for complete biopic kits."""
+    root_items = list_drive_children(settings, settings.drive_root_folder_id)
+    yt_content = next(
+        (it for it in root_items if it.is_folder and it.name.strip().lower() == biopics_parent_name.lower()),
+        None,
+    )
+    if yt_content is None:
+        return []
+    yc_kids = list_drive_children(settings, yt_content.id)
+    bp_dir = next(
+        (it for it in yc_kids if it.is_folder and it.name.strip().lower() == biopics_folder_name.lower()),
+        None,
+    )
+    if bp_dir is None:
+        return []
+
+    person_folders = sorted(
+        [
+            it
+            for it in list_drive_children(settings, bp_dir.id)
+            if it.is_folder and not any(k in it.name.lower() for k in ARCHIVE_FOLDER_KEYWORDS)
+        ],
+        key=lambda x: _natural_sort_key(x.name),
+    )
+
+    projects: list[BiopicProjectJob] = []
+    for pf in person_folders:
+        children = list_drive_children(settings, pf.id)
+        guide_item = next(
+            (
+                c
+                for c in children
+                if not c.is_folder
+                and any(k in c.name.lower() for k in ("integr", "sync guide", "sync_guide", "guide"))
+            ),
+            None,
+        )
+        upload_item = next(
+            (
+                c
+                for c in children
+                if not c.is_folder
+                and any(k in c.name.lower() for k in ("youtube upload", "upload detail", "upload info", "youtube_info", "metadata"))
+            ),
+            None,
+        )
+        # Fallback if `gdrive readonly ls` truncated a Google Doc name mid-word
+        if guide_item is None:
+            guide_item = next(
+                (
+                    c
+                    for c in children
+                    if not c.is_folder and _is_google_doc_mime(c.mime_type) and (upload_item is None or c.id != upload_item.id)
+                ),
+                None,
+            )
+        thumb_item = _pick_yt_thumbnail_file([c for c in children if not c.is_folder and _is_yt_thumb(c)])
+
+        audio_dir = next((c for c in children if c.is_folder and c.name.strip().lower() == "audio"), None)
+        images_dir = next((c for c in children if c.is_folder and c.name.strip().lower() == "images"), None)
+
+        audio_item: DriveItem | None = None
+        srt_item: DriveItem | None = None
+        audio_pool = list_drive_children(settings, audio_dir.id) if audio_dir else [c for c in children if not c.is_folder]
+        for a in audio_pool:
+            low = a.name.lower()
+            if audio_item is None and (low.endswith((".mp3", ".wav", ".m4a", ".aac")) or a.mime_type.startswith("audio/")):
+                audio_item = a
+            elif srt_item is None and low.endswith(".srt"):
+                srt_item = a
+
+        img_pool = list_drive_children(settings, images_dir.id) if images_dir else []
+        imgs = tuple(
+            sorted(
+                [c for c in img_pool if not c.is_folder and _is_yt_thumb(c)],
+                key=lambda x: _natural_sort_key(x.name),
+            )
+        )
+
+        projects.append(
+            BiopicProjectJob(
+                person_name=pf.name.strip(),
+                folder_id=pf.id,
+                guide_file_id=guide_item.id if guide_item else "",
+                guide_file_name=guide_item.name if guide_item else "",
+                guide_mime_type=guide_item.mime_type if guide_item else "",
+                upload_doc_id=upload_item.id if upload_item else "",
+                upload_doc_name=upload_item.name if upload_item else "",
+                upload_doc_mime_type=upload_item.mime_type if upload_item else "",
+                thumbnail_file_id=thumb_item.id if thumb_item else "",
+                thumbnail_file_name=thumb_item.name if thumb_item else "",
+                audio_file_id=audio_item.id if audio_item else "",
+                audio_file_name=audio_item.name if audio_item else "",
+                srt_file_id=srt_item.id if srt_item else "",
+                srt_file_name=srt_item.name if srt_item else "",
+                images=imgs,
+            )
+        )
+    return projects
+
+
+def _download_drive_file_or_doc(
+    settings: Settings,
+    *,
+    file_id: str,
+    mime_type: str,
+    out_path: Path,
+    client: httpx.Client | None = None,
+    headers: dict[str, str] | None = None,
+    export_txt: bool = False,
+) -> Path:
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    if out_path.exists() and out_path.stat().st_size > 0 and not export_txt:
+        return out_path
+    is_doc = export_txt and _is_google_doc_mime(mime_type)
+    if settings.has_drive_api and client is not None and headers is not None:
+        if is_doc:
+            resp = client.get(
+                f"{DRIVE_API_BASE}/files/{file_id}/export",
+                headers=headers,
+                params={"mimeType": "text/plain"},
+            )
+            resp.raise_for_status()
+            out_path.write_bytes(resp.content)
+        else:
+            with client.stream("GET", f"{DRIVE_API_BASE}/files/{file_id}", headers=headers, params={"alt": "media"}) as resp:
+                resp.raise_for_status()
+                with out_path.open("wb") as fh:
+                    for chunk in resp.iter_bytes(chunk_size=1024 * 1024):
+                        fh.write(chunk)
+        return out_path
+
+    if is_doc:
+        _run_gdrive_cli(["readonly", "export", file_id, str(out_path), "--format", "txt"])
+    else:
+        _run_gdrive_cli(["readonly", "download", file_id, "-o", str(out_path)])
+    return out_path
+
+
+def download_biopic_project_assets(
+    settings: Settings,
+    job: BiopicProjectJob,
+    dest_dir: Path,
+) -> dict[str, object]:
+    """Download a biopic's guide, upload details, thumbnail, audio, SRT, and all scene images (cached)."""
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    audio_dir = dest_dir / "audio"
+    images_dir = dest_dir / "images"
+    audio_dir.mkdir(parents=True, exist_ok=True)
+    images_dir.mkdir(parents=True, exist_ok=True)
+
+    guide_text = ""
+    upload_text = ""
+    thumb_path: Path | None = None
+    audio_path: Path | None = None
+    srt_path: Path | None = None
+
+    def _run_downloads(client: httpx.Client | None, headers: dict[str, str] | None) -> None:
+        nonlocal guide_text, upload_text, thumb_path, audio_path, srt_path
+        if job.guide_file_id:
+            g_out = dest_dir / "integration_guide.txt"
+            _download_drive_file_or_doc(
+                settings,
+                file_id=job.guide_file_id,
+                mime_type=job.guide_mime_type,
+                out_path=g_out,
+                client=client,
+                headers=headers,
+                export_txt=True,
+            )
+            guide_text = g_out.read_text(encoding="utf-8-sig", errors="replace")
+
+        if job.upload_doc_id:
+            u_out = dest_dir / "youtube_upload_details.txt"
+            _download_drive_file_or_doc(
+                settings,
+                file_id=job.upload_doc_id,
+                mime_type=job.upload_doc_mime_type,
+                out_path=u_out,
+                client=client,
+                headers=headers,
+                export_txt=True,
+            )
+            upload_text = u_out.read_text(encoding="utf-8-sig", errors="replace")
+
+        if job.thumbnail_file_id:
+            t_out = dest_dir / (job.thumbnail_file_name or "thumbnail.jpg")
+            _download_drive_file_or_doc(
+                settings,
+                file_id=job.thumbnail_file_id,
+                mime_type="",
+                out_path=t_out,
+                client=client,
+                headers=headers,
+            )
+            if t_out.exists() and t_out.stat().st_size > 1000:
+                thumb_path = t_out
+
+        if job.audio_file_id:
+            a_out = audio_dir / (job.audio_file_name or "master_audio.mp3")
+            _download_drive_file_or_doc(
+                settings,
+                file_id=job.audio_file_id,
+                mime_type="",
+                out_path=a_out,
+                client=client,
+                headers=headers,
+            )
+            audio_path = a_out
+
+        if job.srt_file_id:
+            s_out = audio_dir / (job.srt_file_name or "subtitles.srt")
+            _download_drive_file_or_doc(
+                settings,
+                file_id=job.srt_file_id,
+                mime_type="",
+                out_path=s_out,
+                client=client,
+                headers=headers,
+            )
+            srt_path = s_out
+
+        for img in job.images:
+            img_out = images_dir / img.name
+            if not (img_out.exists() and img_out.stat().st_size > 500):
+                _download_drive_file_or_doc(
+                    settings,
+                    file_id=img.id,
+                    mime_type=img.mime_type,
+                    out_path=img_out,
+                    client=client,
+                    headers=headers,
+                )
+
+    if settings.has_drive_api:
+        token = _get_drive_access_token(settings)
+        headers = {"Authorization": f"Bearer {token}"}
+        with httpx.Client(timeout=180.0, follow_redirects=True) as client:
+            _run_downloads(client, headers)
+    else:
+        _run_downloads(None, None)
+
+    return {
+        "guide_text": guide_text,
+        "upload_text": upload_text,
+        "thumbnail_path": thumb_path,
+        "audio_path": audio_path,
+        "srt_path": srt_path,
+        "images_dir": images_dir,
+        "images_count": len(list(images_dir.iterdir())),
+    }

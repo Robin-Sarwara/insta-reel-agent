@@ -460,6 +460,16 @@ def _build_parser() -> argparse.ArgumentParser:
     p_yt_up.add_argument("--force", action="store_true", help="Allow re-uploading an already recorded Drive video ID")
     p_yt_up.add_argument("--no-telegram", action="store_true", help="Disable upload notification message")
 
+    p_bp = sub.add_parser(
+        "build-biopic",
+        help="Assemble a long-form 1080p biopic from Drive `youtube content/biopics/<Person>/` (preview or publish)",
+    )
+    p_bp.add_argument("--person", default="", help="Person folder name (e.g. 'Alakh Pandey'); defaults to next un-published")
+    p_bp.add_argument("--publish", action="store_true", help="Upload directly to YouTube after rendering (omit for local preview)")
+    p_bp.add_argument("--privacy", choices=["", "public", "unlisted", "private"], default="")
+    p_bp.add_argument("--force", action="store_true", help="Re-process even if already recorded in DB")
+    p_bp.add_argument("--no-telegram", action="store_true", help="Disable upload notification message")
+
     return parser
 
 
@@ -836,6 +846,23 @@ def main(argv: Sequence[str] | None = None) -> int:
         console.print(res)
         st_val = str(res.get("status") or "")
         return 0 if st_val in {"PUBLISHED", "DRY_RUN", "ALREADY_PUBLISHED", "NO_DATE_FOLDER"} else 1
+
+    if args.command == "build-biopic":
+        from insta_agent.biopic_builder import run_biopic_pipeline
+
+        yt_db = Database(base_settings.destination_db_path("youtube"))
+        res = run_biopic_pipeline(
+            base_settings,
+            yt_db,
+            person_name=str(args.person or "").strip(),
+            publish=bool(args.publish),
+            privacy_override=str(args.privacy or "").strip(),
+            force=bool(args.force),
+            notify_telegram=not bool(args.no_telegram),
+        )
+        console.print(res)
+        st_val = str(res.get("status") or "")
+        return 0 if st_val in {"RENDERED_PREVIEW", "PUBLISHED", "ALREADY_PUBLISHED"} else 1
 
     if args.command == "studio":
         from insta_agent.notifier import send_studio_progress, send_studio_result
