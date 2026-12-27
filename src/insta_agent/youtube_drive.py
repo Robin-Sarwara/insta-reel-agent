@@ -155,6 +155,29 @@ def _select_multi_video_section(text: str, *, video_filename: str, slot_index: i
     return sections[sorted(sections.keys())[0]]
 
 
+def _extract_markdown_sections(text: str) -> dict[str, str]:
+    """Parse `## Heading` sections from Markdown metadata files like `youtube_info.md`."""
+    matches = list(re.finditer(r"(?m)^##\s+(.+?)\s*$", text))
+    if not matches:
+        return {}
+    sections: dict[str, str] = {}
+    for i, m in enumerate(matches):
+        heading = m.group(1).strip().lower()
+        end_pos = matches[i + 1].start() if i + 1 < len(matches) else len(text)
+        body = text[m.end() : end_pos].strip()
+        if heading and heading not in sections:
+            sections[heading] = body
+    return sections
+
+
+def _find_md_section(sections: dict[str, str], prefixes: tuple[str, ...]) -> str:
+    for key, val in sections.items():
+        for pref in prefixes:
+            if key == pref or key.startswith(pref + " ") or key.startswith(pref + "("):
+                return val
+    return ""
+
+
 def parse_youtube_metadata(
     raw_text: str,
     *,
@@ -164,7 +187,7 @@ def parse_youtube_metadata(
     default_category_id: str = "22",
     default_made_for_kids: bool = False,
 ) -> ParsedYouTubeMetadata:
-    """Parse YouTube title, description, tags, visibility, category, and made_for_kids from JSON/Doc/TXT."""
+    """Parse YouTube title, description, tags, visibility, category, and made_for_kids from JSON/MD/Doc/TXT."""
     text = (raw_text or "").lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n").strip()
     if not text:
         return ParsedYouTubeMetadata(
@@ -206,7 +229,53 @@ def parse_youtube_metadata(
         except Exception:
             pass
 
-    # 2) Labeled text / Google Doc (supports multi-video sections!)
+    # 2) Markdown heading format (`## Title`, `## Description`, `## Tags (comma list)`, `## Category`, `## Audience`)
+    md_sections = _extract_markdown_sections(text)
+    if md_sections and any(
+        _find_md_section(md_sections, (k,)) for k in ("title", "youtube title", "description", "tags")
+    ):
+        raw_title = _find_md_section(md_sections, ("title", "youtube title"))
+        title_line = next((ln.strip().strip('"').strip("'") for ln in raw_title.splitlines() if ln.strip()), "")
+        desc = _find_md_section(md_sections, ("description", "youtube description", "caption"))
+        hashtags_sec = _find_md_section(md_sections, ("hashtags",))
+        if hashtags_sec:
+            missing_ht = [
+                ht for ht in re.findall(r"#[A-Za-z0-9_]+", hashtags_sec) if ht.lower() not in desc.lower()
+            ]
+            if missing_ht:
+                desc = f"{desc}\n\n{' '.join(missing_ht)}".strip() if desc else " ".join(missing_ht)
+        tags_raw = _find_md_section(md_sections, ("tags", "keywords"))
+        tags_first = " ".join(ln.strip() for ln in tags_raw.splitlines() if ln.strip())
+        tags = _split_tags_string(tags_first)
+        if not tags and hashtags_sec:
+            tags = _split_tags_string(hashtags_sec)
+        if not tags and desc:
+            tags = sanitize_youtube_tags(re.findall(r"#([A-Za-z0-9_]+)", desc))
+
+        cat_raw = _find_md_section(md_sections, ("category", "youtube category"))
+        cat_primary = cat_raw.split("(")[0].strip() if cat_raw else ""
+        cat_id = _resolve_category_id(cat_primary or cat_raw, default_category_id)
+
+        aud_raw = _find_md_section(md_sections, ("audience", "made for kids")).lower()
+        kids = default_made_for_kids
+        if "not made for kids" in aud_raw or "not for kids" in aud_raw:
+            kids = False
+        elif "made for kids" in aud_raw:
+            kids = True
+
+        priv_raw = _find_md_section(md_sections, ("privacy", "visibility")).strip().lower()
+        privacy = priv_raw.split()[0] if priv_raw and priv_raw.split()[0] in {"public", "unlisted", "private"} else default_privacy
+
+        return ParsedYouTubeMetadata(
+            title=(title_line or _human_title_from_filename(video_filename))[:100],
+            description=desc[:5000],
+            tags=tags,
+            privacy_status=privacy,
+            category_id=cat_id,
+            made_for_kids=kids,
+        )
+
+    # 3) Labeled text / Google Doc (supports multi-video sections!)
     section = _select_multi_video_section(text, video_filename=video_filename, slot_index=slot_index)
 
     def _get_single(labels: str) -> str:
@@ -346,7 +415,7 @@ def run_youtube_drive_publish(
             work_dir=work_dir,
         )
 
-        # Record Drive video_file_id for strict idempotency
+        # Record Drive video_file_id AND story_folder_id (when present) for strict idempotency
         db.record_drive_edit(
             folder_id=job.video_file_id,
             folder_name=f"{job.date_folder_name}/{job.video_file_name}",
@@ -356,6 +425,16 @@ def run_youtube_drive_publish(
             music_title=res.video_id,
             video_path=res.url,
         )
+        if job.story_folder_id and job.story_folder_id != job.video_file_id:
+            db.record_drive_edit(
+                folder_id=job.story_folder_id,
+                folder_name=job.date_folder_name,
+                category_name="youtube_short" if res.is_short else "youtube_long",
+                edit_style=f"youtube:{res.privacy_status}",
+                destination="youtube",
+                music_title=res.video_id,
+                video_path=res.url,
+            )
 
         if notify_telegram and settings.has_telegram:
             kind_badge = "YouTube Short" if res.is_short else "YouTube Video"

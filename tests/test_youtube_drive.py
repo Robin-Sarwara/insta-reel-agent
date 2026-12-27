@@ -205,3 +205,80 @@ def test_resumable_upload_and_autonomous_publish_flow(tmp_path: Path, monkeypatc
     assert pub["youtube_video_id"] == "YT_VID_999"
     assert "DRIVE_VID_77" in db.get_edited_drive_folder_ids()
     assert len(tg_msgs) == 1 and "https://youtube.com/shorts/YT_VID_999" in tg_msgs[0]
+
+
+def test_real_stories_markdown_and_version_idempotency(tmp_path: Path, monkeypatch) -> None:
+    import insta_agent.drive_queue as dq
+
+    md = (
+        "# YouTube Info — Jonathan x Scout Friendship\n\n"
+        "## Title\n"
+        "Saalo Tak Baat Nahi Hui, Phir Bhai Aaya!\n\n"
+        "## Description\n"
+        "Real story of friendship.\n\n"
+        "#RealStories #Biography\n\n"
+        "## Hashtags\n"
+        "#RealStories #Biography #JonathanxScoutFriendship\n\n"
+        "## Tags (comma list)\n"
+        "jonathan scout friendship, jonathan gaming, scoutop\n\n"
+        "## Category\n"
+        "People & Blogs (Entertainment agar gaming topic ho)\n\n"
+        "## Audience\n"
+        "Not made for kids. Language: Hindi.\n"
+    )
+    parsed = parse_youtube_metadata(md, video_filename="biography_reel_v3.mp4")
+    assert parsed.title == "Saalo Tak Baat Nahi Hui, Phir Bhai Aaya!"
+    assert "Real story of friendship." in parsed.description
+    assert "#JonathanxScoutFriendship" in parsed.description
+    assert parsed.tags == ["jonathan scout friendship", "jonathan gaming", "scoutop"]
+    assert parsed.category_id == "22"
+    assert parsed.made_for_kids is False
+
+    tree = {
+        "ROOT": [DriveItem(id="RS_DIR", name="Real Stories", is_folder=True)],
+        "RS_DIR": [
+            DriveItem(id="SF_JS", name="2026-12-26_Jonathan-Scout-Friendship", is_folder=True),
+            DriveItem(id="SF_VK", name="2026-12-27_Virat-Kohli", is_folder=True),
+        ],
+        "SF_JS": [
+            DriveItem(id="V1", name="biography_reel.mp4", is_folder=False, mime_type="video/mp4"),
+            DriveItem(id="V2", name="biography_reel_v2.mp4", is_folder=False, mime_type="video/mp4"),
+            DriveItem(id="V3", name="biography_reel_v3.mp4", is_folder=False, mime_type="video/mp4"),
+            DriveItem(id="QC", name="qc.jpg", is_folder=False, mime_type="image/jpeg"),
+            DriveItem(id="COV", name="cover_v3.jpg", is_folder=False, mime_type="image/jpeg"),
+            DriveItem(id="TH", name="youtube_thumbnail.jpg", is_folder=False, mime_type="image/jpeg"),
+            DriveItem(id="SC", name="script_and_caption.md", is_folder=False, mime_type="text/markdown"),
+            DriveItem(id="YI", name="youtube_info.md", is_folder=False, mime_type="text/markdown"),
+        ],
+        "SF_VK": [
+            DriveItem(id="VK1", name="biography_reel.mp4", is_folder=False, mime_type="video/mp4"),
+            DriveItem(id="VK_QC", name="qc.jpg", is_folder=False, mime_type="image/jpeg"),
+            DriveItem(id="VK_YI", name="youtube_info.md", is_folder=False, mime_type="text/markdown"),
+        ],
+    }
+    monkeypatch.setattr(dq, "list_drive_children", lambda settings, fid: tree.get(fid, []))
+
+    settings = Settings(drive_root_folder_id="ROOT", youtube_drive_folder_name="Real Stories")
+    db = Database(tmp_path / "yt_rs.db")
+
+    ref, jobs = list_daily_youtube_jobs(settings, date_str="")
+    assert ref is not None and len(jobs) == 2
+    assert jobs[0].date_folder_name == "2026-12-26_Jonathan-Scout-Friendship"
+    assert jobs[0].video_file_id == "V3" and jobs[0].video_file_name == "biography_reel_v3.mp4"
+    assert jobs[0].metadata_file_id == "YI"
+    assert jobs[0].thumbnail_file_id == "TH"
+    assert jobs[0].story_folder_id == "SF_JS"
+    # Second folder has only qc.jpg -> thumbnail must be empty (never qc.jpg)
+    assert jobs[1].thumbnail_file_id == ""
+
+    # Substring override picks Jonathan-Scout-Friendship
+    _, ok, pick = choose_next_daily_youtube_video(settings, db, file_name_override="Jonathan-Scout-Friendship")
+    assert ok is True and pick is not None and pick.video_file_id == "V3"
+
+    # Mark SF_JS uploaded -> even if a new v4 file appears later, SF_JS is skipped!
+    db.record_drive_edit(folder_id="SF_JS", folder_name="2026-12-26_Jonathan-Scout-Friendship", category_name="youtube_short", edit_style="youtube:public")
+    tree["SF_JS"].append(DriveItem(id="V4", name="biography_reel_v4.mp4", is_folder=False, mime_type="video/mp4"))
+    _, ok2, pick_again = choose_next_daily_youtube_video(settings, db, file_name_override="Jonathan-Scout-Friendship")
+    assert ok2 is True and pick_again is None
+    _, ok3, next_story = choose_next_daily_youtube_video(settings, db)
+    assert ok3 is True and next_story is not None and next_story.date_folder_name == "2026-12-27_Virat-Kohli"

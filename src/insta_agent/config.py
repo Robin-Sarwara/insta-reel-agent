@@ -301,7 +301,7 @@ class Settings(BaseSettings):
     youtube_client_id: str = ""
     youtube_client_secret: str = ""
     youtube_refresh_token: str = ""
-    youtube_drive_folder_name: str = "YouTube"
+    youtube_drive_folder_name: str = "Real Stories"
     youtube_default_privacy: Literal["public", "unlisted", "private"] = "public"
     youtube_default_category_id: str = "22"
     youtube_made_for_kids: bool = False
