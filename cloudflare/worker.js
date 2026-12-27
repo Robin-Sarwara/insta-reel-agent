@@ -219,6 +219,11 @@ function parseTelegramTrigger(rawText) {
     return { kind: "trigger", action: "on_demand_upload", account };
   }
 
+  const ytTriggers = new Set(["/youtube", "youtube", "yt", "/yt", "upload youtube", "youtube upload"]);
+  if (ytTriggers.has(base)) {
+    return { kind: "youtube_upload" };
+  }
+
   const publishTriggers = new Set([
     "/reel",
     "reel",
@@ -523,6 +528,16 @@ export default {
           ? `📊 Latest Reel Agent run: ${refRun.status}${refRun.conclusion ? ` (${refRun.conclusion})` : ""}\n${refRun.html_url || ""}`.trim()
           : "📊 No recent Reel Agent runs found.";
         await sendTelegramReply(env, chatId, summary);
+        return Response.json({ ok: true });
+      }
+
+      if (parsed.kind === "youtube_upload") {
+        await dispatchNamedWorkflow(env, "youtube_upload.yml", {});
+        await sendTelegramReply(
+          env,
+          chatId,
+          "▶️ Triggered YouTube Drive Auto-Publisher! Checking today's YouTube/YYYY-MM-DD folder in Drive and uploading the next video (~1–2 min)."
+        );
         return Response.json({ ok: true });
       }
 

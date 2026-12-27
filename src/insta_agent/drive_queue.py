@@ -1048,3 +1048,308 @@ def choose_next_daily_comic_story_reel(
         if force or it.file_id not in edited_ids:
             return resolved_date, True, it
     return resolved_date, True, None
+
+
+# ---------------------------------------------------------------------------
+# Autonomous Google Drive -> YouTube Queue (`AI Reel Agent Content / YouTube / YYYY-MM-DD/`)
+# ---------------------------------------------------------------------------
+
+_YT_VIDEO_EXTS = (".mp4", ".mov", ".m4v", ".webm")
+_YT_META_EXTS = (".json", ".txt", ".md")
+_YT_THUMB_EXTS = (".jpg", ".jpeg", ".png", ".webp")
+_YT_META_MIMES = {"application/vnd.google-apps.document", "text/plain", "application/json", "text/markdown"}
+
+
+@dataclass(frozen=True)
+class DailyYouTubeJob:
+    date_folder_id: str
+    date_folder_name: str
+    video_file_id: str
+    video_file_name: str
+    metadata_file_id: str = ""
+    metadata_file_name: str = ""
+    metadata_mime_type: str = ""
+    thumbnail_file_id: str = ""
+    thumbnail_file_name: str = ""
+    slot_index: int = 1
+    total_videos_in_folder: int = 1
+
+
+def _natural_sort_key(name: str) -> list[object]:
+    parts = re.split(r"(\d+)", (name or "").lower())
+    return [int(p) if p.isdigit() else p for p in parts]
+
+
+def _is_yt_video(it: DriveItem) -> bool:
+    if it.is_folder:
+        return False
+    low = it.name.lower()
+    return low.endswith(_YT_VIDEO_EXTS) or it.mime_type.startswith("video/")
+
+
+def _is_yt_meta(it: DriveItem) -> bool:
+    if it.is_folder:
+        return False
+    low = it.name.lower()
+    return it.mime_type in _YT_META_MIMES or low.endswith(_YT_META_EXTS)
+
+
+def _is_yt_thumb(it: DriveItem) -> bool:
+    if it.is_folder:
+        return False
+    low = it.name.lower()
+    return low.endswith(_YT_THUMB_EXTS) or it.mime_type.startswith("image/")
+
+
+def _stem_lower(name: str) -> str:
+    return Path(name).stem.strip().lower()
+
+
+def _match_companion(video_name: str, candidates: Sequence[DriveItem], *, allow_shared_fallback: bool) -> DriveItem | None:
+    if not candidates:
+        return None
+    v_stem = _stem_lower(video_name)
+    # 1) Exact stem match (e.g., `my_video.mp4` -> `my_video.txt` / `my_video.jpg`)
+    for c in candidates:
+        if _stem_lower(c.name) == v_stem:
+            return c
+    # 2) Substring stem match (e.g., `video-1_metadata.txt` or `video-1_thumb.png`)
+    for c in candidates:
+        c_low = c.name.lower()
+        if v_stem and v_stem in c_low:
+            return c
+    # 3) Shared doc/single thumbnail fallback when unambiguous
+    if allow_shared_fallback:
+        for c in candidates:
+            low = c.name.lower()
+            if any(k in low for k in ("metadata", "title", "caption", "tag", "description", "youtube", "info", "script")):
+                return c
+        if len(candidates) == 1:
+            return candidates[0]
+    return None
+
+
+def list_daily_youtube_jobs(
+    settings: Settings,
+    *,
+    date_str: str = "",
+) -> tuple[DriveItem | None, list[DailyYouTubeJob]]:
+    """List upload-ready videos inside `AI Reel Agent Content/<youtube_drive_folder_name>/<YYYY-MM-DD>/`.
+
+    Supports BOTH flat files in the date folder AND per-video subfolders inside the date folder.
+    """
+    root_items = list_drive_children(settings, settings.drive_root_folder_id)
+    target_root_name = (settings.youtube_drive_folder_name or "YouTube").strip().lower()
+    yt_folder = next(
+        (it for it in root_items if it.is_folder and it.name.strip().lower() == target_root_name),
+        None,
+    )
+    if yt_folder is None:
+        return None, []
+
+    yt_children = list_drive_children(settings, yt_folder.id)
+    date_folder = next(
+        (it for it in yt_children if it.is_folder and it.name.strip() == date_str),
+        None,
+    )
+    if date_folder is None:
+        return None, []
+
+    children = list_drive_children(settings, date_folder.id)
+    jobs: list[DailyYouTubeJob] = []
+
+    # Case A: flat files directly inside YYYY-MM-DD/
+    flat_videos = sorted([c for c in children if _is_yt_video(c)], key=lambda x: _natural_sort_key(x.name))
+    flat_metas = [c for c in children if _is_yt_meta(c)]
+    flat_thumbs = [c for c in children if _is_yt_thumb(c)]
+    for v in flat_videos:
+        m = _match_companion(v.name, flat_metas, allow_shared_fallback=True)
+        t = _match_companion(v.name, flat_thumbs, allow_shared_fallback=(len(flat_videos) == 1))
+        jobs.append(
+            DailyYouTubeJob(
+                date_folder_id=date_folder.id,
+                date_folder_name=date_folder.name,
+                video_file_id=v.id,
+                video_file_name=v.name,
+                metadata_file_id=m.id if m else "",
+                metadata_file_name=m.name if m else "",
+                metadata_mime_type=m.mime_type if m else "",
+                thumbnail_file_id=t.id if t else "",
+                thumbnail_file_name=t.name if t else "",
+            )
+        )
+
+    # Case B: per-video subfolders inside YYYY-MM-DD/<Subfolder>/
+    subfolders = sorted(
+        [c for c in children if c.is_folder and not any(k in c.name.lower() for k in ARCHIVE_FOLDER_KEYWORDS)],
+        key=lambda x: _natural_sort_key(x.name),
+    )
+    for sf in subfolders:
+        sf_items = list_drive_children(settings, sf.id)
+        sf_vids = sorted([c for c in sf_items if _is_yt_video(c)], key=lambda x: _natural_sort_key(x.name))
+        if not sf_vids:
+            continue
+        sf_metas = [c for c in sf_items if _is_yt_meta(c)]
+        sf_thumbs = [c for c in sf_items if _is_yt_thumb(c)]
+        for v in sf_vids:
+            m = _match_companion(v.name, sf_metas, allow_shared_fallback=True)
+            t = _match_companion(v.name, sf_thumbs, allow_shared_fallback=(len(sf_vids) == 1))
+            jobs.append(
+                DailyYouTubeJob(
+                    date_folder_id=date_folder.id,
+                    date_folder_name=f"{date_folder.name}/{sf.name}",
+                    video_file_id=v.id,
+                    video_file_name=v.name,
+                    metadata_file_id=m.id if m else "",
+                    metadata_file_name=m.name if m else "",
+                    metadata_mime_type=m.mime_type if m else "",
+                    thumbnail_file_id=t.id if t else "",
+                    thumbnail_file_name=t.name if t else "",
+                )
+            )
+
+    total = len(jobs)
+    indexed = [
+        DailyYouTubeJob(
+            date_folder_id=j.date_folder_id,
+            date_folder_name=j.date_folder_name,
+            video_file_id=j.video_file_id,
+            video_file_name=j.video_file_name,
+            metadata_file_id=j.metadata_file_id,
+            metadata_file_name=j.metadata_file_name,
+            metadata_mime_type=j.metadata_mime_type,
+            thumbnail_file_id=j.thumbnail_file_id,
+            thumbnail_file_name=j.thumbnail_file_name,
+            slot_index=idx + 1,
+            total_videos_in_folder=total,
+        )
+        for idx, j in enumerate(jobs)
+    ]
+    return date_folder, indexed
+
+
+def choose_next_daily_youtube_video(
+    settings: Settings,
+    db: object,
+    *,
+    date_str: str = "",
+    slot_index: int | None = None,
+    file_name_override: str = "",
+    force: bool = False,
+) -> tuple[str, bool, DailyYouTubeJob | None]:
+    """Select the next un-uploaded YouTube video for `date_str` (defaults to today in `settings.timezone`)."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    resolved_date = (date_str or "").strip() or datetime.now(ZoneInfo(settings.timezone)).strftime("%Y-%m-%d")
+    date_folder, jobs = list_daily_youtube_jobs(settings, date_str=resolved_date)
+    if date_folder is None:
+        return resolved_date, False, None
+    if not jobs:
+        return resolved_date, True, None
+
+    uploaded_ids: set[str] = set(db.get_edited_drive_folder_ids())  # type: ignore[attr-defined]
+
+    ov = (file_name_override or "").strip().lower()
+    if ov:
+        match = next((j for j in jobs if j.video_file_name.strip().lower() == ov), None)
+        if match is None or (not force and match.video_file_id in uploaded_ids):
+            return resolved_date, True, None
+        return resolved_date, True, match
+
+    if slot_index is not None and slot_index >= 1:
+        if slot_index > len(jobs):
+            return resolved_date, True, None
+        pick = jobs[slot_index - 1]
+        if not force and pick.video_file_id in uploaded_ids:
+            return resolved_date, True, None
+        return resolved_date, True, pick
+
+    for j in jobs:
+        if force or j.video_file_id not in uploaded_ids:
+            return resolved_date, True, j
+    return resolved_date, True, None
+
+
+def download_youtube_job_assets(
+    settings: Settings,
+    job: DailyYouTubeJob,
+    dest_dir: Path,
+) -> tuple[Path, str, Path | None]:
+    """Download a YouTube job's video MP4, metadata text, and optional thumbnail image."""
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    video_path = dest_dir / job.video_file_name
+    meta_text = ""
+    thumb_path: Path | None = None
+
+    if settings.has_drive_api:
+        token = _get_drive_access_token(settings)
+        headers = {"Authorization": f"Bearer {token}"}
+        with httpx.Client(timeout=180.0, follow_redirects=True) as client:
+            with client.stream("GET", f"{DRIVE_API_BASE}/files/{job.video_file_id}", headers=headers, params={"alt": "media"}) as resp:
+                resp.raise_for_status()
+                with video_path.open("wb") as fh:
+                    for chunk in resp.iter_bytes(chunk_size=1024 * 1024):
+                        fh.write(chunk)
+
+            if job.metadata_file_id:
+                try:
+                    if job.metadata_mime_type == "application/vnd.google-apps.document":
+                        m_resp = client.get(
+                            f"{DRIVE_API_BASE}/files/{job.metadata_file_id}/export",
+                            headers=headers,
+                            params={"mimeType": "text/plain"},
+                        )
+                    else:
+                        m_resp = client.get(
+                            f"{DRIVE_API_BASE}/files/{job.metadata_file_id}",
+                            headers=headers,
+                            params={"alt": "media"},
+                        )
+                    if m_resp.status_code == 200:
+                        meta_text = m_resp.text
+                except Exception as exc:
+                    logger.warning("Failed to fetch YouTube metadata file %s: %s", job.metadata_file_id, exc)
+
+            if job.thumbnail_file_id:
+                try:
+                    t_resp = client.get(
+                        f"{DRIVE_API_BASE}/files/{job.thumbnail_file_id}",
+                        headers=headers,
+                        params={"alt": "media"},
+                    )
+                    if t_resp.status_code == 200 and len(t_resp.content) > 1000:
+                        ext = Path(job.thumbnail_file_name or "thumb.jpg").suffix or ".jpg"
+                        thumb_path = dest_dir / f"thumbnail{ext}"
+                        thumb_path.write_bytes(t_resp.content)
+                except Exception as exc:
+                    logger.warning("Failed to fetch YouTube thumbnail %s: %s", job.thumbnail_file_id, exc)
+        return video_path, meta_text, thumb_path
+
+    # Local fallback via gdrive CLI
+    gdrive_exe = shutil.which("gdrive")
+    if not gdrive_exe:
+        raise RuntimeError("Neither Drive REST API credentials nor local gdrive CLI available.")
+    subprocess.run([gdrive_exe, "readonly", "download", job.video_file_id, "--out", str(video_path)], check=True, timeout=180)
+    if job.metadata_file_id:
+        m_out = dest_dir / (job.metadata_file_name or "metadata.txt")
+        try:
+            subprocess.run([gdrive_exe, "readonly", "download", job.metadata_file_id, "--out", str(m_out)], check=True, timeout=60)
+            if m_out.exists():
+                meta_text = m_out.read_text(encoding="utf-8", errors="replace")
+        except Exception as exc:
+            logger.warning("Local gdrive metadata download failed: %s", exc)
+    if job.thumbnail_file_id:
+        t_out = dest_dir / (job.thumbnail_file_name or "thumbnail.jpg")
+        try:
+            subprocess.run([gdrive_exe, "readonly", "download", job.thumbnail_file_id, "--out", str(t_out)], check=True, timeout=60)
+            if t_out.exists() and t_out.stat().st_size > 1000:
+                thumb_path = t_out
+        except Exception as exc:
+            logger.warning("Local gdrive thumbnail download failed: %s", exc)
+    return video_path, meta_text, thumb_path
+
+    for it in items:
+        if force or it.file_id not in edited_ids:
+            return resolved_date, True, it
+    return resolved_date, True, None

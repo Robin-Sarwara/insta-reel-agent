@@ -297,6 +297,15 @@ class Settings(BaseSettings):
     stories_ig_user_id: str = ""
     stories_meta_access_token: str = ""
 
+    # YouTube Data API v3 (Autonomous Drive -> YouTube Shorts & Long-Form)
+    youtube_client_id: str = ""
+    youtube_client_secret: str = ""
+    youtube_refresh_token: str = ""
+    youtube_drive_folder_name: str = "YouTube"
+    youtube_default_privacy: Literal["public", "unlisted", "private"] = "public"
+    youtube_default_category_id: str = "22"
+    youtube_made_for_kids: bool = False
+
     # Google Drive Queue (AI Reel Agent Content)
     drive_root_folder_id: str = "170B7SvELQWyOPqIO0Wwqc3ZNbxfRbj6S"
     google_drive_service_account_json: str = ""
@@ -403,9 +412,17 @@ class Settings(BaseSettings):
     def has_stories_meta(self) -> bool:
         return bool(self.stories_meta_access_token.strip() and self.stories_ig_user_id.strip())
 
-    def destination_db_path(self, dest: Literal["heroes", "machines", "stories"]) -> Path:
-        """Return isolated SQLite state DB path for dedicated edit/story accounts."""
+    def destination_db_path(self, dest: Literal["heroes", "machines", "stories", "youtube"]) -> Path:
+        """Return isolated SQLite state DB path for dedicated edit/story/YouTube accounts."""
         return self.data_dir / f"agent_{dest}.db"
+
+    @property
+    def has_youtube(self) -> bool:
+        return bool(
+            self.youtube_client_id.strip()
+            and self.youtube_client_secret.strip()
+            and self.youtube_refresh_token.strip()
+        )
 
     @property
     def has_drive_api(self) -> bool:

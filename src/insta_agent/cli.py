@@ -240,7 +240,7 @@ def _build_parser() -> argparse.ArgumentParser:
     _add_telegram_pick_args(p_slot)
 
     p_sync = sub.add_parser("sync-state", help="Pull or push account SQLite state DB with Cloudflare R2")
-    p_sync.add_argument("--account", choices=["en", "hi", "machines", "stories"], default="hi")
+    p_sync.add_argument("--account", choices=["en", "hi", "machines", "stories", "youtube"], default="hi")
     p_sync.add_argument("--direction", choices=["pull", "push"], required=True)
 
     p_tg = sub.add_parser("test-telegram", help="Send a test Telegram alert using configured BotFather credentials")
@@ -440,6 +440,26 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     p_st_imp.add_argument("pack_dir", help="Path to directory containing skills/, recipes/, decision_rules/, etc.")
 
+    p_yt_auth = sub.add_parser(
+        "youtube-auth",
+        help="Run one-time browser OAuth to obtain a permanent YOUTUBE_REFRESH_TOKEN",
+    )
+    p_yt_auth.add_argument("--client-id", default="", help="Google OAuth Desktop Client ID (or set YOUTUBE_CLIENT_ID)")
+    p_yt_auth.add_argument("--client-secret", default="", help="Google OAuth Desktop Client Secret (or set YOUTUBE_CLIENT_SECRET)")
+    p_yt_auth.add_argument("--no-browser", action="store_true", help="Print URL without opening browser automatically")
+
+    p_yt_up = sub.add_parser(
+        "auto-youtube-upload",
+        help="Autonomously upload today's YouTube/YYYY-MM-DD video from Drive to YouTube",
+    )
+    p_yt_up.add_argument("--date", default="", help="Optional YYYY-MM-DD folder override (defaults to today in TIMEZONE)")
+    p_yt_up.add_argument("--slot", type=int, default=None, help="Optional 1-based video slot index inside the date folder")
+    p_yt_up.add_argument("--file", default="", help="Optional video filename override")
+    p_yt_up.add_argument("--privacy", choices=["", "public", "unlisted", "private"], default="")
+    p_yt_up.add_argument("--dry-run", action="store_true", help="Download and parse metadata without uploading to YouTube")
+    p_yt_up.add_argument("--force", action="store_true", help="Allow re-uploading an already recorded Drive video ID")
+    p_yt_up.add_argument("--no-telegram", action="store_true", help="Disable upload notification message")
+
     return parser
 
 
@@ -605,7 +625,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "sync-state":
         storage = R2Storage(base_settings)
         acct = str(args.account)
-        if acct in {"machines", "stories"}:
+        if acct in {"machines", "stories", "youtube"}:
             local_db = base_settings.destination_db_path(acct)  # type: ignore[arg-type]
         else:
             local_db = base_settings.for_account(acct).db_path  # type: ignore[arg-type]
@@ -783,6 +803,39 @@ def main(argv: Sequence[str] | None = None) -> int:
         if status in {"PUBLISHED", "DRY_RUN", "ALREADY_PUBLISHED", "NO_DATE_FOLDER"}:
             return 0
         return 1
+
+    if args.command == "youtube-auth":
+        from insta_agent.youtube import run_interactive_youtube_oauth
+
+        cid = (str(args.client_id or "").strip() or base_settings.youtube_client_id.strip())
+        csec = (str(args.client_secret or "").strip() or base_settings.youtube_client_secret.strip())
+        if not (cid and csec):
+            console.print("[bold red]Missing YOUTUBE_CLIENT_ID / YOUTUBE_CLIENT_SECRET.[/bold red] Pass --client-id/--client-secret or set them in .env.")
+            return 1
+        info = run_interactive_youtube_oauth(cid, csec, open_browser=not bool(args.no_browser))
+        console.print(f"[bold green]Connected YouTube channel:[/bold green] {info['channel_title']} ({info['channel_id']})")
+        console.print("\nAdd this to your local .env AND GitHub Secret YOUTUBE_REFRESH_TOKEN:")
+        console.print(f"YOUTUBE_REFRESH_TOKEN={info['refresh_token']}")
+        return 0
+
+    if args.command == "auto-youtube-upload":
+        from insta_agent.youtube_drive import run_youtube_drive_publish
+
+        yt_db = Database(base_settings.destination_db_path("youtube"))
+        res = run_youtube_drive_publish(
+            base_settings,
+            yt_db,
+            date_str=str(args.date or "").strip(),
+            slot_index=args.slot,
+            file_name_override=str(args.file or "").strip(),
+            privacy_override=str(args.privacy or "").strip(),
+            dry_run=bool(args.dry_run),
+            force=bool(args.force),
+            notify_telegram=not bool(args.no_telegram),
+        )
+        console.print(res)
+        st_val = str(res.get("status") or "")
+        return 0 if st_val in {"PUBLISHED", "DRY_RUN", "ALREADY_PUBLISHED", "NO_DATE_FOLDER"} else 1
 
     if args.command == "studio":
         from insta_agent.notifier import send_studio_progress, send_studio_result
