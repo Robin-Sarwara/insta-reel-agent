@@ -19,6 +19,7 @@ from insta_agent.drive_queue import (
 )
 from insta_agent.notifier import send_telegram_message
 from insta_agent.youtube import detect_is_youtube_short, sanitize_youtube_tags, upload_youtube_video
+from insta_agent.youtube_seo import optimize_youtube_seo_metadata
 
 logger = logging.getLogger(__name__)
 
@@ -339,6 +340,7 @@ def run_youtube_drive_publish(
     dry_run: bool = False,
     force: bool = False,
     notify_telegram: bool = True,
+    enable_seo_optimization: bool = True,
 ) -> dict[str, object]:
     """Autonomously pick today's next video from `YouTube/YYYY-MM-DD/` in Drive and publish to YouTube."""
     ok_drive, drive_err = is_drive_available(settings)
@@ -382,6 +384,22 @@ def run_youtube_drive_publish(
             default_made_for_kids=settings.youtube_made_for_kids,
         )
         final_privacy = (privacy_override or meta.privacy_status or settings.youtube_default_privacy).strip().lower()
+        final_title = meta.title
+        final_desc = meta.description
+        final_tags = meta.tags
+        seo_info: dict[str, object] = {}
+        if enable_seo_optimization:
+            seo_info = optimize_youtube_seo_metadata(
+                settings,
+                title=meta.title,
+                description=meta.description,
+                tags=meta.tags,
+                folder_name=job.date_folder_name,
+                is_short=is_short,
+            )
+            final_title = str(seo_info.get("title") or meta.title)
+            final_desc = str(seo_info.get("description") or meta.description)
+            final_tags = list(seo_info.get("tags") or meta.tags)  # type: ignore[arg-type]
 
         if dry_run:
             return {
@@ -393,9 +411,12 @@ def run_youtube_drive_publish(
                 "is_short": is_short,
                 "dimensions": f"{w}x{h}",
                 "duration_sec": dur,
-                "title": meta.title,
-                "description": meta.description,
-                "tags": meta.tags,
+                "title": final_title,
+                "title_hashtags": seo_info.get("title_hashtags", []),
+                "seo_search_query": seo_info.get("search_query", ""),
+                "related_videos_analyzed": seo_info.get("related_videos_analyzed", 0),
+                "description": final_desc,
+                "tags": final_tags,
                 "privacy_status": final_privacy,
                 "category_id": meta.category_id,
                 "has_thumbnail": thumb_path is not None,
@@ -404,9 +425,9 @@ def run_youtube_drive_publish(
         res = upload_youtube_video(
             settings,
             video_path=video_path,
-            title=meta.title,
-            description=meta.description,
-            tags=meta.tags,
+            title=final_title,
+            description=final_desc,
+            tags=final_tags,
             privacy_status=final_privacy,
             category_id=meta.category_id,
             made_for_kids=meta.made_for_kids,
@@ -442,7 +463,7 @@ def run_youtube_drive_publish(
                 f"✅ Published {kind_badge}!\n"
                 f"• Title: {res.title}\n"
                 f"• Visibility: {res.privacy_status}\n"
-                f"• Tags: {len(meta.tags)} · Thumbnail: {'yes' if res.thumbnail_uploaded else 'default'}\n"
+                f"• Tags: {len(final_tags)} · Thumbnail: {'yes' if res.thumbnail_uploaded else 'default'}\n"
                 f"• Link: {res.url}"
             )
             send_telegram_message(settings, msg)
@@ -456,9 +477,12 @@ def run_youtube_drive_publish(
             "url": res.url,
             "is_short": res.is_short,
             "title": res.title,
+            "title_hashtags": seo_info.get("title_hashtags", []),
+            "seo_search_query": seo_info.get("search_query", ""),
+            "related_videos_analyzed": seo_info.get("related_videos_analyzed", 0),
             "privacy_status": res.privacy_status,
             "category_id": res.category_id,
-            "tags_count": len(meta.tags),
+            "tags_count": len(final_tags),
             "thumbnail_uploaded": res.thumbnail_uploaded,
         }
     finally:

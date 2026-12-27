@@ -22,6 +22,8 @@ logger = logging.getLogger(__name__)
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 UPLOAD_INIT_URL = "https://www.googleapis.com/upload/youtube/v3/videos"
+VIDEOS_URL = "https://www.googleapis.com/youtube/v3/videos"
+SEARCH_URL = "https://www.googleapis.com/youtube/v3/search"
 THUMBNAIL_SET_URL = "https://www.googleapis.com/upload/youtube/v3/thumbnails/set"
 CHANNELS_URL = "https://www.googleapis.com/youtube/v3/channels"
 YOUTUBE_SCOPES = [
@@ -282,6 +284,131 @@ def upload_youtube_video(
         category_id=str(category_id or "22"),
         thumbnail_uploaded=thumb_ok,
     )
+
+
+def fetch_related_youtube_video_tags(
+    settings: Settings,
+    query: str,
+    *,
+    max_results: int = 10,
+    region_code: str = "IN",
+) -> dict[str, Any]:
+    """Search top-viewed related YouTube videos and mine their proven tags & hashtags."""
+    import collections
+    import re
+
+    clean_q = (query or "").strip()
+    if not clean_q or not settings.has_youtube:
+        return {"query": clean_q, "sample_count": 0, "top_tags": [], "top_hashtags": [], "top_titles": []}
+
+    try:
+        access_token = refresh_youtube_access_token(settings)
+        headers = {"Authorization": f"Bearer {access_token}"}
+        with httpx.Client(timeout=20.0) as client:
+            sr = client.get(
+                SEARCH_URL,
+                params={
+                    "part": "snippet",
+                    "q": clean_q,
+                    "type": "video",
+                    "order": "viewCount",
+                    "maxResults": max(1, min(15, int(max_results))),
+                    "regionCode": region_code,
+                },
+                headers=headers,
+            )
+            if sr.status_code != 200:
+                logger.warning("YouTube related search failed (%s): %s", sr.status_code, sr.text[:200])
+                return {"query": clean_q, "sample_count": 0, "top_tags": [], "top_hashtags": [], "top_titles": []}
+            vids = [
+                str(it["id"]["videoId"])
+                for it in (sr.json().get("items") or [])
+                if isinstance(it.get("id"), dict) and it["id"].get("videoId")
+            ]
+            if not vids:
+                return {"query": clean_q, "sample_count": 0, "top_tags": [], "top_hashtags": [], "top_titles": []}
+
+            vr = client.get(
+                VIDEOS_URL,
+                params={"part": "snippet,statistics", "id": ",".join(vids)},
+                headers=headers,
+            )
+            if vr.status_code != 200:
+                logger.warning("YouTube videos.list failed (%s): %s", vr.status_code, vr.text[:200])
+                return {"query": clean_q, "sample_count": 0, "top_tags": [], "top_hashtags": [], "top_titles": []}
+
+            tag_counts: collections.Counter[str] = collections.Counter()
+            ht_counts: collections.Counter[str] = collections.Counter()
+            top_titles: list[str] = []
+            items = vr.json().get("items") or []
+            for v in items:
+                sn = v.get("snippet") or {}
+                t_str = str(sn.get("title") or "").strip()
+                if t_str:
+                    top_titles.append(t_str)
+                for raw_t in sn.get("tags") or []:
+                    clean_t = str(raw_t or "").strip().lower()
+                    if 2 <= len(clean_t) <= 40:
+                        tag_counts[clean_t] += 1
+                combined = f"{t_str} {sn.get('description') or ''}"
+                seen_in_vid: set[str] = set()
+                for ht in re.findall(r"#([A-Za-z0-9_]{2,32})", combined):
+                    low = ht.lower()
+                    if low not in seen_in_vid:
+                        seen_in_vid.add(low)
+                        ht_counts[low] += 1
+
+            return {
+                "query": clean_q,
+                "sample_count": len(items),
+                "top_tags": tag_counts.most_common(30),
+                "top_hashtags": ht_counts.most_common(25),
+                "top_titles": top_titles[:8],
+            }
+    except Exception as exc:
+        logger.warning("YouTube related-video tag lookup failed for %r: %s", clean_q, exc)
+        return {"query": clean_q, "sample_count": 0, "top_tags": [], "top_hashtags": [], "top_titles": []}
+
+
+def update_youtube_video_metadata(
+    settings: Settings,
+    *,
+    video_id: str,
+    title: str,
+    description: str,
+    tags: Sequence[str],
+    category_id: str = "22",
+) -> dict[str, Any]:
+    """Update an existing YouTube video's title, description, tags, and category via videos.update."""
+    access_token = refresh_youtube_access_token(settings)
+    clean_title = (title or "").strip()[:100].strip()
+    clean_desc = (description or "").strip()[:5000].strip()
+    clean_tags = sanitize_youtube_tags(tags)
+    body = {
+        "id": video_id.strip(),
+        "snippet": {
+            "title": clean_title,
+            "description": clean_desc,
+            "tags": clean_tags,
+            "categoryId": str(category_id or settings.youtube_default_category_id or "22"),
+        },
+    }
+    resp = httpx.put(
+        VIDEOS_URL,
+        params={"part": "snippet"},
+        headers={"Authorization": f"Bearer {access_token}", "Content-Type": "application/json"},
+        json=body,
+        timeout=25.0,
+    )
+    if resp.status_code != 200:
+        raise RuntimeError(f"YouTube metadata update failed ({resp.status_code}): {resp.text[:300]}")
+    sn = (resp.json().get("snippet") or {})
+    return {
+        "video_id": video_id.strip(),
+        "title": sn.get("title") or clean_title,
+        "tags": sn.get("tags") or clean_tags,
+        "category_id": sn.get("categoryId") or category_id,
+    }
 
 
 def run_interactive_youtube_oauth(client_id: str, client_secret: str, *, open_browser: bool = True) -> dict[str, str]:

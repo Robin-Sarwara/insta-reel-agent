@@ -197,10 +197,10 @@ def test_resumable_upload_and_autonomous_publish_flow(tmp_path: Path, monkeypatc
     )
     monkeypatch.setattr(ytd, "send_telegram_message", lambda s, m: tg_msgs.append(m) or True)
 
-    dry = run_youtube_drive_publish(settings, db, dry_run=True)
+    dry = run_youtube_drive_publish(settings, db, dry_run=True, enable_seo_optimization=False)
     assert dry["status"] == "DRY_RUN" and dry["is_short"] is True and dry["category_id"] == "2"
 
-    pub = run_youtube_drive_publish(settings, db, notify_telegram=True)
+    pub = run_youtube_drive_publish(settings, db, notify_telegram=True, enable_seo_optimization=False)
     assert pub["status"] == "PUBLISHED"
     assert pub["youtube_video_id"] == "YT_VID_999"
     assert "DRIVE_VID_77" in db.get_edited_drive_folder_ids()
@@ -282,3 +282,80 @@ def test_real_stories_markdown_and_version_idempotency(tmp_path: Path, monkeypat
     assert ok2 is True and pick_again is None
     _, ok3, next_story = choose_next_daily_youtube_video(settings, db)
     assert ok3 is True and next_story is not None and next_story.date_folder_name == "2026-12-27_Virat-Kohli"
+
+
+def test_youtube_seo_related_tag_mining_and_spam_filtering(monkeypatch) -> None:
+    import insta_agent.youtube_seo as yseo
+
+    settings = Settings(
+        youtube_client_id="cid",
+        youtube_client_secret="csec",
+        youtube_refresh_token="rtok",
+        gemini_api_key="",
+    )
+
+    def _fake_related(s, query, max_results=10, region_code="IN"):
+        assert "jonathan" in query.lower() and "scout" in query.lower()
+        return {
+            "query": query,
+            "sample_count": 10,
+            "top_tags": [
+                ("scout", 6),
+                ("jonathan gaming", 5),
+                ("bgmi", 5),
+                ("gaming", 4),
+                ("clutchgod", 3),
+                ("kaashvi", 2),
+                ("scoutop", 2),
+            ],
+            "top_hashtags": [
+                ("jonathan", 9),
+                ("scout", 7),
+                ("bgmi", 7),
+                ("viral", 6),
+                ("mizo", 4),
+                ("gaming", 3),
+            ],
+            "top_titles": ["Jonathan & Scout BGMI"],
+        }
+
+    monkeypatch.setattr(yseo, "fetch_related_youtube_video_tags", _fake_related)
+
+    out = yseo.optimize_youtube_seo_metadata(
+        settings,
+        title="Saalo Tak Baat Nahi Hui, Phir Bhai Aaya! #Shorts",
+        description="Real story of Jonathan and Scout.\n\n#RealStories",
+        tags=["jonathan scout friendship", "gaming real story", "bgmi"],
+        folder_name="2026-12-26_Jonathan-Scout-Friendship",
+        is_short=True,
+        use_gemini=False,
+    )
+    assert len(out["title"]) <= 100
+    low_title = out["title"].lower()
+    assert "#jonathan" in low_title and "#scout" in low_title and "#bgmi" in low_title and "#shorts" in low_title
+    # Spam / unrelated creators MUST be filtered out of both title & tags
+    joined_tags = " | ".join(out["tags"]).lower()
+    assert "clutchgod" not in joined_tags
+    assert "kaashvi" not in joined_tags
+    assert "mizo" not in joined_tags
+    assert "jonathan" in out["tags"] and "scout" in out["tags"] and "bgmi" in out["tags"] and "gaming" in out["tags"]
+    assert out["related_videos_analyzed"] == 10
+    assert "#jonathan" in out["description"].lower() and "#shorts" in out["description"].lower()
+
+    # Graceful fallback when YouTube search returns empty
+    monkeypatch.setattr(
+        yseo,
+        "fetch_related_youtube_video_tags",
+        lambda *a, **kw: {"query": "", "sample_count": 0, "top_tags": [], "top_hashtags": [], "top_titles": []},
+    )
+    fb = yseo.optimize_youtube_seo_metadata(
+        settings,
+        title="King Kohli Story",
+        description="Virat Kohli cricket biography.",
+        tags=["virat kohli", "cricket"],
+        folder_name="2026-12-27_Virat-Kohli",
+        is_short=True,
+        use_gemini=False,
+    )
+    assert "#virat" in fb["title"].lower() and "#kohli" in fb["title"].lower() and "#shorts" in fb["title"].lower()
+    assert "cricket" in fb["tags"]
