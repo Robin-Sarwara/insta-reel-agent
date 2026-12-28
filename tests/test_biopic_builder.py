@@ -157,3 +157,59 @@ def test_build_biopic_ass_and_synthetic_render(tmp_path: Path) -> None:
     assert pr["has_video"] and pr["has_audio"]
     assert pr["width"] == 640 and pr["height"] == 360
     assert 2.5 <= pr["duration_sec"] <= 3.5
+
+
+def test_parse_documentary_3digit_window_and_inline_upload_details() -> None:
+    doc_guide = """The Mystery of Roopkund — Complete Integration & Sync Guide
+Master Export Settings: 1920×1080 (16:9), 30.0 fps, H.264 MP4
+Apply a standardized 0.4s (12 frame) centered cross-dissolve transition
+
+Chapter 01: The Mystery Awakens (16,500 ft Skeleton Lake)
+Window: 00:01.5 – 02:08.4 | Metrics: 13 beats
+
+Beat
+\tTimestamp
+\tDuration
+\tMedia Asset Filename
+\tMotion Cue
+\tStoryline & Context Note
+\t001
+\t00:01.5 - 00:11.3
+\t9.8s
+\t09_A01_Aerial_Glacial_Bowl_Twilight.jpg
+\tzoom_in
+\tOpening aerial view
+\t109
+\t17:26.7 - 17:35.1
+\t8.4s
+\t100_A92_Final_Wide_Roopkund_Twilight.jpg
+\tzoom_out
+\tFinal twilight fade
+"""
+    spec = parse_integration_guide(doc_guide)
+    assert (spec.width, spec.height, spec.fps, spec.transition_sec) == (1920, 1080, 30.0, 0.4)
+    assert len(spec.chapters) == 1
+    assert spec.chapters[0].start_sec == 1.5 and spec.chapters[0].end_sec == 128.4
+    assert len(spec.beats) == 2
+    assert spec.beats[0].number == 1 and spec.beats[0].motion == "zoom_in"
+    assert spec.beats[1].number == 109 and spec.beats[1].motion == "zoom_out"
+
+    doc_upload = """Roopkund Documentary — YouTube Upload Details (Hindi, 17:38)
+1. Recommended Video Titles (High-CTR Options)
+* Primary (Recommended): Roopkund Lake Mystery | Full Hindi Documentary
+2. YouTube Description
+Himalayan mystery documentary.
+3. YouTube Tags (Comma-Separated, Copy-Paste Ready)
+Roopkund mystery, skeleton lake india, Uttarakhand mysteries
+4. Pinned Comment (Engagement Hook)
+कौन सा सच ज़्यादा चौंकाने वाला लगा?
+5. Thumbnail & Production Specs
+Upload Metadata
+\tCategory: Education / Documentary | Language: Hindi (India) | Made for Kids: No
+"""
+    meta = parse_biopic_upload_details(doc_upload, person_name="The Mystery of Roopkund")
+    assert meta.title == "Roopkund Lake Mystery | Full Hindi Documentary"
+    assert "Himalayan mystery" in meta.description
+    assert meta.tags == ["Roopkund mystery", "skeleton lake india", "Uttarakhand mysteries"]
+    assert "चौंकाने वाला" in meta.pinned_comment
+    assert meta.category_id == "27" and meta.made_for_kids is False

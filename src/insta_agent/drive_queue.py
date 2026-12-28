@@ -1580,15 +1580,16 @@ class BiopicProjectJob:
     srt_file_id: str = ""
     srt_file_name: str = ""
     images: tuple[DriveItem, ...] = ()
+    category_folder: str = "biopics"
 
 
 def list_youtube_biopic_projects(
     settings: Settings,
     *,
     biopics_parent_name: str = "youtube content",
-    biopics_folder_name: str = "biopics",
+    biopics_folder_name: str = "",
 ) -> list[BiopicProjectJob]:
-    """Scan `AI Reel Agent Content/youtube content/biopics/<Person>/` for complete biopic kits."""
+    """Scan `AI Reel Agent Content/youtube content/{biopics,documentry}/<Project>/` for long-form kits."""
     root_items = list_drive_children(settings, settings.drive_root_folder_id)
     yt_content = next(
         (it for it in root_items if it.is_folder and it.name.strip().lower() == biopics_parent_name.lower()),
@@ -1597,95 +1598,98 @@ def list_youtube_biopic_projects(
     if yt_content is None:
         return []
     yc_kids = list_drive_children(settings, yt_content.id)
-    bp_dir = next(
-        (it for it in yc_kids if it.is_folder and it.name.strip().lower() == biopics_folder_name.lower()),
-        None,
+    allowed_cats = (
+        {biopics_folder_name.strip().lower()}
+        if biopics_folder_name.strip()
+        else {"biopics", "biopic", "documentry", "documentary", "documentaries"}
     )
-    if bp_dir is None:
+    category_dirs = [it for it in yc_kids if it.is_folder and it.name.strip().lower() in allowed_cats]
+    if not category_dirs:
         return []
 
-    person_folders = sorted(
-        [
-            it
-            for it in list_drive_children(settings, bp_dir.id)
-            if it.is_folder and not any(k in it.name.lower() for k in ARCHIVE_FOLDER_KEYWORDS)
-        ],
-        key=lambda x: _natural_sort_key(x.name),
-    )
-
     projects: list[BiopicProjectJob] = []
-    for pf in person_folders:
-        children = list_drive_children(settings, pf.id)
-        guide_item = next(
-            (
-                c
-                for c in children
-                if not c.is_folder
-                and any(k in c.name.lower() for k in ("integr", "sync guide", "sync_guide", "guide"))
-            ),
-            None,
+    for cat_dir in sorted(category_dirs, key=lambda x: _natural_sort_key(x.name)):
+        person_folders = sorted(
+            [
+                it
+                for it in list_drive_children(settings, cat_dir.id)
+                if it.is_folder and not any(k in it.name.lower() for k in ARCHIVE_FOLDER_KEYWORDS)
+            ],
+            key=lambda x: _natural_sort_key(x.name),
         )
-        upload_item = next(
-            (
-                c
-                for c in children
-                if not c.is_folder
-                and any(k in c.name.lower() for k in ("youtube upload", "upload detail", "upload info", "youtube_info", "metadata"))
-            ),
-            None,
-        )
-        # Fallback if `gdrive readonly ls` truncated a Google Doc name mid-word
-        if guide_item is None:
+        for pf in person_folders:
+            children = list_drive_children(settings, pf.id)
             guide_item = next(
                 (
                     c
                     for c in children
-                    if not c.is_folder and _is_google_doc_mime(c.mime_type) and (upload_item is None or c.id != upload_item.id)
+                    if not c.is_folder
+                    and any(k in c.name.lower() for k in ("integr", "sync guide", "sync_guide", "guide"))
                 ),
                 None,
             )
-        thumb_item = _pick_yt_thumbnail_file([c for c in children if not c.is_folder and _is_yt_thumb(c)])
-
-        audio_dir = next((c for c in children if c.is_folder and c.name.strip().lower() == "audio"), None)
-        images_dir = next((c for c in children if c.is_folder and c.name.strip().lower() == "images"), None)
-
-        audio_item: DriveItem | None = None
-        srt_item: DriveItem | None = None
-        audio_pool = list_drive_children(settings, audio_dir.id) if audio_dir else [c for c in children if not c.is_folder]
-        for a in audio_pool:
-            low = a.name.lower()
-            if audio_item is None and (low.endswith((".mp3", ".wav", ".m4a", ".aac")) or a.mime_type.startswith("audio/")):
-                audio_item = a
-            elif srt_item is None and low.endswith(".srt"):
-                srt_item = a
-
-        img_pool = list_drive_children(settings, images_dir.id) if images_dir else []
-        imgs = tuple(
-            sorted(
-                [c for c in img_pool if not c.is_folder and _is_yt_thumb(c)],
-                key=lambda x: _natural_sort_key(x.name),
+            upload_item = next(
+                (
+                    c
+                    for c in children
+                    if not c.is_folder
+                    and any(k in c.name.lower() for k in ("youtube upload", "upload detail", "upload info", "youtube_info", "metadata"))
+                ),
+                None,
             )
-        )
+            # Fallback if `gdrive readonly ls` truncated a Google Doc name mid-word
+            if guide_item is None:
+                guide_item = next(
+                    (
+                        c
+                        for c in children
+                        if not c.is_folder and _is_google_doc_mime(c.mime_type) and (upload_item is None or c.id != upload_item.id)
+                    ),
+                    None,
+                )
+            thumb_item = _pick_yt_thumbnail_file([c for c in children if not c.is_folder and _is_yt_thumb(c)])
 
-        projects.append(
-            BiopicProjectJob(
-                person_name=pf.name.strip(),
-                folder_id=pf.id,
-                guide_file_id=guide_item.id if guide_item else "",
-                guide_file_name=guide_item.name if guide_item else "",
-                guide_mime_type=guide_item.mime_type if guide_item else "",
-                upload_doc_id=upload_item.id if upload_item else "",
-                upload_doc_name=upload_item.name if upload_item else "",
-                upload_doc_mime_type=upload_item.mime_type if upload_item else "",
-                thumbnail_file_id=thumb_item.id if thumb_item else "",
-                thumbnail_file_name=thumb_item.name if thumb_item else "",
-                audio_file_id=audio_item.id if audio_item else "",
-                audio_file_name=audio_item.name if audio_item else "",
-                srt_file_id=srt_item.id if srt_item else "",
-                srt_file_name=srt_item.name if srt_item else "",
-                images=imgs,
+            audio_dir = next((c for c in children if c.is_folder and c.name.strip().lower() == "audio"), None)
+            images_dir = next((c for c in children if c.is_folder and c.name.strip().lower() == "images"), None)
+
+            audio_item: DriveItem | None = None
+            srt_item: DriveItem | None = None
+            audio_pool = list_drive_children(settings, audio_dir.id) if audio_dir else [c for c in children if not c.is_folder]
+            for a in audio_pool:
+                low = a.name.lower()
+                if audio_item is None and (low.endswith((".mp3", ".wav", ".m4a", ".aac")) or a.mime_type.startswith("audio/")):
+                    audio_item = a
+                elif srt_item is None and low.endswith(".srt"):
+                    srt_item = a
+
+            img_pool = list_drive_children(settings, images_dir.id) if images_dir else []
+            imgs = tuple(
+                sorted(
+                    [c for c in img_pool if not c.is_folder and _is_yt_thumb(c)],
+                    key=lambda x: _natural_sort_key(x.name),
+                )
             )
-        )
+
+            projects.append(
+                BiopicProjectJob(
+                    person_name=pf.name.strip(),
+                    folder_id=pf.id,
+                    guide_file_id=guide_item.id if guide_item else "",
+                    guide_file_name=guide_item.name if guide_item else "",
+                    guide_mime_type=guide_item.mime_type if guide_item else "",
+                    upload_doc_id=upload_item.id if upload_item else "",
+                    upload_doc_name=upload_item.name if upload_item else "",
+                    upload_doc_mime_type=upload_item.mime_type if upload_item else "",
+                    thumbnail_file_id=thumb_item.id if thumb_item else "",
+                    thumbnail_file_name=thumb_item.name if thumb_item else "",
+                    audio_file_id=audio_item.id if audio_item else "",
+                    audio_file_name=audio_item.name if audio_item else "",
+                    srt_file_id=srt_item.id if srt_item else "",
+                    srt_file_name=srt_item.name if srt_item else "",
+                    images=imgs,
+                    category_folder=cat_dir.name.strip(),
+                )
+            )
     return projects
 
 

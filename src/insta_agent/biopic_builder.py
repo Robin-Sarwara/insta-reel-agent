@@ -105,7 +105,7 @@ def parse_timecode_sec(raw: str) -> float:
 
 
 def _normalize_motion(raw: str) -> str:
-    low = re.sub(r"\s+", " ", (raw or "").strip().lower())
+    low = re.sub(r"[_\s]+", " ", (raw or "").strip().lower())
     if "zoom out" in low:
         return "zoom_out"
     if "pan left" in low:
@@ -118,7 +118,7 @@ def _normalize_motion(raw: str) -> str:
 
 
 def parse_integration_guide(text: str) -> BiopicTimelineSpec:
-    """Parse a Google Doc / Markdown Biopic Integration & Sync Guide into a typed timeline spec."""
+    """Parse a Google Doc / Markdown Biopic or Documentary Integration & Sync Guide into a typed timeline spec."""
     norm = (text or "").lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
 
     # Timeline settings with sensible cinematic defaults
@@ -131,18 +131,18 @@ def parse_integration_guide(text: str) -> BiopicTimelineSpec:
     if fps_m:
         fps = float(fps_m.group(1))
     trans_sec = 0.4
-    tr_m = re.search(r"(\d+(?:\.\d+)?)\s*s\s*Cross\s*Dissolve", norm, re.IGNORECASE)
+    tr_m = re.search(r"(\d+(?:\.\d+)?)\s*s[^.\n]{0,24}cross[\s\-]*dissolve", norm, re.IGNORECASE)
     if tr_m:
         trans_sec = float(tr_m.group(1))
 
-    # Chapters (Google Docs table exports often indent subsequent chapters with a leading tab)
+    # Chapters (supports both `Timecode Range:` and `Window:` layouts)
     chapters: list[BiopicChapter] = []
     ch_matches = list(re.finditer(r"(?m)^[ \t]*Chapter\s+(\d+)\s*:\s*(.+?)\s*$", norm))
     for idx, cm in enumerate(ch_matches):
         end_pos = ch_matches[idx + 1].start() if idx + 1 < len(ch_matches) else len(norm)
         block = norm[cm.end() : end_pos]
         tc_m = re.search(
-            r"Timecode\s*Range\s*:\s*(\d{1,2}:\d{2}(?:\.\d+)?)\s*[–\-—]\s*(\d{1,2}:\d{2}(?:\.\d+)?)",
+            r"(?:Timecode\s*Range|Window)\s*:\s*(\d{1,2}:\d{2}(?:\.\d+)?)\s*[–\-—]\s*(\d{1,2}:\d{2}(?:\.\d+)?)",
             block,
             re.IGNORECASE,
         )
@@ -161,11 +161,11 @@ def parse_integration_guide(text: str) -> BiopicTimelineSpec:
             )
         )
 
-    # Beat rows (handles Google Docs tab-separated-newline table exports cleanly!)
+    # Beat rows (supports 2- or 3-digit beat numbers AND spaced/underscore motion cues)
     beat_re = re.compile(
-        r"(?ms)^[ \t]*(\d{2})[ \t]*\n?[ \t]*(\d{1,2}:\d{2}(?:\.\d+)?)\s*[–\-—]\s*(\d{1,2}:\d{2}(?:\.\d+)?)"
+        r"(?ms)^[ \t]*(\d{2,3})[ \t]*\n?[ \t]*(\d{1,2}:\d{2}(?:\.\d+)?)\s*[–\-—]\s*(\d{1,2}:\d{2}(?:\.\d+)?)"
         r"[ \t]*\n?[ \t]*(\d+(?:\.\d+)?)\s*s?[ \t]*\n?[ \t]*([A-Za-z0-9_.\-]+\.(?:jpg|jpeg|png|webp))"
-        r"[ \t]*\n?[ \t]*(Zoom\s+In|Zoom\s+Out|Pan\s+Left|Pan\s+Right|Static|Hold)"
+        r"[ \t]*\n?[ \t]*(Zoom[\s_]+In|Zoom[\s_]+Out|Pan[\s_]+Left|Pan[\s_]+Right|Static|Hold)"
         r"[ \t]*\n?[ \t]*([^\n]+)",
         re.IGNORECASE,
     )
@@ -208,7 +208,7 @@ def parse_integration_guide(text: str) -> BiopicTimelineSpec:
 
 
 def parse_biopic_upload_details(text: str, *, person_name: str = "") -> BiopicUploadMeta:
-    """Parse a Google Doc `YouTube Upload Details` file cleanly."""
+    """Parse a Google Doc `YouTube Upload Details` file (biopics & documentaries)."""
     clean = (text or "").lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
     # Strip Google Docs smart-code-block marker glyphs
     clean = clean.replace("\uec03", "").replace("\uec02", "")
@@ -220,31 +220,36 @@ def parse_biopic_upload_details(text: str, *, person_name: str = "") -> BiopicUp
     if t_m:
         title = t_m.group(1).strip()
     if not title:
-        title = f"{person_name} Complete Biopic in Hindi".strip() if person_name else "Complete Biopic in Hindi"
+        title = f"{person_name} Complete Documentary in Hindi".strip() if person_name else "Complete Documentary in Hindi"
 
     desc = ""
-    d_m = re.search(r"(?ms)^2\.\s*Video\s+Description\s*\n(.*?)(?=^3\.\s*Video\s+Tags|\Z)", clean, re.IGNORECASE)
+    d_m = re.search(r"(?ms)^2\.\s*[^\n]*Description[^\n]*\n(.*?)(?=^3\.\s*[^\n]*Tags|\Z)", clean, re.IGNORECASE)
     if d_m:
         desc = d_m.group(1).strip()
 
     tags: list[str] = []
-    tg_m = re.search(r"(?ms)^3\.\s*Video\s+Tags\s*\n(.*?)(?=^4\.\s*Pinned\s+Comment|\Z)", clean, re.IGNORECASE)
+    tg_m = re.search(r"(?ms)^3\.\s*[^\n]*Tags[^\n]*\n(.*?)(?=^4\.\s*[^\n]*Pinned\s+Comment|\Z)", clean, re.IGNORECASE)
     if tg_m:
         raw_tags = re.sub(r"\s+", " ", tg_m.group(1)).strip()
         tags = sanitize_youtube_tags([p.strip() for p in raw_tags.split(",") if p.strip()])
 
     pinned = ""
-    pc_m = re.search(r"(?ms)^4\.\s*Pinned\s+Comment\s*\n(.*?)(?=^5\.\s*Upload\s+Settings|\Z)", clean, re.IGNORECASE)
+    pc_m = re.search(r"(?ms)^4\.\s*[^\n]*Pinned\s+Comment[^\n]*\n(.*?)(?=^5\.\s*|\Z)", clean, re.IGNORECASE)
     if pc_m:
         pinned = pc_m.group(1).strip()
 
-    cat_id = "27"  # Education default for documentary biopics
-    c_m = re.search(r"(?im)^Category\s*\n\s*([^\n]+)", clean)
+    cat_id = "27"  # Education default for documentaries & biopics
+    c_m = re.search(r"(?im)^Category\s*:\s*([^|\n]+)", clean)
+    if not c_m:
+        c_m = re.search(r"(?im)^Category\s*\n\s*([^\n]+)", clean)
     if c_m:
-        cat_id = _resolve_category_id(c_m.group(1).split("(")[0].strip(), "27")
+        cat_raw = c_m.group(1).split("(")[0].split("/")[0].strip()
+        cat_id = _resolve_category_id(cat_raw, "27")
 
     made_for_kids = False
-    k_m = re.search(r"(?im)^Made\s+for\s+Kids\s*\n\s*([^\n]+)", clean)
+    k_m = re.search(r"(?im)Made\s+for\s+Kids\s*:\s*([^|\n]+)", clean)
+    if not k_m:
+        k_m = re.search(r"(?im)^Made\s+for\s+Kids\s*\n\s*([^\n]+)", clean)
     if k_m and k_m.group(1).strip().lower().startswith("yes"):
         made_for_kids = True
 
@@ -435,12 +440,12 @@ def _ken_burns_frame(src_bgr: np.ndarray, width: int, height: int, motion: str, 
 
 
 def _build_scrim_slices(width: int, height: int) -> tuple[int, np.ndarray, int, np.ndarray]:
-    """Return `(top_end, top_mul, bot_start, bot_mul)` so scrim is applied only to edge bands (5x faster)."""
+    """Return integer uint16 fixed-point multipliers (scale 256) for fast zero-float scrim bands."""
     t_end = max(1, int(height * 0.11))
-    top_mul = (1.0 - np.linspace(0.26, 0.0, t_end, dtype=np.float32))[:, None, None]
+    top_q = np.round((1.0 - np.linspace(0.26, 0.0, t_end, dtype=np.float32)) * 256.0).astype(np.uint16)[:, None, None]
     b_start = min(height - 1, int(height * 0.76))
-    bot_mul = (1.0 - np.linspace(0.0, 0.38, height - b_start, dtype=np.float32))[:, None, None]
-    return t_end, top_mul, b_start, bot_mul
+    bot_q = np.round((1.0 - np.linspace(0.0, 0.38, height - b_start, dtype=np.float32)) * 256.0).astype(np.uint16)[:, None, None]
+    return t_end, top_q, b_start, bot_q
 
 
 def render_biopic_video(
@@ -510,10 +515,10 @@ def render_biopic_video(
         "-c:v", "libx264",
         "-profile:v", "high",
         "-level", "4.2",
-        "-preset", "veryfast",
+        "-preset", "superfast",
         "-crf", "19",
-        "-maxrate", "12M",
-        "-bufsize", "24M",
+        "-maxrate", "16M",
+        "-bufsize", "32M",
         "-pix_fmt", "yuv420p",
         "-c:a", "aac",
         "-ar", "48000",
@@ -582,9 +587,16 @@ def render_biopic_video(
                         p_frame = _ken_burns_frame(_get_img(beat_paths[beat_idx - 1]), w, h, pb.motion, p_prog)
                         frame = cv2.addWeighted(p_frame, 1.0 - alpha, frame, alpha, 0.0)
 
-                # Fast band-only top/bottom readability scrim (no full-frame float32 allocation!)
-                frame[:t_end] = np.clip(frame[:t_end].astype(np.float32) * top_mul, 0, 255).astype(np.uint8)
-                frame[b_start:] = np.clip(frame[b_start:].astype(np.float32) * bot_mul, 0, 255).astype(np.uint8)
+                # Fast integer fixed-point band scrim (zero float32 allocation!)
+                frame[:t_end] = ((frame[:t_end].astype(np.uint16) * top_mul) >> 8).astype(np.uint8)
+                frame[b_start:] = ((frame[b_start:].astype(np.uint16) * bot_mul) >> 8).astype(np.uint8)
+                # Subtle cinema fade-in (0.8s) and fade-out (1.2s)
+                if t < 0.8:
+                    fade_q = int(max(0.0, min(1.0, t / 0.8)) * 256.0)
+                    frame = ((frame.astype(np.uint16) * fade_q) >> 8).astype(np.uint8)
+                elif total_dur - t < 1.2:
+                    fade_q = int(max(0.0, min(1.0, (total_dur - t) / 1.2)) * 256.0)
+                    frame = ((frame.astype(np.uint16) * fade_q) >> 8).astype(np.uint8)
                 proc.stdin.write(frame.tobytes())
 
                 pct = int(((f_idx + 1) * 100) / total_frames)
@@ -684,14 +696,17 @@ def run_biopic_pipeline(
             return {"status": "ALREADY_PUBLISHED"}
 
     slug = _slugify(job.person_name)
-    work_dir = settings.output_dir / "biopics" / slug
+    is_doc = "doc" in (job.category_folder or "").lower()
+    work_dir = settings.output_dir / ("documentaries" if is_doc else "biopics") / slug
     assets = download_biopic_project_assets(settings, job, work_dir / "assets")
     spec = parse_integration_guide(str(assets["guide_text"]))
     if not spec.beats:
         return {"status": "PARSE_FAILED", "error": f"No beats parsed from {job.guide_file_name}"}
 
     meta = parse_biopic_upload_details(str(assets["upload_text"]), person_name=job.person_name)
-    out_mp4 = work_dir / f"{job.person_name.replace(' ', '_')}_Biopic_Hindi_Final.mp4"
+    suffix = "Documentary_Hindi_Final.mp4" if is_doc else "Biopic_Hindi_Final.mp4"
+    safe_stem = re.sub(r"[^A-Za-z0-9]+", "_", job.person_name).strip("_") or "video"
+    out_mp4 = work_dir / f"{safe_stem}_{suffix}"
     render_info = render_biopic_video(
         settings,
         spec,
@@ -739,8 +754,8 @@ def run_biopic_pipeline(
     )
     db.record_drive_edit(
         folder_id=job.folder_id,
-        folder_name=f"biopics/{job.person_name}",
-        category_name="youtube_biopic",
+        folder_name=f"{job.category_folder}/{job.person_name}",
+        category_name="youtube_documentary" if is_doc else "youtube_biopic",
         edit_style=f"youtube_long:{up.privacy_status}",
         destination="youtube",
         music_title=up.video_id,
