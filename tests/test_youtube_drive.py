@@ -359,3 +359,21 @@ def test_youtube_seo_related_tag_mining_and_spam_filtering(monkeypatch) -> None:
     )
     assert "#virat" in fb["title"].lower() and "#kohli" in fb["title"].lower() and "#shorts" in fb["title"].lower()
     assert "cricket" in fb["tags"]
+
+
+def test_sanitize_youtube_tags_strict_quote_budget_and_chars() -> None:
+    dirty = [
+        '<script>bad</script>',
+        'alakh #physicswallah #ashortaday 🔥',
+        'multi word "quoted" tag, with; punct',
+        'a',
+    ] + [f"multi word keyword {i:02d}" for i in range(40)]
+    out = sanitize_youtube_tags(dirty)
+    assert out
+    assert len(out) <= 30
+    yt_cost = sum(len(t) + (2 if " " in t else 0) for t in out) + max(0, len(out) - 1)
+    assert yt_cost <= 450
+    for t in out:
+        assert not any(ch in t for ch in '<>"#,;\n\r\t')
+        assert all(ord(ch) <= 0xFFFF for ch in t)
+        assert 2 <= len(t) <= 60

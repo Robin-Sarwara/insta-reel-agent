@@ -103,25 +103,50 @@ def detect_is_youtube_short(video_path: Path) -> tuple[bool, int, int, float]:
     return is_short, w, h, dur
 
 
-def sanitize_youtube_tags(tags: Sequence[str], *, max_total_chars: int = 480) -> list[str]:
-    """Clean, deduplicate, and enforce YouTube's ~500-char total tag limit."""
+def sanitize_youtube_tags(
+    tags: Sequence[str],
+    *,
+    max_total_chars: int = 450,
+    max_tags: int = 30,
+) -> list[str]:
+    """Clean, deduplicate, and enforce YouTube's 500-char tag budget (counting multi-word quote overhead)."""
+    import re
+
     out: list[str] = []
     seen: set[str] = set()
     total = 0
     for raw in tags:
-        t = str(raw or "").strip().lstrip("#").strip()
-        if not t or len(t) > 100:
+        txt = str(raw or "")
+        # Strip non-BMP symbols/emojis and forbidden/problematic punctuation
+        txt = "".join(ch for ch in txt if ord(ch) <= 0xFFFF and (ord(ch) >= 32 or ch == " "))
+        txt = re.sub(r'[<>"#,;\r\n\t]+', " ", txt)
+        txt = re.sub(r"\s+", " ", txt).strip()
+        if len(txt) < 2 or len(txt) > 60:
             continue
-        low = t.lower()
+        low = txt.lower()
         if low in seen:
             continue
-        cost = len(t) + (1 if out else 0)
-        if total + cost > max_total_chars:
-            break
+        # YouTube quotes multi-word tags internally (`"foo bar"` -> +2 chars) and joins with commas (+1 char)
+        cost = len(txt) + (2 if " " in txt else 0) + (1 if out else 0)
+        if total + cost > max_total_chars or len(out) >= max_tags:
+            continue
         seen.add(low)
-        out.append(t)
+        out.append(txt)
         total += cost
     return out
+
+
+def _ultra_clean_fallback_tags(tags: Sequence[str], *, max_tags: int = 12, max_total_chars: int = 260) -> list[str]:
+    """Strict ASCII-alphanumeric fallback tag list used if YouTube ever rejects tags with `invalidTags`."""
+    import re
+
+    cleaned: list[str] = []
+    for raw in tags:
+        ascii_only = re.sub(r"[^A-Za-z0-9 ]+", " ", str(raw or ""))
+        ascii_only = re.sub(r"\s+", " ", ascii_only).strip()
+        if len(ascii_only) >= 2:
+            cleaned.append(ascii_only)
+    return sanitize_youtube_tags(cleaned, max_total_chars=max_total_chars, max_tags=max_tags)
 
 
 def prepare_thumbnail_under_2mb(thumb_path: Path, work_dir: Path) -> Path:
@@ -211,17 +236,32 @@ def upload_youtube_video(
     }
 
     with httpx.Client(timeout=180.0) as client:
+        init_headers = {
+            "Authorization": f"Bearer {access_token}",
+            "Content-Type": "application/json; charset=UTF-8",
+            "X-Upload-Content-Length": str(file_size),
+            "X-Upload-Content-Type": mime_type,
+        }
         init_resp = client.post(
             UPLOAD_INIT_URL,
             params={"uploadType": "resumable", "part": "snippet,status"},
-            headers={
-                "Authorization": f"Bearer {access_token}",
-                "Content-Type": "application/json; charset=UTF-8",
-                "X-Upload-Content-Length": str(file_size),
-                "X-Upload-Content-Type": mime_type,
-            },
+            headers=init_headers,
             json=body,
         )
+        if init_resp.status_code == 400 and "invalidTags" in init_resp.text:
+            safe_tags = _ultra_clean_fallback_tags(clean_tags, max_tags=12, max_total_chars=260)
+            logger.warning(
+                "YouTube returned invalidTags for %d tags; retrying upload init with %d ultra-clean fallback tags.",
+                len(clean_tags),
+                len(safe_tags),
+            )
+            body["snippet"]["tags"] = safe_tags
+            init_resp = client.post(
+                UPLOAD_INIT_URL,
+                params={"uploadType": "resumable", "part": "snippet,status"},
+                headers=init_headers,
+                json=body,
+            )
         if init_resp.status_code not in (200, 201):
             raise RuntimeError(f"YouTube resumable upload init failed ({init_resp.status_code}): {init_resp.text[:300]}")
         upload_url = init_resp.headers.get("Location") or ""
