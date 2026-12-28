@@ -131,12 +131,17 @@ def parse_integration_guide(text: str) -> BiopicTimelineSpec:
     if fps_m:
         fps = float(fps_m.group(1))
     trans_sec = 0.4
-    tr_m = re.search(r"(\d+(?:\.\d+)?)\s*s[^.\n]{0,24}cross[\s\-]*dissolve", norm, re.IGNORECASE)
+    tr_m = re.search(
+        r"(\d+(?:\.\d+)?)\s*s(?:\s*[–\-—]\s*\d+(?:\.\d+)?\s*s)?[^.\n]{0,24}cross[\s\-]*dissolve",
+        norm,
+        re.IGNORECASE,
+    )
     if tr_m:
         trans_sec = float(tr_m.group(1))
 
-    # Chapters (supports both `Timecode Range:` and `Window:` layouts)
+    # Chapters (supports multi-line `Timecode Range:`/`Window:` AND inline bullet `* Chapter 01 (00:00.0 – 01:31.4): Title`)
     chapters: list[BiopicChapter] = []
+    seen_ch: set[int] = set()
     ch_matches = list(re.finditer(r"(?m)^[ \t]*Chapter\s+(\d+)\s*:\s*(.+?)\s*$", norm))
     for idx, cm in enumerate(ch_matches):
         end_pos = ch_matches[idx + 1].start() if idx + 1 < len(ch_matches) else len(norm)
@@ -150,9 +155,11 @@ def parse_integration_guide(text: str) -> BiopicTimelineSpec:
             continue
         ov_m = re.search(r"Top-Left\s*Overlay\s*:\s*(.+?)\s*$", block, re.IGNORECASE | re.MULTILINE)
         badge_m = re.search(r"Key\s*Stat\s*Badge\s*:\s*(.+?)\s*$", block, re.IGNORECASE | re.MULTILINE)
+        ch_num = int(cm.group(1))
+        seen_ch.add(ch_num)
         chapters.append(
             BiopicChapter(
-                number=int(cm.group(1)),
+                number=ch_num,
                 title=cm.group(2).strip(),
                 start_sec=parse_timecode_sec(tc_m.group(1)),
                 end_sec=parse_timecode_sec(tc_m.group(2)),
@@ -160,13 +167,45 @@ def parse_integration_guide(text: str) -> BiopicTimelineSpec:
                 key_stat_badge=badge_m.group(1).strip() if badge_m else "",
             )
         )
+    inline_ch_re = re.compile(
+        r"(?m)^[ \t]*(?:[*•\-][ \t]+)?Chapter[ \t]+(\d+)[ \t]*\([ \t]*"
+        r"(\d{1,2}:\d{2}(?:\.\d+)?)[ \t]*[–\-—][ \t]*(\d{1,2}:\d{2}(?:\.\d+)?)[ \t]*\)"
+        r"[ \t]*:[ \t]*(.+?)[ \t]*$"
+    )
+    for cm in inline_ch_re.finditer(norm):
+        ch_num = int(cm.group(1))
+        if ch_num in seen_ch:
+            continue
+        seen_ch.add(ch_num)
+        title_txt = cm.group(4).strip()
+        chapters.append(
+            BiopicChapter(
+                number=ch_num,
+                title=title_txt,
+                start_sec=parse_timecode_sec(cm.group(2)),
+                end_sec=parse_timecode_sec(cm.group(3)),
+                top_left_overlay=title_txt,
+                key_stat_badge="",
+            )
+        )
+    chapters.sort(key=lambda c: (c.start_sec, c.number))
 
-    # Beat rows (supports 2- or 3-digit beat numbers AND spaced/underscore motion cues)
+    # Beat rows (supports 6-column `Beat|TC|Dur|File|Motion|Cue` AND 8-column `Beat|CH|TC|Dur|File|Type|Cue|Motion`)
     beat_re = re.compile(
         r"(?ms)^[ \t]*(\d{2,3})[ \t]*\n?[ \t]*(\d{1,2}:\d{2}(?:\.\d+)?)\s*[–\-—]\s*(\d{1,2}:\d{2}(?:\.\d+)?)"
         r"[ \t]*\n?[ \t]*(\d+(?:\.\d+)?)\s*s?[ \t]*\n?[ \t]*([A-Za-z0-9_.\-]+\.(?:jpg|jpeg|png|webp))"
         r"[ \t]*\n?[ \t]*(Zoom[\s_]+In|Zoom[\s_]+Out|Pan[\s_]+Left|Pan[\s_]+Right|Static|Hold)"
         r"[ \t]*\n?[ \t]*([^\n]+)",
+        re.IGNORECASE,
+    )
+    beat_8col_re = re.compile(
+        r"(?ms)^[ \t]*(\d{2,3})[ \t]*\n[ \t]*(?:CH[ \t]*\d+[ \t]*\n)?"
+        r"[ \t]*(\d{1,2}:\d{2}(?:\.\d+)?)\s*[–\-—]\s*(\d{1,2}:\d{2}(?:\.\d+)?)"
+        r"[ \t]*\n[ \t]*(\d+(?:\.\d+)?)\s*s?"
+        r"[ \t]*\n[ \t]*([A-Za-z0-9_.\-]+\.(?:jpg|jpeg|png|webp))"
+        r"[ \t]*\n[ \t]*(?:(?:Real|AI|Photo|Scene|Web|Stock)[^\n]*\n)?"
+        r"[ \t]*([^\n]+)"
+        r"[ \t]*\n[ \t]*((?:Zoom[\s_]+In|Zoom[\s_]+Out|Pan[\s_]+Left|Pan[\s_]+Right|Static|Hold)[^\n]*)",
         re.IGNORECASE,
     )
     beats: list[BiopicBeat] = []
@@ -196,6 +235,32 @@ def parse_integration_guide(text: str) -> BiopicTimelineSpec:
                 title_card=tc_card,
             )
         )
+    if not beats:
+        for bm in beat_8col_re.finditer(norm):
+            num = int(bm.group(1))
+            if num in seen_nums:
+                continue
+            seen_nums.add(num)
+            start_s = parse_timecode_sec(bm.group(2))
+            end_s = parse_timecode_sec(bm.group(3))
+            dur_s = max(0.5, float(bm.group(4)) if bm.group(4) else (end_s - start_s))
+            cue = bm.group(6).strip()
+            tc_card = ""
+            card_m = re.search(r"Title\s*Card\s*:\s*([^)\]]+)", cue, re.IGNORECASE)
+            if card_m:
+                tc_card = card_m.group(1).strip()
+            beats.append(
+                BiopicBeat(
+                    number=num,
+                    start_sec=start_s,
+                    end_sec=end_s,
+                    duration_sec=dur_s,
+                    filename=bm.group(5).strip(),
+                    motion=_normalize_motion(bm.group(7)),
+                    cue=cue,
+                    title_card=tc_card,
+                )
+            )
     beats.sort(key=lambda b: (b.start_sec, b.number))
     return BiopicTimelineSpec(
         width=w,
@@ -223,25 +288,40 @@ def parse_biopic_upload_details(text: str, *, person_name: str = "") -> BiopicUp
         title = f"{person_name} Complete Documentary in Hindi".strip() if person_name else "Complete Documentary in Hindi"
 
     desc = ""
-    d_m = re.search(r"(?ms)^2\.\s*[^\n]*Description[^\n]*\n(.*?)(?=^3\.\s*[^\n]*Tags|\Z)", clean, re.IGNORECASE)
+    d_m = re.search(
+        r"(?ms)^[ \t]*(?:2\.\s*[^\n]*Description|(?:Ready-to-Paste\s+)?(?:YouTube\s+|Video\s+)?Description)[^\n]*\n(.*?)"
+        r"(?=^[ \t]*(?:3\.\s*[^\n]*Tags|(?:YouTube\s+|Video\s+)?Tags\b)|\Z)",
+        clean,
+        re.IGNORECASE,
+    )
     if d_m:
         desc = d_m.group(1).strip()
 
     tags: list[str] = []
-    tg_m = re.search(r"(?ms)^3\.\s*[^\n]*Tags[^\n]*\n(.*?)(?=^4\.\s*[^\n]*Pinned\s+Comment|\Z)", clean, re.IGNORECASE)
+    tg_m = re.search(
+        r"(?ms)^[ \t]*(?:3\.\s*[^\n]*Tags|(?:YouTube\s+|Video\s+)?Tags(?:\s*\([^)]*\))?)[^\n]*\n(.*?)"
+        r"(?=^[ \t]*(?:4\.\s*[^\n]*Pinned\s+Comment|Pinned\s+Comment\b)|\Z)",
+        clean,
+        re.IGNORECASE,
+    )
     if tg_m:
         raw_tags = re.sub(r"\s+", " ", tg_m.group(1)).strip()
         tags = sanitize_youtube_tags([p.strip() for p in raw_tags.split(",") if p.strip()])
 
     pinned = ""
-    pc_m = re.search(r"(?ms)^4\.\s*[^\n]*Pinned\s+Comment[^\n]*\n(.*?)(?=^5\.\s*|\Z)", clean, re.IGNORECASE)
+    pc_m = re.search(
+        r"(?ms)^[ \t]*(?:4\.\s*[^\n]*Pinned\s+Comment|Pinned\s+Comment)[^\n]*\n(.*?)"
+        r"(?=^[ \t]*(?:5\.\s*|Upload\s+Settings\b)|\Z)",
+        clean,
+        re.IGNORECASE,
+    )
     if pc_m:
-        pinned = pc_m.group(1).strip()
+        pinned = pc_m.group(1).strip().strip('"').strip()
 
     cat_id = "27"  # Education default for documentaries & biopics
-    c_m = re.search(r"(?im)^Category\s*:\s*([^|\n]+)", clean)
+    c_m = re.search(r"(?im)^[ \t]*Category\s*:\s*([^|\n]+)", clean)
     if not c_m:
-        c_m = re.search(r"(?im)^Category\s*\n\s*([^\n]+)", clean)
+        c_m = re.search(r"(?im)^[ \t]*Category\s*\n[ \t]*([^\n]+)", clean)
     if c_m:
         cat_raw = c_m.group(1).split("(")[0].split("/")[0].strip()
         cat_id = _resolve_category_id(cat_raw, "27")
@@ -249,7 +329,7 @@ def parse_biopic_upload_details(text: str, *, person_name: str = "") -> BiopicUp
     made_for_kids = False
     k_m = re.search(r"(?im)Made\s+for\s+Kids\s*:\s*([^|\n]+)", clean)
     if not k_m:
-        k_m = re.search(r"(?im)^Made\s+for\s+Kids\s*\n\s*([^\n]+)", clean)
+        k_m = re.search(r"(?im)^[ \t]*(?:Made\s+for\s+Kids|Audience\s+Designation)\s*(?::|\n)[ \t]*([^\n]+)", clean)
     if k_m and k_m.group(1).strip().lower().startswith("yes"):
         made_for_kids = True
 
@@ -697,7 +777,20 @@ def run_biopic_pipeline(
         if job is None:
             return {"status": "BIOPIC_NOT_FOUND", "requested": person_name, "available": [p.person_name for p in projects]}
     else:
-        job = next((p for p in projects if force or p.folder_id not in done_ids), None)
+        ready_projects = []
+        for p in projects:
+            if p.guide_file_id and p.audio_file_id and p.images:
+                ready_projects.append(p)
+            else:
+                logger.warning(
+                    "Skipping incomplete %s kit '%s' (guide=%s audio=%s images=%d)",
+                    p.category_folder,
+                    p.person_name,
+                    bool(p.guide_file_id),
+                    bool(p.audio_file_id),
+                    len(p.images),
+                )
+        job = next((p for p in ready_projects if force or p.folder_id not in done_ids), None)
         if job is None:
             return {"status": "ALREADY_PUBLISHED"}
 

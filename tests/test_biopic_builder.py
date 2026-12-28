@@ -240,3 +240,116 @@ def test_run_biopic_pipeline_category_isolation(tmp_path: Path, monkeypatch) -> 
     db.record_drive_edit(folder_id="DOC1", folder_name="documentry/Roopkund", category_name="youtube_documentary", edit_style="youtube_long:public")
     r3 = bb.run_biopic_pipeline(settings, db, category="documentary")
     assert r3["status"] == "ALREADY_PUBLISHED"
+
+
+def test_parse_scoutop_8col_guide_and_unnumbered_upload_details() -> None:
+    scout_guide = """ScoutOP (Tanmay Singh) Hindi Biopic — Complete Integration & Sync Guide
+* Total Runtime: 14:50.1 (890.07 seconds) | 10 Chapters | 104 Storyline-Synced Visual Beats
+|---|(Full HD 16:9), 30 fps (or 25 fps), H.264 MP4
+   * Apply subtle Ken Burns motion and a 0.4s–0.6s Cross Dissolve transition between beats.
+3. Chapter Breakdown (10 Chapters — YouTube Timestamps)
+   * Chapter 01 (00:00.0 – 01:31.4): Hook — Bigg Boss 20, ₹30 Lakh/Month Reveal
+   * Chapter 02 (01:31.4 – 03:03.9): Valsad Childhood & Football Dreams
+4. Complete 104-Beat Master Sync Table
+
+Beat
+\tChapter
+\tTimestamp
+\tDuration
+\tImage Filename
+\tType
+\tVisual / Narration Cue
+\tKen Burns Motion
+\t001
+\tCH 01
+\t00:00.0–00:10.2
+\t10.2s
+\t01_W1_ScoutOP_BiggBoss20_Real.jpg
+\tReal
+\tIntro hook: ScoutOP on Bigg Boss 20
+\tZoom In (100%→108%)
+\t002
+\tCH 01
+\t00:10.2–00:20.3
+\t10.2s
+\t26_A20_BiggBoss_Spotlight_Entrance.jpg
+\tAI
+\tGrand spotlight entrance onto reality stage
+\tZoom Out / Pan (108%→100%)
+"""
+    spec = parse_integration_guide(scout_guide)
+    assert spec.transition_sec == 0.4
+    assert spec.fps == 30.0
+    assert len(spec.chapters) == 2
+    assert spec.chapters[0].start_sec == 0.0 and spec.chapters[0].end_sec == 91.4
+    assert "Bigg Boss 20" in spec.chapters[0].title
+    assert len(spec.beats) == 2
+    assert spec.beats[0].filename == "01_W1_ScoutOP_BiggBoss20_Real.jpg"
+    assert spec.beats[0].motion == "zoom_in"
+    assert "Intro hook" in spec.beats[0].cue
+    assert spec.beats[1].filename == "26_A20_BiggBoss_Spotlight_Entrance.jpg"
+    assert spec.beats[1].motion == "zoom_out"
+
+    scout_upload = """ScoutOP (Tanmay Singh) Biopic — YouTube Upload Details
+Recommended Video Titles (Select One)
+* Primary (Highest CTR): Football Injury से ₹30 Lakh/Month तक | ScoutOP (Tanmay Singh) Complete Biopic in Hindi
+Ready-to-Paste YouTube Description
+Valsad की गलियों से Gaming Icon बनने की दास्तान!
+Video Chapters
+00:00 Intro
+#ScoutOP #TanmaySingh
+YouTube Tags (Comma-Separated)
+scoutop biography in hindi, scoutop biopic, tanmay singh life story
+Pinned Comment Idea
+"सबसे ज़्यादा किस मोमेंट ने inspire किया?"
+Upload Settings Checklist
+Setting Parameter
+\tConfiguration Value
+\tStatus / Notes
+\tCategory
+\tGaming (or Entertainment / Education)
+\tPrimary: Gaming
+\tAudience Designation
+\tNo, it's not made for kids
+\tStandard COPPA setting
+"""
+    meta = parse_biopic_upload_details(scout_upload, person_name="ScoutOP")
+    assert "ScoutOP" in meta.title
+    assert "Video Chapters" in meta.description and "#ScoutOP" in meta.description
+    assert meta.tags == ["scoutop biography in hindi", "scoutop biopic", "tanmay singh life story"]
+    assert meta.pinned_comment == "सबसे ज़्यादा किस मोमेंट ने inspire किया?"
+    assert meta.category_id == "20"
+    assert meta.made_for_kids is False
+
+
+def test_run_biopic_pipeline_skips_incomplete_kits(tmp_path: Path, monkeypatch) -> None:
+    import insta_agent.biopic_builder as bb
+    from insta_agent.db import Database
+    from insta_agent.drive_queue import BiopicProjectJob, DriveItem
+
+    fake_projects = [
+        BiopicProjectJob(person_name="Pokhran-II Operation Shakti 1998", folder_id="WIP", category_folder="documentry", guide_file_id="g1"),
+        BiopicProjectJob(
+            person_name="The Mystery of Roopkund",
+            folder_id="READY",
+            category_folder="documentry",
+            guide_file_id="g2",
+            audio_file_id="a2",
+            images=(DriveItem(id="i1", name="01.jpg", is_folder=False),),
+        ),
+    ]
+    picked: list[str] = []
+
+    def _fake_download(s, job, dest):
+        picked.append(job.person_name)
+        return {"guide_text": "", "upload_text": "", "images_dir": tmp_path, "audio_path": None, "srt_path": None, "thumbnail_path": None}
+
+    monkeypatch.setattr(bb, "is_drive_available", lambda s: (True, ""))
+    monkeypatch.setattr(bb, "list_youtube_biopic_projects", lambda s: fake_projects)
+    monkeypatch.setattr(bb, "download_biopic_project_assets", _fake_download)
+
+    db = Database(tmp_path / "yt.db")
+    settings = Settings(output_dir=tmp_path / "out")
+    res = bb.run_biopic_pipeline(settings, db, category="documentary")
+    assert picked == ["The Mystery of Roopkund"]
+    assert res["status"] == "PARSE_FAILED"  # stopped after picking READY kit, not WIP
