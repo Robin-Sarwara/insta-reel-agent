@@ -670,19 +670,25 @@ def run_biopic_pipeline(
     db: Database,
     *,
     person_name: str = "",
+    category: str = "",
     publish: bool = False,
     privacy_override: str = "",
     force: bool = False,
     notify_telegram: bool = True,
 ) -> dict[str, Any]:
-    """Fetch a biopic kit from Drive, assemble the full 1080p documentary, and optionally publish to YouTube."""
+    """Fetch a biopic or documentary kit from Drive, assemble 1080p video, and optionally publish to YouTube."""
     ok_drive, drive_err = is_drive_available(settings)
     if not ok_drive:
         return {"status": "DRIVE_UNAVAILABLE", "error": drive_err}
 
     projects = list_youtube_biopic_projects(settings)
+    cat_filter = (category or "").strip().lower()
+    if cat_filter in {"biopic", "biopics"}:
+        projects = [p for p in projects if "doc" not in (p.category_folder or "").lower()]
+    elif cat_filter in {"doc", "docs", "documentry", "documentary", "documentaries"}:
+        projects = [p for p in projects if "doc" in (p.category_folder or "").lower()]
     if not projects:
-        return {"status": "NO_BIOPICS_FOUND"}
+        return {"status": "NO_BIOPICS_FOUND", "category": cat_filter}
 
     done_ids = set(db.get_edited_drive_folder_ids())
     target_name = (person_name or "").strip().lower()

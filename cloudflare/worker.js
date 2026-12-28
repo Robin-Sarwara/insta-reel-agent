@@ -12,13 +12,21 @@
  *     - 08:17 UTC -> 13:47 IST (Bikes #1)
  *     - 12:47 UTC -> 18:17 IST (Cars #2)
  *     - 16:17 UTC -> 21:47 IST (Bikes #2)
- *   Untold Real YouTube (`youtube_upload.yml`, 4x daily: 2 Shorts + 2 Long-Form Biopics):
+ *   Untold Real YouTube (`youtube_upload.yml`, 4x daily within free 10k API quota):
  *     - 05:37 UTC -> 11:07 IST (Short #1 — Real Stories)
  *     - 09:07 UTC -> 14:37 IST (Biopic #1 — 1080p Long-Form)
- *     - 13:17 UTC -> 18:47 IST (Short #2 — Real Stories)
+ *     - 13:17 UTC -> 18:47 IST (Alternates starting 2026-12-29: Documentary on doc days, Short #2 on non-doc days!)
  *     - 15:47 UTC -> 21:17 IST (Biopic #2 — 1080p Long-Form)
- * Also listens on POST /telegram-webhook for owner commands (`create reel`, `reel`, `/reel`, `/dryrun`, `youtube`, `biopic`).
+ * Also listens on POST /telegram-webhook for owner commands (`create reel`, `reel`, `/reel`, `/dryrun`, `youtube`, `biopic`, `documentary`).
  */
+
+function isAlternatingDay(utcDateStr, startDateStr) {
+  const cur = Date.parse(`${utcDateStr}T00:00:00Z`);
+  const start = Date.parse(`${startDateStr}T00:00:00Z`);
+  if (Number.isNaN(cur) || Number.isNaN(start) || cur < start) return false;
+  const diffDays = Math.round((cur - start) / 86400000);
+  return diffDays % 2 === 0;
+}
 
 const UTC_SCHEDULE_TABLE = [
   // RealSarcastic (hindiquotes) — 4 Reels/day + Sun Insights
@@ -32,10 +40,11 @@ const UTC_SCHEDULE_TABLE = [
   { hour: 8, minute: 17, day: null, workflow: "machines_reels.yml", label: "13:47 IST Apex Editss Bikes #1", inputs: { category: "Bikes" } },
   { hour: 12, minute: 47, day: null, workflow: "machines_reels.yml", label: "18:17 IST Apex Editss Cars #2", inputs: { category: "Cars" } },
   { hour: 16, minute: 17, day: null, workflow: "machines_reels.yml", label: "21:47 IST Apex Editss Bikes #2", inputs: { category: "Bikes" } },
-  // Untold Real (YouTube) — 4 Videos/day (2 Shorts + 2 Long-Form Biopics)
+  // Untold Real (YouTube) — 4 Videos/day (Documentary replaces Short #2 every 2nd day starting 2026-12-29)
   { hour: 5, minute: 37, day: null, workflow: "youtube_upload.yml", label: "11:07 IST Untold Real Short #1", inputs: { mode: "short" } },
   { hour: 9, minute: 7, day: null, skipDate: "2026-12-28", workflow: "youtube_upload.yml", label: "14:37 IST Untold Real Biopic #1", inputs: { mode: "biopic" } },
-  { hour: 13, minute: 17, day: null, workflow: "youtube_upload.yml", label: "18:47 IST Untold Real Short #2", inputs: { mode: "short" } },
+  { hour: 13, minute: 17, day: null, docDayStart: "2026-12-29", onlyOnDocDay: true, workflow: "youtube_upload.yml", label: "18:47 IST Untold Real Documentary (alt days)", inputs: { mode: "documentary" } },
+  { hour: 13, minute: 17, day: null, docDayStart: "2026-12-29", onlyOnDocDay: false, workflow: "youtube_upload.yml", label: "18:47 IST Untold Real Short #2 (non-doc days)", inputs: { mode: "short" } },
   { hour: 15, minute: 47, day: null, workflow: "youtube_upload.yml", label: "21:17 IST Untold Real Biopic #2", inputs: { mode: "biopic" } },
 ];
 
@@ -227,6 +236,11 @@ function parseTelegramTrigger(rawText) {
   ]);
   if (uploadTriggers.has(base)) {
     return { kind: "trigger", action: "on_demand_upload", account };
+  }
+
+  const ytDocTriggers = new Set(["/documentary", "documentary", "/doc", "doc", "upload documentary", "youtube documentary", "yt doc"]);
+  if (ytDocTriggers.has(base)) {
+    return { kind: "youtube_documentary" };
   }
 
   const ytBiopicTriggers = new Set(["/biopic", "biopic", "upload biopic", "youtube biopic", "yt biopic"]);
@@ -556,6 +570,16 @@ export default {
         return Response.json({ ok: true });
       }
 
+      if (parsed.kind === "youtube_documentary") {
+        await dispatchNamedWorkflow(env, "youtube_upload.yml", { mode: "documentary" });
+        await sendTelegramReply(
+          env,
+          chatId,
+          "🏔️ Triggered YouTube Long-Form Documentary Assembler! Checking youtube content/documentry/ in Drive, rendering 1080p, and publishing (~12–20 min)."
+        );
+        return Response.json({ ok: true });
+      }
+
       if (parsed.kind === "youtube_biopic") {
         await dispatchNamedWorkflow(env, "youtube_upload.yml", { mode: "biopic" });
         await sendTelegramReply(
@@ -591,6 +615,12 @@ export default {
       if (s.skipDate && s.skipDate === utcDate) {
         console.log(`Skipping ${s.label} on ${utcDate} (one-time skipDate guard)`);
         return false;
+      }
+      if (s.docDayStart && typeof s.onlyOnDocDay === "boolean") {
+        const isDocDay = isAlternatingDay(utcDate, s.docDayStart);
+        if (s.onlyOnDocDay !== isDocDay) {
+          return false;
+        }
       }
       return true;
     });

@@ -464,7 +464,8 @@ def _build_parser() -> argparse.ArgumentParser:
         "build-biopic",
         help="Assemble a long-form 1080p biopic from Drive `youtube content/biopics/<Person>/` (preview or publish)",
     )
-    p_bp.add_argument("--person", default="", help="Person folder name (e.g. 'Alakh Pandey'); defaults to next un-published")
+    p_bp.add_argument("--person", default="", help="Person/documentary folder name; defaults to next un-published")
+    p_bp.add_argument("--category", choices=["", "biopics", "documentary"], default="", help="Filter queue strictly to biopics or documentaries")
     p_bp.add_argument("--publish", action="store_true", help="Upload directly to YouTube after rendering (omit for local preview)")
     p_bp.add_argument("--privacy", choices=["", "public", "unlisted", "private"], default="")
     p_bp.add_argument("--force", action="store_true", help="Re-process even if already recorded in DB")
@@ -855,6 +856,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             base_settings,
             yt_db,
             person_name=str(args.person or "").strip(),
+            category=str(args.category or "").strip(),
             publish=bool(args.publish),
             privacy_override=str(args.privacy or "").strip(),
             force=bool(args.force),

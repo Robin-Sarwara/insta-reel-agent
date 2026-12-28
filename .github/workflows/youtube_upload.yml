@@ -1,22 +1,24 @@
 name: YouTube Drive Auto-Publisher
 
-# Autonomous Google Drive -> YouTube uploader (2 Shorts + 2 Long-Form Biopics per day).
-# - mode='short'  : uploads next un-uploaded vertical Short from `Real Stories/` (`youtube_info.md` + `youtube_thumbnail.jpg`).
-# - mode='biopic' : assembles & uploads next un-uploaded 1080p documentary biopic from `youtube content/biopics/<Person>/`.
+# Autonomous Google Drive -> YouTube uploader (4 videos/day within free 10,000-unit quota).
+# - mode='short'       : next un-uploaded vertical Short from `Real Stories/`
+# - mode='biopic'      : next un-uploaded 1080p biopic from `youtube content/biopics/`
+# - mode='documentary' : next un-uploaded 1080p documentary from `youtube content/documentry/`
 # Tracks uploaded Drive file IDs & folder IDs in Cloudflare R2 SQLite state (`state/agent_youtube.db`).
 on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'Upload mode: short (Real Stories) or biopic (long-form 1080p)'
+        description: 'Upload mode: short, biopic, or documentary'
         required: false
         default: 'short'
         type: choice
         options:
           - short
           - biopic
+          - documentary
       person:
-        description: 'Optional person folder override (for mode=biopic)'
+        description: 'Optional folder override (for mode=biopic or documentary)'
         required: false
         default: ''
         type: string
@@ -58,7 +60,7 @@ concurrency:
 jobs:
   youtube-upload:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 55
 
     env:
       PYTHONIOENCODING: utf-8
@@ -97,8 +99,8 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e .
 
-      - name: Install system FFmpeg with libass/HarfBuzz (biopic mode)
-        if: inputs.mode == 'biopic'
+      - name: Install system FFmpeg with libass/HarfBuzz (biopic/documentary mode)
+        if: inputs.mode == 'biopic' || inputs.mode == 'documentary'
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg
@@ -108,7 +110,7 @@ jobs:
         run: |
           python -m insta_agent sync-state --account youtube --direction pull
 
-      - name: Publish next YouTube Short or Long-Form Biopic
+      - name: Publish next YouTube Short, Biopic, or Documentary
         env:
           INPUT_MODE: ${{ inputs.mode || 'short' }}
           INPUT_PERSON: ${{ inputs.person || '' }}
@@ -119,9 +121,11 @@ jobs:
           INPUT_DRY_RUN: ${{ inputs.dry_run || 'false' }}
           INPUT_FORCE: ${{ inputs.force || 'false' }}
         run: |
-          if [ "$INPUT_MODE" = "biopic" ]; then
+          if [ "$INPUT_MODE" = "biopic" ] || [ "$INPUT_MODE" = "documentary" ]; then
             export FFMPEG_PATH=/usr/bin/ffmpeg
-            ARGS=(--publish)
+            CAT_FILTER="biopics"
+            if [ "$INPUT_MODE" = "documentary" ]; then CAT_FILTER="documentary"; fi
+            ARGS=(--category "$CAT_FILTER" --publish)
             if [ -n "$INPUT_PERSON" ]; then ARGS+=(--person "$INPUT_PERSON"); fi
             if [ -n "$INPUT_PRIVACY" ]; then ARGS+=(--privacy "$INPUT_PRIVACY"); fi
             if [ "$INPUT_FORCE" = "true" ]; then ARGS+=(--force); fi

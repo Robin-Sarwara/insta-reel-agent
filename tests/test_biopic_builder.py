@@ -213,3 +213,30 @@ Upload Metadata
     assert meta.tags == ["Roopkund mystery", "skeleton lake india", "Uttarakhand mysteries"]
     assert "चौंकाने वाला" in meta.pinned_comment
     assert meta.category_id == "27" and meta.made_for_kids is False
+
+
+def test_run_biopic_pipeline_category_isolation(tmp_path: Path, monkeypatch) -> None:
+    import insta_agent.biopic_builder as bb
+    from insta_agent.db import Database
+    from insta_agent.drive_queue import BiopicProjectJob
+
+    fake_projects = [
+        BiopicProjectJob(person_name="ScoutOP", folder_id="BP1", category_folder="biopics"),
+        BiopicProjectJob(person_name="The Mystery of Roopkund", folder_id="DOC1", category_folder="documentry"),
+    ]
+    monkeypatch.setattr(bb, "is_drive_available", lambda s: (True, ""))
+    monkeypatch.setattr(bb, "list_youtube_biopic_projects", lambda s: fake_projects)
+
+    db = Database(tmp_path / "yt.db")
+    settings = Settings(output_dir=tmp_path / "out")
+
+    # Requesting a documentary by name while filtered to biopics -> not found
+    r1 = bb.run_biopic_pipeline(settings, db, person_name="Roopkund", category="biopics")
+    assert r1["status"] == "BIOPIC_NOT_FOUND"
+    # Requesting a biopic by name while filtered to documentary -> not found
+    r2 = bb.run_biopic_pipeline(settings, db, person_name="ScoutOP", category="documentary")
+    assert r2["status"] == "BIOPIC_NOT_FOUND"
+    # Mark only DOC1 done -> documentary queue reports ALREADY_PUBLISHED while biopics still has ScoutOP
+    db.record_drive_edit(folder_id="DOC1", folder_name="documentry/Roopkund", category_name="youtube_documentary", edit_style="youtube_long:public")
+    r3 = bb.run_biopic_pipeline(settings, db, category="documentary")
+    assert r3["status"] == "ALREADY_PUBLISHED"
