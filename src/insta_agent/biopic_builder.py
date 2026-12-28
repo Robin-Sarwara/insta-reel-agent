@@ -188,9 +188,37 @@ def parse_integration_guide(text: str) -> BiopicTimelineSpec:
                 key_stat_badge="",
             )
         )
+    short_ch_re = re.compile(
+        r"(?m)^[ \t]*(?:[*•\-][ \t]+)?(?:CH|Chapter)[ \t]+(\d+)[ \t]*:[ \t]*"
+        r"(\d{1,2}:\d{2}(?:\.\d+)?)[ \t]*[–\-—][ \t]*(\d{1,2}:\d{2}(?:\.\d+)?)"
+        r"(?:[ \t]+(.+?))?[ \t]*$",
+        re.IGNORECASE,
+    )
+    for cm in short_ch_re.finditer(norm):
+        ch_num = int(cm.group(1))
+        if ch_num in seen_ch:
+            continue
+        seen_ch.add(ch_num)
+        trailing = (cm.group(4) or "").strip()
+        if not trailing or re.fullmatch(r"\(?\s*beats?\s+\d+\s*[–\-—]\s*\d+\s*\)?", trailing, re.IGNORECASE):
+            title_txt = f"Chapter {ch_num:02d}"
+            overlay_txt = ""
+        else:
+            title_txt = trailing
+            overlay_txt = trailing
+        chapters.append(
+            BiopicChapter(
+                number=ch_num,
+                title=title_txt,
+                start_sec=parse_timecode_sec(cm.group(2)),
+                end_sec=parse_timecode_sec(cm.group(3)),
+                top_left_overlay=overlay_txt,
+                key_stat_badge="",
+            )
+        )
     chapters.sort(key=lambda c: (c.start_sec, c.number))
 
-    # Beat rows (supports 6-column `Beat|TC|Dur|File|Motion|Cue` AND 8-column `Beat|CH|TC|Dur|File|Type|Cue|Motion`)
+    # Beat rows (supports 6-column `Beat|TC|Dur|File|Motion|Cue` AND multi-column 7-10 col SRT-synced tables)
     beat_re = re.compile(
         r"(?ms)^[ \t]*(\d{2,3})[ \t]*\n?[ \t]*(\d{1,2}:\d{2}(?:\.\d+)?)\s*[–\-—]\s*(\d{1,2}:\d{2}(?:\.\d+)?)"
         r"[ \t]*\n?[ \t]*(\d+(?:\.\d+)?)\s*s?[ \t]*\n?[ \t]*([A-Za-z0-9_.\-]+\.(?:jpg|jpeg|png|webp))"
@@ -198,14 +226,14 @@ def parse_integration_guide(text: str) -> BiopicTimelineSpec:
         r"[ \t]*\n?[ \t]*([^\n]+)",
         re.IGNORECASE,
     )
-    beat_8col_re = re.compile(
-        r"(?ms)^[ \t]*(\d{2,3})[ \t]*\n[ \t]*(?:CH[ \t]*\d+[ \t]*\n)?"
-        r"[ \t]*(\d{1,2}:\d{2}(?:\.\d+)?)\s*[–\-—]\s*(\d{1,2}:\d{2}(?:\.\d+)?)"
-        r"[ \t]*\n[ \t]*(\d+(?:\.\d+)?)\s*s?"
-        r"[ \t]*\n[ \t]*([A-Za-z0-9_.\-]+\.(?:jpg|jpeg|png|webp))"
-        r"[ \t]*\n[ \t]*(?:(?:Real|AI|Photo|Scene|Web|Stock)[^\n]*\n)?"
-        r"[ \t]*([^\n]+)"
-        r"[ \t]*\n[ \t]*((?:Zoom[\s_]+In|Zoom[\s_]+Out|Pan[\s_]+Left|Pan[\s_]+Right|Static|Hold)[^\n]*)",
+    motion_head = r"(?:Zoom[\s_]+In|Zoom[\s_]+Out|Pan[\s_]+Left|Pan[\s_]+Right|Static|Hold)"
+    beat_multicolumn_re = re.compile(
+        rf"(?m)^[ \t]*(\d{{2,3}})[ \t]*\n[ \t]*(?:CH[ \t]*\d+[ \t]*\n)?"
+        rf"[ \t]*(\d{{1,2}}:\d{{2}}(?:\.\d+)?)\s*[–\-—]\s*(\d{{1,2}}:\d{{2}}(?:\.\d+)?)"
+        rf"[ \t]*\n[ \t]*(\d+(?:\.\d+)?)\s*s?"
+        rf"[ \t]*\n[ \t]*([A-Za-z0-9_.\-]+\.(?:jpg|jpeg|png|webp))"
+        rf"((?:[ \t]*\n[ \t]*(?!{motion_head}\b)[^\n]+){{1,4}})"
+        rf"[ \t]*\n[ \t]*({motion_head}[^\n]*)",
         re.IGNORECASE,
     )
     beats: list[BiopicBeat] = []
@@ -236,7 +264,7 @@ def parse_integration_guide(text: str) -> BiopicTimelineSpec:
             )
         )
     if not beats:
-        for bm in beat_8col_re.finditer(norm):
+        for bm in beat_multicolumn_re.finditer(norm):
             num = int(bm.group(1))
             if num in seen_nums:
                 continue
@@ -244,11 +272,14 @@ def parse_integration_guide(text: str) -> BiopicTimelineSpec:
             start_s = parse_timecode_sec(bm.group(2))
             end_s = parse_timecode_sec(bm.group(3))
             dur_s = max(0.5, float(bm.group(4)) if bm.group(4) else (end_s - start_s))
-            cue = bm.group(6).strip()
+            mid_lines = [ln.strip() for ln in bm.group(6).splitlines() if ln.strip()]
+            cue = mid_lines[-1] if mid_lines else ""
             tc_card = ""
-            card_m = re.search(r"Title\s*Card\s*:\s*([^)\]]+)", cue, re.IGNORECASE)
-            if card_m:
-                tc_card = card_m.group(1).strip()
+            for ml in mid_lines:
+                card_m = re.search(r"Title\s*Card\s*:\s*([^)\]]+)", ml, re.IGNORECASE)
+                if card_m:
+                    tc_card = card_m.group(1).strip()
+                    break
             beats.append(
                 BiopicBeat(
                     number=num,

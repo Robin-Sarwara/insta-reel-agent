@@ -353,3 +353,55 @@ def test_run_biopic_pipeline_skips_incomplete_kits(tmp_path: Path, monkeypatch) 
     res = bb.run_biopic_pipeline(settings, db, category="documentary")
     assert picked == ["The Mystery of Roopkund"]
     assert res["status"] == "PARSE_FAILED"  # stopped after picking READY kit, not WIP
+
+
+def test_parse_scoutop_9col_srt_synced_guide_and_short_ch_lines() -> None:
+    synced_guide = """ScoutOP (Tanmay Singh) Hindi Biopic — Complete Integration & Sync Guide
+* Master Export Settings: 1920×1080 (16:9), 30 fps, H.264 MP4
+* Apply a 0.4s–0.6s Cross Dissolve transition between beats.
+3. Chapter Breakdown (10 Chapters — YouTube Timestamps)
+   * CH 01: 00:00.0–01:32.0 (Beats 001–009)
+   * CH 02: 01:32.0–03:04.5 (Beats 010–019)
+4. Complete 101-Beat SRT-Synced Master Sync Table
+
+Beat
+\tChapter
+\tTimestamp
+\tDuration
+\tImage Filename
+\tType
+\tExact Spoken Hindi Cue (SRT)
+\tVisual / Narration Cue
+\tKen Burns Motion
+\t001
+\tCH 01
+\t00:00.0–00:10.9
+\t10.9s
+\t01_W1_ScoutOP_BiggBoss20_Real.jpg
+\tReal
+\tछह सितंबर दो हजार छब्बीस।
+\t6 Sept 2026: Bigg Boss 20 grand premiere stage
+\tZoom In (100%→108%)
+\t002
+\tCH 01
+\t00:10.9–00:23.1
+\t12.2s
+\t26_A20_BiggBoss_Spotlight_Entrance.jpg
+\tAI
+\tसामने खड़े थे बॉलीवुड के सुपरस्टार सलमान खान
+\tFacing Salman Khan — 30-year-old non-TV outsider
+\tZoom Out / Pan (108%→100%)
+"""
+    spec = parse_integration_guide(synced_guide)
+    assert spec.fps == 30.0 and spec.transition_sec == 0.4
+    assert len(spec.chapters) == 2
+    assert spec.chapters[0].start_sec == 0.0 and spec.chapters[0].end_sec == 92.0
+    assert spec.chapters[0].title == "Chapter 01"
+    assert spec.chapters[0].top_left_overlay == ""  # Never burn "(Beats 001–009)" onto video!
+    assert len(spec.beats) == 2
+    assert spec.beats[0].duration_sec == 10.9
+    assert spec.beats[0].cue == "6 Sept 2026: Bigg Boss 20 grand premiere stage"
+    assert spec.beats[0].motion == "zoom_in"
+    assert spec.beats[1].duration_sec == 12.2
+    assert spec.beats[1].cue == "Facing Salman Khan — 30-year-old non-TV outsider"
+    assert spec.beats[1].motion == "zoom_out"
