@@ -56,6 +56,25 @@ def test_parse_comic_story_script_and_caption_both_real_docs() -> None:
     assert p2.hashtags == ["HindiHorrorStory", "HorrorReels", "ScaryTwist", "BhootiyaKahani", "IndianHorror"]
 
 
+def test_parse_comic_story_strips_pinned_comment_upload_info_and_qc() -> None:
+    doc = (
+        "Raat Ka Station — Day 3 Horror Story\n"
+        "Instagram Caption (Copy-Paste Ready)\n"
+        "Aakhiri train ke baad platform 4 par koi nahi tha... par awaaz aayi! #HindiHorror #KathaNoir #GhostStory #ScaryReels #PlotTwist\n"
+        "Pinned comment (app): Kya aap akeli train mein baithoge?\n"
+        "**Pinned comment:** Backup note\n"
+        "Upload info: Post at 9 PM\n"
+        "## QC\n"
+        "- [ ] Audio checked\n"
+    )
+    parsed = parse_comic_story_script_and_caption(doc)
+    assert parsed is not None
+    assert "platform 4 par koi nahi tha" in parsed.caption_body
+    for bad in ("pinned comment", "upload info", "qc", "- [ ]"):
+        assert bad not in parsed.caption_body.lower()
+    assert parsed.hashtags == ["HindiHorror", "KathaNoir", "GhostStory", "ScaryReels", "PlotTwist"]
+
+
 def test_choose_next_daily_comic_story_reel_idempotent(tmp_path: Path) -> None:
     db = Database(tmp_path / "stories.db")
     settings = get_settings()

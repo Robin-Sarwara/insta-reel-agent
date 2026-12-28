@@ -13,6 +13,7 @@ from insta_agent.realsarcastic_drive import (
     apply_background_music_to_reel,
     parse_captions_and_tags,
     run_realsarcastic_drive_publish,
+    strip_editorial_metadata,
 )
 from insta_agent.upload_reel import _probe_video_streams
 
@@ -42,6 +43,53 @@ REAL_2026_12_26_CAPTIONS = (
 )
 
 
+REAL_2026_12_28_CAPTIONS = (
+    "\ufeffHindi Quote Reels — 2026-12-28 (@realsarcastic3151)\r\n"
+    "UPDATED 27 Dec 2026: All reels motion format. Old static reel-1/2/3.mp4 must be RE-RENDERED per reel-*.md / reel-*.json specs in this folder before posting. "
+    "Silent files, Godss adds trending Punjabi lyrical song in app. Post evening 7-9 PM, stagger 2-3 hours. Roman Hindi captions, 5 niche hashtags, easy comment question in every reel.\r\n\r\n\r\n"
+    "Reel 1 (reel-1.mp4 — UPDATED, RE-RENDER REQUIRED)\r\n"
+    'Quote: Dimaag ki baatein subtitles mein dikhne lagi toh... 💀 / Aadhe rishtedaar aur office wale aaj hi block kar denge / Pehle kaun block karega — rishtedaar ya office? Ek shabd 👇\r\n'
+    'Motion: Thought-bubble subtitles auto-typing, mute icon cracks, "blocked you" stamps pop. 6.5s loop, one line at a time, clean white, no text box.\r\n'
+    "Caption: Achha hua dimaag mein mute button hai 😭 Pehle kaun block karega — rishtedaar ya office? Ek shabd likho 👇 Us dost ko bhejo jiske dimaag mein unfiltered subtitles chalte hain #realsarcastic #hindireels #desisarcasm #dimaagkisoch #rishtedaar\r\n"
+    "Pinned comment (app): Mere case mein pehle rishtedaar block karenge 💀 Tumhare case mein kaun? 👇\r\n\r\n\r\n"
+    "Reel 2 (reel-2.mp4 — UPDATED, RE-RENDER REQUIRED)\r\n"
+    "Quote: Paisa sab kuch nahi hota — ek baar de kar toh dekho 😏 / Baaki main khud check kar lunga, sach hai ya jhooth / Kitne mein check karoge? Amount likho 👇\r\n"
+    'Motion: Gyaan chat bubble, reply "toh bhej do phir", UPI screen empty amount, ₹0 wallet. 6.5s loop, one line at a time, clean white, no text box.\r\n'
+    "Caption: Bina try kiye judge karna galat hai 😏 Kitne mein check karoge paisa sab kuch hai ya nahi? Amount likho 👇 Us dost ko bhejo jo hamesha ye gyaan deta hai #realsarcastic #hindireels #desisarcasm #paisagyaan #middleclass\r\n"
+    "Pinned comment (app): Main ₹500 mein check kar lunga 😏 Tum kitne mein? Amount likho 👇\r\n\r\n\r\n"
+    "Reel 3 (reel-3.mp4 — UPDATED, RE-RENDER REQUIRED)\r\n"
+    "Quote: Aaj kal kya chal raha hai? Bas saans 😭 / Woh bhi majboori mein, bina kisi plan ke / Tumhara life update ek shabd mein? 👇\r\n"
+    'Motion: Chat typing dots, reply "bas saans...", ECG line dips, calendar flips to 2027, kambal thumbs-up. 6.5s loop, one line at a time, clean white, no text box.\r\n'
+    "Caption: Isse honest life update nahi milega 😭 Tumhara life update ek shabd mein kya hai? Comment karo 👇 Us dost ko bhejo jo har week yahi poochta hai #realsarcastic #hindireels #desisarcasm #lifeupdate #thakgayahoon\r\n"
+    "Pinned comment (app): Mera ek shabd: thakaan 😭 Tumhara kya hai? 👇\r\n\r\n\r\n"
+    "Reel 4 — 4 Days Left (New Year 2027 Countdown)\r\n"
+    'Setup: "2027 aane mein sirf 4 din bache hain…"\r\n'
+    'Punchline: "Aur mera \'kal se sudhar jaunga\' wala plan ab 2028 pe shift ho chuka hai."\r\n'
+    "Background: Animated moody rain-window night desk with floating amber bokeh motes and slow Ken Burns zoom (1.00 -> 1.07), chill lo-fi audio (after_hours_glide.mp4). File: reel-4.mp4 (1080x1920, 30fps, 10s).\r\n"
+    "Caption & Tags (copy-paste, 5 niche-targeted hashtags):\r\n"
+    "2027 aane mein sirf 4 din bache hain aur naya saal shuru hone se pehle hi mere resolutions 2028 pe shift ho gaye 😭 Tag that friend jo har December yahi bolta hai! #NewYear2027 #4DaysLeft #NewYearResolution #ProcrastinationHumor #DesiRelatable"
+)
+
+REAL_2026_12_28_REEL2_MD = (
+    "# 2026-12-28_reel-2 — sarcastic / paisa gyaan (UPDATED 27 Dec 2026, motion format)\n\n"
+    "- **Channel:** RealSarcastic (@realsarcastic3151)\n"
+    "- **Date:** 2026-12-28 · **Posting suggestion:** Evening 7-9 PM IST, stagger same-day reels 2-3 hours apart\n\n"
+    "## Hook (first frame, biggest text)\n"
+    "> Paisa sab kuch nahi hota — ek baar de kar toh dekho 😏\n\n"
+    "## Music\n"
+    "- **SILENT file.** No baked music.\n\n"
+    "## Video\n"
+    "- 6.5s loop · 9:16 · 1080x1920 · 30fps\n\n"
+    "## Caption (short, Roman Hindi)\n"
+    "Bina try kiye judge karna galat hai 😏 Kitne mein check karoge paisa sab kuch hai ya nahi? Amount likho 👇 Us dost ko bhejo jo hamesha ye gyaan deta hai\n"
+    "#realsarcastic #hindireels #desisarcasm #paisagyaan #middleclass\n\n"
+    "**Pinned comment (Godss posts in app):** Main ₹500 mein check kar lunga 😏 Tum kitne mein? Amount likho 👇\n\n"
+    "## QC\n"
+    "- [ ] Motion enacts joke, no static photo/Ken Burns\n"
+    "- [ ] Preview shown to Godss; explicit go-ahead before upload\n"
+)
+
+
 def test_parse_captions_and_tags_all_four_reels() -> None:
     expected = {
         "reel-1.mp4": ("Bye2026", "NewYearVibes", "season finale"),
@@ -59,6 +107,85 @@ def test_parse_captions_and_tags_all_four_reels() -> None:
         assert parsed.hashtags[0] == first_tag
         assert parsed.hashtags[-1] == last_tag
         assert parsed.quote != ""
+
+
+def test_parse_2026_12_28_captions_strips_pinned_comment_and_reel4_bleed() -> None:
+    expected = {
+        "reel-1.mp4": (
+            "Achha hua dimaag mein mute button hai",
+            ["realsarcastic", "hindireels", "desisarcasm", "dimaagkisoch", "rishtedaar"],
+        ),
+        "reel-2.mp4": (
+            "Bina try kiye judge karna galat hai",
+            ["realsarcastic", "hindireels", "desisarcasm", "paisagyaan", "middleclass"],
+        ),
+        "reel-3.mp4": (
+            "Isse honest life update nahi milega",
+            ["realsarcastic", "hindireels", "desisarcasm", "lifeupdate", "thakgayahoon"],
+        ),
+        "reel-4.mp4": (
+            "resolutions 2028 pe shift ho gaye",
+            ["NewYear2027", "4DaysLeft", "NewYearResolution", "ProcrastinationHumor", "DesiRelatable"],
+        ),
+    }
+    forbidden = (
+        "pinned comment",
+        "motion:",
+        "background:",
+        "file:",
+        "reel 4",
+        "upload info",
+        "qc",
+        "mere case mein",
+        "₹500 mein",
+        "mera ek shabd: thakaan",
+    )
+    for fname, (phrase, expected_tags) in expected.items():
+        parsed = parse_captions_and_tags(REAL_2026_12_28_CAPTIONS, fname)
+        assert parsed is not None, f"Failed to parse {fname}"
+        assert parsed.reel_name.lower() == fname
+        assert phrase in parsed.caption_body
+        assert "#" not in parsed.caption_body
+        assert parsed.hashtags == expected_tags
+        low_cap = parsed.caption_body.lower()
+        low_quote = parsed.quote.lower()
+        for bad in forbidden:
+            assert bad not in low_cap, f"Leaked {bad!r} into {fname} caption: {parsed.caption_body!r}"
+            assert bad not in low_quote, f"Leaked {bad!r} into {fname} quote: {parsed.quote!r}"
+
+    # Reel 4 quote combines Setup and Punchline cleanly
+    p4 = parse_captions_and_tags(REAL_2026_12_28_CAPTIONS, "reel-4.mp4")
+    assert p4 is not None
+    assert "2027 aane mein sirf 4 din bache hain" in p4.quote
+    assert "2028 pe shift" in p4.quote
+
+
+def test_parse_markdown_single_reel_doc_strips_pinned_comment_and_qc() -> None:
+    parsed = parse_captions_and_tags(REAL_2026_12_28_REEL2_MD, "reel-2.mp4")
+    assert parsed is not None
+    assert "Bina try kiye judge karna galat hai" in parsed.caption_body
+    assert "#" not in parsed.caption_body
+    assert parsed.hashtags == ["realsarcastic", "hindireels", "desisarcasm", "paisagyaan", "middleclass"]
+    assert "Paisa sab kuch nahi hota" in parsed.quote
+    for bad in ("pinned comment", "godss", "qc", "- [ ]", "₹500"):
+        assert bad not in parsed.caption_body.lower()
+
+
+def test_strip_editorial_metadata_blocks_all_upload_notes() -> None:
+    raw = (
+        "Clean caption line here\n"
+        "Second caption line\n"
+        "**Pinned comment (Godss posts in app):** Don't leak this\n"
+        "Upload info: Post at 8 PM IST\n"
+        "Best time: Evening\n"
+        "## QC\n"
+        "- [ ] Check motion\n"
+    )
+    cleaned = strip_editorial_metadata(raw)
+    assert cleaned == "Clean caption line here\nSecond caption line"
+
+    raw_app = "Funny line\nPinned comment (app): Extra comment\nReel 4 — 4 Days Left"
+    assert strip_editorial_metadata(raw_app) == "Funny line"
 
 
 def test_choose_next_daily_drive_reel_idempotent_slots(tmp_path: Path) -> None:

@@ -42,16 +42,24 @@ _INLINE_CAPTION_RE = re.compile(
 )
 _SECTION_STOP_RE = re.compile(
     r"(?im)^(?:"
+    r"#{1,6}\s+\S|"
+    r"[-*]\s*\[[ xX]\]|"
+    r"(?:(?:#{1,6}\s*|\*{1,2})*)(?:"
     r"full\s+(?:hindi|hinglish|english)?\s*script\b|"
     r"script\b|"
     r"narration\b|"
     r"voiceover\b|"
     r"visual\s+beats?\b|"
     r"(?:\d+\.\s*)?panel\s+\d+\b|"
-    r"hashtags?\s*:|"
-    r"tags?\s*:|"
+    r"(?:pinned|first|pin)\s+comment\b|"
+    r"upload\s+(?:info|details?|notes?)\b|"
+    r"posting\s+(?:time|suggestion|notes?)\b|"
+    r"(?:best|post)\s+time\b|"
+    r"(?:qc|quality\s+check)\s*(?:\([^)]*\))?\s*:|"
+    r"(?:music|video|audio|notes?|note)\s*(?:\([^)]*\))?\s*:|"
+    r"(?:hash)?tags?\s*:|"
     r"---+$"
-    r")"
+    r"))"
 )
 
 

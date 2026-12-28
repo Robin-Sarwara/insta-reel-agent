@@ -76,6 +76,98 @@ def _clean_doc_text(raw_text: str) -> str:
     return (raw_text or "").lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
 
 
+_MD_CHECKLIST_RE = re.compile(r"^\s*[-*]\s*\[[ xX]\]")
+_MD_DIVIDER_RE = re.compile(r"^\s*[-*_]{3,}\s*$")
+_MD_HEADING_RE = re.compile(r"^\s*#{1,6}\s+\S")
+_LINE_PREFIX_STRIP_RE = re.compile(r"^(?:\s*#{1,6}\s*|\s*>\s*|\s*[-*•]\s*|\s*[*_]{1,2})+")
+_NON_CAPTION_LINE_RE = re.compile(
+    r"(?i)^(?:"
+    r"(?:pinned|first|pin)\s+comment\b|"
+    r"upload\s+(?:info|details?|notes?)\b|"
+    r"posting\s+(?:time|suggestion|notes?)\b|"
+    r"(?:best|post)\s+time\b|"
+    r"schedule\s*(?:\([^)]*\))?\s*:|"
+    r"(?:qc|quality\s+check)\s*(?:\([^)]*\))?\s*:|"
+    r"re-?render\s+required\b|"
+    r"why\s+updated\b|"
+    r"(?:music|audio|song|sound|bgm|video|file|format|duration|background|"
+    r"motion(?:\s+background)?|quote|setup|punchline|hook|lines|script|"
+    r"narration|voiceover|channel|date|language|notes?|note)\s*(?:\([^)]*\))?\s*:|"
+    r"reel\s+\d+\b(?:\s*[\(\-–—:|]|$)"
+    r")"
+)
+_HASHTAG_LABEL_RE = re.compile(
+    r"(?i)^(?:#{1,6}\s*)?(?:\*{1,2})?(?:hash)?tags?\s*(?:\([^)]*\))?(?:\*{1,2})?\s*:\s*(.*)$"
+)
+_CAPTION_HEADER_RE = re.compile(
+    r"(?im)^(?P<hash>#{1,6}\s*)?(?:\*{1,2})?(?:instagram\s+)?caption"
+    r"(?:\s*(?:&|and)\s*(?:hash)?tags?)?(?:\s*\([^)]*\))?(?:\*{1,2})?"
+    r"(?:\s*:\s*(?P<inline>.*)|\s*$)"
+)
+_REEL_HEADER_RE = re.compile(
+    r"(?im)^(?:#{1,6}\s*)?(?:\*{1,2})?reel\s+(\d+)\b(?:\s*[\(\-–—:|](.*))?$"
+)
+_VIDEO_FILE_RE = re.compile(r"([\w.-]+\.(?:mp4|mov|m4v))", flags=re.IGNORECASE)
+_FILE_FIELD_RE = re.compile(r"(?i)\bfile\s*:\s*([\w.-]+\.(?:mp4|mov|m4v))")
+_HOOK_HEADING_RE = re.compile(r"(?im)^#{1,6}\s*hook\b[^\n]*$")
+
+
+def _is_non_caption_boundary(line: str) -> bool:
+    """Return True when `line` starts an editorial/upload metadata section."""
+    raw = line or ""
+    if _MD_CHECKLIST_RE.match(raw) or _MD_DIVIDER_RE.match(raw) or _MD_HEADING_RE.match(raw):
+        return True
+    normalized = _LINE_PREFIX_STRIP_RE.sub("", raw).strip()
+    if not normalized:
+        return False
+    return bool(_NON_CAPTION_LINE_RE.match(normalized))
+
+
+def _collect_caption_lines(raw_text: str) -> tuple[str, list[str]]:
+    """Collect clean caption prose and any trailing labeled `Hashtags:` tags, stopping at metadata."""
+    lines = _clean_doc_text(raw_text).splitlines()
+    kept: list[str] = []
+    extra_tags: list[str] = []
+    seen_tags: set[str] = set()
+
+    for idx, ln in enumerate(lines):
+        stripped = ln.strip()
+        if not stripped:
+            if kept:
+                kept.append("")
+            continue
+        # Strip a leading `Caption:` / `Caption & Tags (...):` header if present on line 0
+        if idx == 0 and not kept:
+            m_cap_lead = _CAPTION_HEADER_RE.match(stripped)
+            if m_cap_lead:
+                inline = (m_cap_lead.group("inline") or "").strip()
+                if inline and not _is_non_caption_boundary(inline):
+                    kept.append(inline)
+                continue
+        m_ht = _HASHTAG_LABEL_RE.match(stripped)
+        if m_ht:
+            for tm in re.finditer(r"#([A-Za-z0-9_]+)", m_ht.group(1)):
+                tok = tm.group(1).strip()
+                low = tok.lower()
+                if len(tok) >= 2 and low not in seen_tags:
+                    seen_tags.add(low)
+                    extra_tags.append(tok)
+            continue
+        if _is_non_caption_boundary(ln):
+            break
+        kept.append(ln.rstrip())
+
+    while kept and not kept[-1].strip():
+        kept.pop()
+    return "\n".join(kept).strip(), extra_tags
+
+
+def strip_editorial_metadata(raw_caption: str) -> str:
+    """Truncate `raw_caption` before any Pinned comment, QC, Upload info, or section metadata."""
+    body, _ = _collect_caption_lines(raw_caption)
+    return body
+
+
 def _extract_hashtags_and_clean_caption(raw_caption: str) -> tuple[str, list[str]]:
     tags: list[str] = []
     seen: set[str] = set()
@@ -106,70 +198,127 @@ def _extract_hashtags_and_clean_caption(raw_caption: str) -> tuple[str, list[str
     return body, tags
 
 
+def _extract_quote_from_section(before_cap: str) -> str:
+    """Extract only the Reel quote/setup/punchline/hook from text preceding the caption header."""
+    lines = before_cap.splitlines()
+    for idx, ln in enumerate(lines):
+        stripped = ln.strip()
+        m_q = re.match(r"(?i)^(?:\*{1,2})?quote\s*:\s*(.*)$", stripped)
+        if m_q:
+            parts = [m_q.group(1).strip()] if m_q.group(1).strip() else []
+            for cont in lines[idx + 1 :]:
+                c_strip = cont.strip()
+                if not c_strip:
+                    break
+                if _is_non_caption_boundary(cont):
+                    break
+                parts.append(c_strip)
+            return " ".join(parts).strip()
+
+    setup_txt = ""
+    punch_txt = ""
+    for ln in lines:
+        stripped = ln.strip()
+        m_setup = re.match(r"(?i)^(?:\*{1,2})?setup\s*:\s*(.+)$", stripped)
+        if m_setup and not setup_txt:
+            setup_txt = m_setup.group(1).strip()
+        m_punch = re.match(r"(?i)^(?:\*{1,2})?punchline\s*:\s*(.+)$", stripped)
+        if m_punch and not punch_txt:
+            punch_txt = m_punch.group(1).strip()
+    if setup_txt or punch_txt:
+        return " / ".join(p for p in (setup_txt, punch_txt) if p)
+
+    m_hook = _HOOK_HEADING_RE.search(before_cap)
+    if m_hook:
+        for ln in before_cap[m_hook.end() :].splitlines():
+            st = ln.strip()
+            if not st:
+                continue
+            if _MD_HEADING_RE.match(ln):
+                break
+            return re.sub(r"^>\s*", "", st).strip()
+    return ""
+
+
 def parse_captions_and_tags(raw_text: str, reel_filename: str) -> ParsedReelCopy | None:
-    """Parse `Quote`, `Caption`, and `#hashtags` for `reel_filename` from `captions_and_tags`."""
+    """Parse `Quote`, `Caption`, and `#hashtags` for `reel_filename` from `captions_and_tags` or `.md`."""
     text = _clean_doc_text(raw_text)
     if not text.strip():
-        return None
-
-    header_re = re.compile(r"(?im)^reel\s+(\d+)(?:\s*\(([^)]+)\))?\s*$")
-    matches = list(header_re.finditer(text))
-    if not matches:
         return None
 
     target_name = Path(reel_filename or "").name.strip().lower()
     m_num = re.search(r"reel[-_\s]*(\d+)", target_name, flags=re.IGNORECASE)
     target_num = int(m_num.group(1)) if m_num else None
 
+    matches = list(_REEL_HEADER_RE.finditer(text))
     chosen_section = ""
     chosen_label = reel_filename
-    for idx, m in enumerate(matches):
-        sec_num = int(m.group(1))
-        sec_file = (m.group(2) or "").strip()
-        start = m.end()
-        end = matches[idx + 1].start() if idx + 1 < len(matches) else len(text)
-        body = text[start:end].strip()
 
-        if target_name and sec_file and Path(sec_file).name.strip().lower() == target_name:
-            chosen_section = body
-            chosen_label = sec_file
-            break
-        if target_num is not None and sec_num == target_num and not chosen_section:
-            chosen_section = body
-            chosen_label = sec_file or f"reel-{sec_num}.mp4"
+    if matches:
+        for idx, m in enumerate(matches):
+            sec_num = int(m.group(1))
+            suffix = (m.group(2) or "").strip()
+            start = m.end()
+            end = matches[idx + 1].start() if idx + 1 < len(matches) else len(text)
+            body = text[start:end].strip()
+
+            m_hdr_file = _VIDEO_FILE_RE.search(suffix)
+            m_body_file = _FILE_FIELD_RE.search(body)
+            sec_file = (
+                m_hdr_file.group(1)
+                if m_hdr_file
+                else (m_body_file.group(1) if m_body_file else "")
+            )
+
+            if target_name and sec_file and Path(sec_file).name.strip().lower() == target_name:
+                chosen_section = body
+                chosen_label = sec_file
+                break
+            if target_num is not None and sec_num == target_num and not chosen_section:
+                chosen_section = body
+                chosen_label = sec_file or f"reel-{sec_num}.mp4"
+    elif _CAPTION_HEADER_RE.search(text):
+        # Single-reel Markdown spec fallback (e.g., `reel-2.md` with `## Caption (short, Roman Hindi)`)
+        chosen_section = text
+        chosen_label = Path(reel_filename).name or reel_filename
 
     if not chosen_section:
         return None
 
     quote = ""
     caption_raw = ""
-    m_cap = re.search(r"(?im)^caption\s*:\s*", chosen_section)
+    extra_tags: list[str] = []
+    m_cap = _CAPTION_HEADER_RE.search(chosen_section)
     if m_cap:
         before_cap = chosen_section[: m_cap.start()].strip()
-        caption_raw = chosen_section[m_cap.end() :].strip()
+        inline_part = (m_cap.group("inline") or "").strip()
+        after_lines = chosen_section[m_cap.end() :].lstrip("\n")
+        candidate_block = f"{inline_part}\n{after_lines}".strip() if inline_part else after_lines
+        caption_raw, extra_tags = _collect_caption_lines(candidate_block)
     else:
         before_cap = chosen_section
-        caption_raw = ""
 
-    m_quote = re.search(r"(?is)^quote\s*:\s*(.+)$", before_cap.strip())
-    if m_quote:
-        quote = m_quote.group(1).strip()
-    else:
-        for ln in before_cap.splitlines():
-            if ln.strip().lower().startswith("quote:"):
-                quote = ln.split(":", 1)[1].strip()
-                break
+    quote = _extract_quote_from_section(before_cap)
 
     if not caption_raw:
-        caption_raw = quote
+        caption_raw = strip_editorial_metadata(quote)
 
     caption_body, hashtags = _extract_hashtags_and_clean_caption(caption_raw)
+    caption_body = strip_editorial_metadata(caption_body)
+    seen_low = {t.lower() for t in hashtags}
+    for tok in extra_tags:
+        if len(hashtags) >= 5:
+            break
+        if tok.lower() not in seen_low:
+            seen_low.add(tok.lower())
+            hashtags.append(tok)
+
     if not caption_body and not quote:
         return None
     return ParsedReelCopy(
         reel_name=chosen_label,
         quote=quote,
-        caption_body=caption_body or quote,
+        caption_body=caption_body or strip_editorial_metadata(quote),
         hashtags=hashtags,
     )
 
@@ -452,6 +601,7 @@ def run_realsarcastic_drive_publish(
     mp4_info = verify_mp4(final_mp4, settings)
     shutil.rmtree(work_dir, ignore_errors=True)
 
+    caption_body = strip_editorial_metadata(caption_body)
     tag_str = " ".join(f"#{t.lstrip('#')}" for t in hashtags)
     full_caption = f"{caption_body}\n\n{tag_str}".strip()
 
