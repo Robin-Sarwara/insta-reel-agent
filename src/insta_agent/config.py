@@ -306,8 +306,8 @@ class Settings(BaseSettings):
     youtube_default_category_id: str = "22"
     youtube_made_for_kids: bool = False
 
-    # Google Drive Queue (AI Reel Agent Content)
-    drive_root_folder_id: str = "170B7SvELQWyOPqIO0Wwqc3ZNbxfRbj6S"
+    # Google Drive Queue (configure via DRIVE_ROOT_FOLDER_ID env / GitHub Secret)
+    drive_root_folder_id: str = ""
     google_drive_service_account_json: str = ""
     google_drive_refresh_token: str = ""
     google_drive_client_id: str = ""

@@ -26,21 +26,14 @@ from insta_agent.config import Settings
 
 logger = logging.getLogger(__name__)
 
-DRIVE_ROOT_FOLDER_ID = "170B7SvELQWyOPqIO0Wwqc3ZNbxfRbj6S"
-HINDIQUOTES_ROOT_ID = "1EzRq8DWIMoSZ0eNSOyTaE9DUqd4e2I0a"
+DRIVE_ROOT_FOLDER_ID = ""
+HINDIQUOTES_ROOT_ID = ""
 ARCHIVE_FOLDER_KEYWORDS = ("archive", "landscape archive", "ready to delete", "to delete", "trash")
 COMIC_STORY_KEYWORDS = ("comic stories", "comic story", "stories")
 NON_EDIT_CATEGORY_KEYWORDS = ("hindiquotes", "realsarcastic", "real stories", "superheroes", "superhero")
 
-# (display_name, known_folder_id, is_ground_vehicle)
-KNOWN_DRIVE_CATEGORIES: tuple[tuple[str, str, bool], ...] = (
-    ("Cars", "1iYQS2JUeesKo1U_ahRD15cQ3gOeBwlwu", True),
-    ("Bikes", "10oNQs3qblXKd3cIarGE6NKqEZv35Pj4L", True),
-    ("Luxury SUVs", "1Zk5MbhBcyxsPTPshhlB2HIlFvpPRNIsj", True),
-    ("Trucks", "1t8mG-M0ynqFMuHcogItI7aKYtJo7Q-9c", True),
-    ("Fighter Jets", "1nHmGThJC825t1EHsKUK1qVDFbb0SveE8", False),
-    ("Yachts", "114V1FjvE2g8uPjStJg-IJXr5q55g10cV", False),
-)
+# Optional static category fallback (resolved dynamically from DRIVE_ROOT_FOLDER_ID at runtime)
+KNOWN_DRIVE_CATEGORIES: tuple[tuple[str, str, bool], ...] = ()
 
 GROUND_VEHICLE_NAMES = {"cars", "car", "bikes", "bike", "superbikes", "luxury suvs", "suvs", "suv", "trucks", "truck"}
 SUPPORTED_MEDIA_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".mp4", ".mov", ".m4v", ".webm"}
@@ -268,13 +261,16 @@ def list_drive_categories(
     ]
 
 
-COMIC_STORIES_ROOT_ID = "1TYxMYCHIDljswPfGRfkbPZszJpIIlJoT"
+COMIC_STORIES_ROOT_ID = ""
 
 
 def find_comic_stories_root_id(settings: Settings) -> str:
     """Locate the `Comic Stories` folder ID under `AI Reel Agent Content`."""
+    root_id = settings.drive_root_folder_id.strip() or DRIVE_ROOT_FOLDER_ID
+    if not root_id:
+        return COMIC_STORIES_ROOT_ID
     try:
-        for c in list_drive_children(settings, settings.drive_root_folder_id.strip() or DRIVE_ROOT_FOLDER_ID):
+        for c in list_drive_children(settings, root_id):
             if c.is_folder and any(k in c.name.lower() for k in COMIC_STORY_KEYWORDS):
                 return c.id
     except Exception:
@@ -724,8 +720,11 @@ def _extract_reel_sort_key(name: str) -> tuple[int, str]:
 
 def find_hindiquotes_root_id(settings: Settings) -> str:
     """Locate the `hindiquotes` / `RealSarcastic` folder ID under `AI Reel Agent Content`."""
+    root_id = settings.drive_root_folder_id.strip() or DRIVE_ROOT_FOLDER_ID
+    if not root_id:
+        return HINDIQUOTES_ROOT_ID
     try:
-        for c in list_drive_children(settings, settings.drive_root_folder_id.strip() or DRIVE_ROOT_FOLDER_ID):
+        for c in list_drive_children(settings, root_id):
             low = c.name.strip().lower()
             if c.is_folder and ("hindiquotes" in low or "realsarcastic" in low):
                 return c.id
