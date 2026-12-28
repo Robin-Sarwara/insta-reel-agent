@@ -34,7 +34,7 @@ const UTC_SCHEDULE_TABLE = [
   { hour: 16, minute: 17, day: null, workflow: "machines_reels.yml", label: "21:47 IST Apex Editss Bikes #2", inputs: { category: "Bikes" } },
   // Untold Real (YouTube) — 4 Videos/day (2 Shorts + 2 Long-Form Biopics)
   { hour: 5, minute: 37, day: null, workflow: "youtube_upload.yml", label: "11:07 IST Untold Real Short #1", inputs: { mode: "short" } },
-  { hour: 9, minute: 7, day: null, workflow: "youtube_upload.yml", label: "14:37 IST Untold Real Biopic #1", inputs: { mode: "biopic" } },
+  { hour: 9, minute: 7, day: null, skipDate: "2026-12-28", workflow: "youtube_upload.yml", label: "14:37 IST Untold Real Biopic #1", inputs: { mode: "biopic" } },
   { hour: 13, minute: 17, day: null, workflow: "youtube_upload.yml", label: "18:47 IST Untold Real Short #2", inputs: { mode: "short" } },
   { hour: 15, minute: 47, day: null, workflow: "youtube_upload.yml", label: "21:17 IST Untold Real Biopic #2", inputs: { mode: "biopic" } },
 ];
@@ -583,9 +583,17 @@ export default {
     const utcHour = now.getUTCHours();
     const utcMinute = now.getUTCMinutes();
     const utcDay = now.getUTCDay();
-    const matches = UTC_SCHEDULE_TABLE.filter(
+    const utcDate = now.toISOString().slice(0, 10);
+    const timeMatches = UTC_SCHEDULE_TABLE.filter(
       (s) => s.hour === utcHour && s.minute === utcMinute && (s.day === null || s.day === utcDay)
     );
+    const matches = timeMatches.filter((s) => {
+      if (s.skipDate && s.skipDate === utcDate) {
+        console.log(`Skipping ${s.label} on ${utcDate} (one-time skipDate guard)`);
+        return false;
+      }
+      return true;
+    });
     if (!matches.length) {
       return;
     }
