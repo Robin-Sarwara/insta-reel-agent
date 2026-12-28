@@ -1,24 +1,37 @@
 name: YouTube Drive Auto-Publisher
 
-# Autonomous Google Drive -> YouTube uploader (Shorts & Long-Form auto-detected).
-# Reads `AI Reel Agent Content / YouTube / YYYY-MM-DD/` with title/description/tags metadata
-# and optional custom thumbnail image. Tracks uploaded Drive file IDs in Cloudflare R2 SQLite state.
-# Once YOUTUBE_* GitHub Secrets are configured, add your daily IST schedule in cloudflare/worker.js.
+# Autonomous Google Drive -> YouTube uploader (2 Shorts + 2 Long-Form Biopics per day).
+# - mode='short'  : uploads next un-uploaded vertical Short from `Real Stories/` (`youtube_info.md` + `youtube_thumbnail.jpg`).
+# - mode='biopic' : assembles & uploads next un-uploaded 1080p documentary biopic from `youtube content/biopics/<Person>/`.
+# Tracks uploaded Drive file IDs & folder IDs in Cloudflare R2 SQLite state (`state/agent_youtube.db`).
 on:
   workflow_dispatch:
     inputs:
+      mode:
+        description: 'Upload mode: short (Real Stories) or biopic (long-form 1080p)'
+        required: false
+        default: 'short'
+        type: choice
+        options:
+          - short
+          - biopic
+      person:
+        description: 'Optional person folder override (for mode=biopic)'
+        required: false
+        default: ''
+        type: string
       date:
-        description: 'Optional YYYY-MM-DD date folder override (defaults to today IST)'
+        description: 'Optional YYYY-MM-DD date filter override (for mode=short)'
         required: false
         default: ''
         type: string
       slot:
-        description: 'Optional 1-based video slot index inside the date folder'
+        description: 'Optional 1-based video slot index (for mode=short)'
         required: false
         default: ''
         type: string
       file:
-        description: 'Optional video filename override'
+        description: 'Optional video/folder filename override (for mode=short)'
         required: false
         default: ''
         type: string
@@ -28,12 +41,12 @@ on:
         default: ''
         type: string
       dry_run:
-        description: 'Download & parse metadata only (skip YouTube upload)'
+        description: 'Download & parse metadata only (skip YouTube upload; mode=short)'
         required: false
         default: 'false'
         type: string
       force:
-        description: 'Allow re-uploading an already recorded Drive video ID'
+        description: 'Allow re-uploading an already recorded Drive ID'
         required: false
         default: 'false'
         type: string
@@ -45,15 +58,16 @@ concurrency:
 jobs:
   youtube-upload:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
 
     env:
       PYTHONIOENCODING: utf-8
       TIMEZONE: Asia/Kolkata
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
       YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
       YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
-      YOUTUBE_DRIVE_FOLDER_NAME: ${{ secrets.YOUTUBE_DRIVE_FOLDER_NAME || 'YouTube' }}
+      YOUTUBE_DRIVE_FOLDER_NAME: ${{ secrets.YOUTUBE_DRIVE_FOLDER_NAME || 'Real Stories' }}
       YOUTUBE_DEFAULT_PRIVACY: ${{ secrets.YOUTUBE_DEFAULT_PRIVACY || 'public' }}
       YOUTUBE_DEFAULT_CATEGORY_ID: ${{ secrets.YOUTUBE_DEFAULT_CATEGORY_ID || '22' }}
       GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON }}
@@ -83,13 +97,21 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e .
 
+      - name: Install system FFmpeg with libass/HarfBuzz (biopic mode)
+        if: inputs.mode == 'biopic'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
       - name: Pull persistent YouTube SQLite DB from Cloudflare R2
         id: pull_state
         run: |
           python -m insta_agent sync-state --account youtube --direction pull
 
-      - name: Upload next ready video from Drive to YouTube
+      - name: Publish next YouTube Short or Long-Form Biopic
         env:
+          INPUT_MODE: ${{ inputs.mode || 'short' }}
+          INPUT_PERSON: ${{ inputs.person || '' }}
           INPUT_DATE: ${{ inputs.date || '' }}
           INPUT_SLOT: ${{ inputs.slot || '' }}
           INPUT_FILE: ${{ inputs.file || '' }}
@@ -97,14 +119,23 @@ jobs:
           INPUT_DRY_RUN: ${{ inputs.dry_run || 'false' }}
           INPUT_FORCE: ${{ inputs.force || 'false' }}
         run: |
-          ARGS=()
-          if [ -n "$INPUT_DATE" ]; then ARGS+=(--date "$INPUT_DATE"); fi
-          if [ -n "$INPUT_SLOT" ]; then ARGS+=(--slot "$INPUT_SLOT"); fi
-          if [ -n "$INPUT_FILE" ]; then ARGS+=(--file "$INPUT_FILE"); fi
-          if [ -n "$INPUT_PRIVACY" ]; then ARGS+=(--privacy "$INPUT_PRIVACY"); fi
-          if [ "$INPUT_DRY_RUN" = "true" ]; then ARGS+=(--dry-run); fi
-          if [ "$INPUT_FORCE" = "true" ]; then ARGS+=(--force); fi
-          python -m insta_agent auto-youtube-upload "${ARGS[@]}"
+          if [ "$INPUT_MODE" = "biopic" ]; then
+            export FFMPEG_PATH=/usr/bin/ffmpeg
+            ARGS=(--publish)
+            if [ -n "$INPUT_PERSON" ]; then ARGS+=(--person "$INPUT_PERSON"); fi
+            if [ -n "$INPUT_PRIVACY" ]; then ARGS+=(--privacy "$INPUT_PRIVACY"); fi
+            if [ "$INPUT_FORCE" = "true" ]; then ARGS+=(--force); fi
+            python -m insta_agent build-biopic "${ARGS[@]}"
+          else
+            ARGS=()
+            if [ -n "$INPUT_DATE" ]; then ARGS+=(--date "$INPUT_DATE"); fi
+            if [ -n "$INPUT_SLOT" ]; then ARGS+=(--slot "$INPUT_SLOT"); fi
+            if [ -n "$INPUT_FILE" ]; then ARGS+=(--file "$INPUT_FILE"); fi
+            if [ -n "$INPUT_PRIVACY" ]; then ARGS+=(--privacy "$INPUT_PRIVACY"); fi
+            if [ "$INPUT_DRY_RUN" = "true" ]; then ARGS+=(--dry-run); fi
+            if [ "$INPUT_FORCE" = "true" ]; then ARGS+=(--force); fi
+            python -m insta_agent auto-youtube-upload "${ARGS[@]}"
+          fi
 
       - name: Push updated YouTube SQLite DB to Cloudflare R2
         if: always() && steps.pull_state.outcome == 'success'

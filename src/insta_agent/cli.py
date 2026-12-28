@@ -862,7 +862,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         console.print(res)
         st_val = str(res.get("status") or "")
-        return 0 if st_val in {"RENDERED_PREVIEW", "PUBLISHED", "ALREADY_PUBLISHED"} else 1
+        return 0 if st_val in {"RENDERED_PREVIEW", "PUBLISHED", "ALREADY_PUBLISHED", "NO_BIOPICS_FOUND"} else 1
 
     if args.command == "studio":
         from insta_agent.notifier import send_studio_progress, send_studio_result

@@ -12,7 +12,12 @@
  *     - 08:17 UTC -> 13:47 IST (Bikes #1)
  *     - 12:47 UTC -> 18:17 IST (Cars #2)
  *     - 16:17 UTC -> 21:47 IST (Bikes #2)
- * Also listens on POST /telegram-webhook for owner commands (`create reel`, `reel`, `/reel`, `/dryrun`).
+ *   Untold Real YouTube (`youtube_upload.yml`, 4x daily: 2 Shorts + 2 Long-Form Biopics):
+ *     - 05:37 UTC -> 11:07 IST (Short #1 — Real Stories)
+ *     - 09:07 UTC -> 14:37 IST (Biopic #1 — 1080p Long-Form)
+ *     - 13:17 UTC -> 18:47 IST (Short #2 — Real Stories)
+ *     - 15:47 UTC -> 21:17 IST (Biopic #2 — 1080p Long-Form)
+ * Also listens on POST /telegram-webhook for owner commands (`create reel`, `reel`, `/reel`, `/dryrun`, `youtube`, `biopic`).
  */
 
 const UTC_SCHEDULE_TABLE = [
@@ -27,6 +32,11 @@ const UTC_SCHEDULE_TABLE = [
   { hour: 8, minute: 17, day: null, workflow: "machines_reels.yml", label: "13:47 IST Apex Editss Bikes #1", inputs: { category: "Bikes" } },
   { hour: 12, minute: 47, day: null, workflow: "machines_reels.yml", label: "18:17 IST Apex Editss Cars #2", inputs: { category: "Cars" } },
   { hour: 16, minute: 17, day: null, workflow: "machines_reels.yml", label: "21:47 IST Apex Editss Bikes #2", inputs: { category: "Bikes" } },
+  // Untold Real (YouTube) — 4 Videos/day (2 Shorts + 2 Long-Form Biopics)
+  { hour: 5, minute: 37, day: null, workflow: "youtube_upload.yml", label: "11:07 IST Untold Real Short #1", inputs: { mode: "short" } },
+  { hour: 9, minute: 7, day: null, workflow: "youtube_upload.yml", label: "14:37 IST Untold Real Biopic #1", inputs: { mode: "biopic" } },
+  { hour: 13, minute: 17, day: null, workflow: "youtube_upload.yml", label: "18:47 IST Untold Real Short #2", inputs: { mode: "short" } },
+  { hour: 15, minute: 47, day: null, workflow: "youtube_upload.yml", label: "21:17 IST Untold Real Biopic #2", inputs: { mode: "biopic" } },
 ];
 
 function constantTimeEqual(a, b) {
@@ -217,6 +227,11 @@ function parseTelegramTrigger(rawText) {
   ]);
   if (uploadTriggers.has(base)) {
     return { kind: "trigger", action: "on_demand_upload", account };
+  }
+
+  const ytBiopicTriggers = new Set(["/biopic", "biopic", "upload biopic", "youtube biopic", "yt biopic"]);
+  if (ytBiopicTriggers.has(base)) {
+    return { kind: "youtube_biopic" };
   }
 
   const ytTriggers = new Set(["/youtube", "youtube", "yt", "/yt", "upload youtube", "youtube upload"]);
@@ -532,11 +547,21 @@ export default {
       }
 
       if (parsed.kind === "youtube_upload") {
-        await dispatchNamedWorkflow(env, "youtube_upload.yml", {});
+        await dispatchNamedWorkflow(env, "youtube_upload.yml", { mode: "short" });
         await sendTelegramReply(
           env,
           chatId,
-          "▶️ Triggered YouTube Drive Auto-Publisher! Checking today's YouTube/YYYY-MM-DD folder in Drive and uploading the next video (~1–2 min)."
+          "▶️ Triggered YouTube Shorts Publisher! Checking Real Stories in Drive and uploading the next Short with SEO tags (~1–2 min)."
+        );
+        return Response.json({ ok: true });
+      }
+
+      if (parsed.kind === "youtube_biopic") {
+        await dispatchNamedWorkflow(env, "youtube_upload.yml", { mode: "biopic" });
+        await sendTelegramReply(
+          env,
+          chatId,
+          "🎬 Triggered YouTube Long-Form Biopic Assembler! Checking youtube content/biopics/ in Drive, rendering 1080p, and publishing (~6–10 min)."
         );
         return Response.json({ ok: true });
       }
