@@ -8,7 +8,12 @@ import numpy as np
 
 from insta_agent.config import Settings
 from insta_agent.story2d import run_story2d_pipeline
-from insta_agent.story2d.director import _sanitize_plan
+from insta_agent.story2d.director import (
+    STORY2D_CATEGORIES,
+    _sanitize_plan,
+    generate_story2d_script,
+    looks_like_topic_prompt,
+)
 from insta_agent.story2d.schemas import (
     SpeakerVoiceProfile,
     Story2DDialogueTurn,
@@ -153,6 +158,25 @@ def test_sanitize_plan_enforces_single_narrator_mode() -> None:
     assert cleaned.scenes[0].dialogue == []
     assert "भैया थोड़ा ट्रिम करना!" in cleaned.scenes[0].narration_text
     assert "टेंशन मत लो!" in cleaned.scenes[0].narration_text
+
+
+def test_looks_like_topic_prompt_and_generate_story2d_script_mock() -> None:
+    assert looks_like_topic_prompt("Indian dad when relatives visit home") is True
+    assert looks_like_topic_prompt("prompt: gym first day reality") is True
+    full_script = (
+        "जब रिश्तेदार घर आते हैं तो अचानक पूरा घर साफ हो जाता है।\n\n"
+        "पापा दो मिनट पहले तक गुस्से में होते हैं और फिर सबसे बड़ी स्माइल लगा लेते हैं।\n\n"
+        "और मेहमान जाते ही फिर से असली माहौल वापस आ जाता है!"
+    )
+    assert looks_like_topic_prompt(full_script) is False
+
+    settings = Settings(gemini_api_key="")
+    for cat in ("relatable_funny", "sarcasm", "emotional", "moral"):
+        assert cat in STORY2D_CATEGORIES
+        gen = generate_story2d_script(settings, mode="auto", category=cat, target_duration_sec=45, language="hi", mock=True)
+        assert gen["title"] and gen["script"] and gen["bgm_mood"]
+    gen_p = generate_story2d_script(settings, mode="prompt", topic_prompt="first day at gym", target_duration_sec=30, language="en", mock=True)
+    assert "first day at gym" in gen_p["script"].lower()
 
 
 def test_story2d_offline_end_to_end_render(tmp_path: Path) -> None:

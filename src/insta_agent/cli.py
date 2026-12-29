@@ -505,11 +505,25 @@ def _build_parser() -> argparse.ArgumentParser:
         choices=["auto", "comedy_quirky", "corporate_upbeat", "nostalgia_warm", "dramatic_reveal"],
         default="auto",
     )
+    p_s2d.add_argument("--duration", type=int, default=45, help="Target Reel duration in seconds")
     p_s2d.add_argument("--fps", type=int, default=30)
     p_s2d.add_argument("--output-dir", default="", help="Optional output folder")
     p_s2d.add_argument("--publish", action="store_true", help="Publish directly to Instagram after rendering")
     p_s2d.add_argument("--account", choices=["hi", "en"], default="hi")
     p_s2d.add_argument("--mock", action="store_true", help="Offline deterministic mock director + synth audio")
+
+    p_s2d_tg = sub.add_parser(
+        "story-2d-telegram",
+        help="Interactive Telegram flow to create, review, render & optionally publish a 2D Animated Story Reel",
+    )
+    p_s2d_tg.add_argument("--mode", choices=["auto", "custom"], default="auto")
+    p_s2d_tg.add_argument("--category", default="relatable_funny")
+    p_s2d_tg.add_argument("--duration", type=int, default=45)
+    p_s2d_tg.add_argument("--language", choices=["hi", "en"], default="hi")
+    p_s2d_tg.add_argument("--art-mode", choices=["pro", "standard"], default="pro")
+    p_s2d_tg.add_argument("--voice-engine", choices=["auto", "gemini_tts", "google_cloud", "edge", "gtts"], default="auto")
+    p_s2d_tg.add_argument("--timeout", type=int, default=600)
+    p_s2d_tg.add_argument("--mock", action="store_true")
 
     return parser
 
@@ -953,6 +967,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             bgm_mood=str(args.bgm),
             art_mode=str(args.art_mode),
             narration_mode=str(args.narration_mode),
+            target_duration_sec=int(args.duration),
             fps=int(args.fps),
             output_dir=Path(args.output_dir) if args.output_dir else None,
             publish=bool(args.publish),
@@ -961,6 +976,23 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         console.print(res)
         return 0 if res.get("status") in {"RENDERED", "PUBLISHED"} else 1
+
+    if args.command == "story-2d-telegram":
+        from insta_agent.story2d import run_story2d_telegram_session
+
+        res = run_story2d_telegram_session(
+            base_settings,
+            mode=str(args.mode),
+            category=str(args.category),
+            duration_sec=int(args.duration),
+            language=str(args.language),
+            art_mode=str(args.art_mode),
+            voice_engine=str(args.voice_engine),
+            timeout_sec=int(args.timeout),
+            mock=bool(args.mock),
+        )
+        console.print(res)
+        return 0 if res.get("status") in {"RENDERED", "PUBLISHED", "CANCELLED", "TIMEOUT"} else 1
 
     if args.command == "studio":
         from insta_agent.notifier import send_studio_progress, send_studio_result

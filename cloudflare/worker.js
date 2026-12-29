@@ -29,7 +29,44 @@ const WORKFLOW_CATALOG = [
   { file: "machines_reels.yml", label: "🏎️ Apex Editss", key: "apex" },
   { file: "youtube_upload.yml", label: "📺 Untold Real YT", key: "youtube" },
   { file: "stories_reels.yml", label: "👻 Katha Noir", key: "katha" },
+  { file: "story2d_reel.yml", label: "🎨 2D Story Reel", key: "story2d" },
 ];
+
+const STORY2D_CATEGORY_LABELS = {
+  relatable_funny: "😂 Relatable Funny",
+  sarcasm: "😏 Sarcasm",
+  emotional: "💔 Emotional",
+  moral: "📖 Moral / Lesson",
+  corporate: "💼 Corporate / Office",
+  nostalgia: "🌅 Nostalgia",
+  surprise: "🎲 Surprise Viral Mix",
+};
+
+function buildStory2dDurationView(categoryKey = "relatable_funny") {
+  const catKey = STORY2D_CATEGORY_LABELS[categoryKey] ? categoryKey : "relatable_funny";
+  const catLabel = STORY2D_CATEGORY_LABELS[catKey];
+  return {
+    text:
+      `🎨 2D Animated Story Reel\n` +
+      `Category: ${catLabel}\n\n` +
+      `How long should this Reel be?`,
+    reply_markup: {
+      inline_keyboard: [
+        [
+          { text: "⚡ 30s (Quick Viral)", callback_data: `run:story2d:auto:${catKey}:30` },
+          { text: "🎯 45s (Sweet Spot)", callback_data: `run:story2d:auto:${catKey}:45` },
+        ],
+        [
+          { text: "📖 60s (Full Story)", callback_data: `run:story2d:auto:${catKey}:60` },
+        ],
+        [
+          { text: "⬅️ Categories", callback_data: "s2d:auto_cat" },
+          { text: "🏠 Main Menu", callback_data: "menu:home" },
+        ],
+      ],
+    },
+  };
+}
 
 function isAlternatingDay(utcDateStr, startDateStr) {
   const cur = Date.parse(`${utcDateStr}T00:00:00Z`);
@@ -369,9 +406,10 @@ function buildMenuView(viewKey, nowDate = new Date()) {
     return {
       text:
         "🎬 Create a Reel\n\n" +
-        "Pick an account and delivery mode:",
+        "Pick what you want to create:",
       reply_markup: {
         inline_keyboard: [
+          [{ text: "🎨 Create 2D Animated Story Reel", callback_data: "menu:story2d" }],
           [{ text: "😏 RealSarcastic — Direct IG Upload", callback_data: "trigger:on_demand_publish:hi" }],
           [{ text: "😏 RealSarcastic — Telegram Chat Only", callback_data: "trigger:on_demand_dry_run:hi" }],
           [
@@ -380,6 +418,80 @@ function buildMenuView(viewKey, nowDate = new Date()) {
           ],
           [{ text: "👻 Katha Noir — Today's Story", callback_data: "run:stories:false" }],
           [{ text: "⬅️ Back to Menu", callback_data: "menu:home" }],
+        ],
+      },
+    };
+  }
+
+  if (viewKey === "menu:story2d") {
+    return {
+      text:
+        "🎨 Create 2D Animated Story Reel\n\n" +
+        "Choose how you want the story created:\n" +
+        "• ✍️ Type Script / Topic Prompt — paste your script OR just type an idea; I'll write the script & show it for your approval first!\n" +
+        "• ✨ Auto-Generate Story — pick a category + duration and I'll handle everything automatically!",
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: "✍️ Type Script / Topic Prompt", callback_data: "s2d:custom_dur" }],
+          [{ text: "✨ Auto-Generate Story", callback_data: "s2d:auto_cat" }],
+          [
+            { text: "⬅️ Create Reel", callback_data: "menu:create" },
+            { text: "🏠 Main Menu", callback_data: "menu:home" },
+          ],
+        ],
+      },
+    };
+  }
+
+  if (viewKey === "s2d:auto_cat") {
+    return {
+      text:
+        "✨ Auto-Generate 2D Story Reel\n\n" +
+        "Pick the category / vibe for your story:",
+      reply_markup: {
+        inline_keyboard: [
+          [
+            { text: "😂 Relatable Funny", callback_data: "s2d:cat:relatable_funny" },
+            { text: "😏 Sarcasm", callback_data: "s2d:cat:sarcasm" },
+          ],
+          [
+            { text: "💔 Emotional", callback_data: "s2d:cat:emotional" },
+            { text: "📖 Moral / Lesson", callback_data: "s2d:cat:moral" },
+          ],
+          [
+            { text: "💼 Corporate / Office", callback_data: "s2d:cat:corporate" },
+            { text: "🌅 Nostalgia", callback_data: "s2d:cat:nostalgia" },
+          ],
+          [
+            { text: "🎲 Surprise Viral Mix", callback_data: "s2d:cat:surprise" },
+          ],
+          [
+            { text: "⬅️ Back", callback_data: "menu:story2d" },
+            { text: "🏠 Main Menu", callback_data: "menu:home" },
+          ],
+        ],
+      },
+    };
+  }
+
+  if (viewKey === "s2d:custom_dur") {
+    return {
+      text:
+        "✍️ Custom Script / Topic Prompt\n\n" +
+        "First, pick the target Reel timing (next you'll send your full script OR just a topic idea for AI to write & show for approval):",
+      reply_markup: {
+        inline_keyboard: [
+          [
+            { text: "⚡ 30s (Quick Viral)", callback_data: "run:story2d:custom:custom:30" },
+            { text: "🎯 45s (Sweet Spot)", callback_data: "run:story2d:custom:custom:45" },
+          ],
+          [
+            { text: "📖 60s (Full Story)", callback_data: "run:story2d:custom:custom:60" },
+          ],
+          [
+            { text: "⬅️ Back", callback_data: "menu:story2d" },
+            { text: "🏠 Main Menu", callback_data: "menu:home" },
+          ],
         ],
       },
     };
@@ -821,9 +933,25 @@ function parseTelegramTrigger(rawText) {
     return { kind: "menu_youtube" };
   }
 
+  const story2dTriggers = new Set([
+    "2d reel",
+    "2d story",
+    "create 2d reel",
+    "story2d",
+    "/story2d",
+    "3d reel",
+    "create 3d reel",
+    "animated reel",
+    "cartoon reel",
+  ]);
+  if (story2dTriggers.has(base)) {
+    return { kind: "menu_story2d" };
+  }
+
   const publishTriggers = new Set([
     "/reel",
     "reel",
+    "create",
     "create reel",
     "make reel",
     "new reel",
@@ -1044,6 +1172,9 @@ export default {
             "menu:upload",
             "menu:create",
             "menu:create_rs",
+            "menu:story2d",
+            "s2d:auto_cat",
+            "s2d:custom_dur",
             "menu:edit",
             "menu:youtube",
             "menu:timings",
@@ -1054,6 +1185,41 @@ export default {
         ) {
           await answerCallbackQuery(env, cb.id, "");
           await showMenu(env, chatId, cbMessageId, buildMenuView(cbData, new Date()));
+          return Response.json({ ok: true });
+        }
+
+        // 2D Story Reel category -> duration picker
+        if (cbData.startsWith("s2d:cat:")) {
+          const catKey = cbData.slice("s2d:cat:".length) || "relatable_funny";
+          await answerCallbackQuery(env, cb.id, "");
+          await showMenu(env, chatId, cbMessageId, buildStory2dDurationView(catKey));
+          return Response.json({ ok: true });
+        }
+
+        // 2D Story Reel workflow dispatch
+        if (cbData.startsWith("run:story2d:")) {
+          const [, , mode, catKey, durStr] = cbData.split(":");
+          const effMode = mode === "custom" ? "custom" : "auto";
+          const effCat = catKey || "relatable_funny";
+          const effDur = ["30", "45", "60"].includes(durStr) ? durStr : "45";
+          const label =
+            effMode === "custom"
+              ? `2D Story Reel (${effDur}s · Script/Prompt)`
+              : `2D Story Reel (${STORY2D_CATEGORY_LABELS[effCat] || effCat} · ${effDur}s)`;
+          const hint =
+            effMode === "custom"
+              ? "Wait ~30–60s, then send your full script OR a topic idea! I'll show the script for your approval before rendering, then ask whether to keep in Telegram or upload to IG."
+              : "Generating a fresh script, animating with emotional Hindi narration, sending it here (~2–5 min), and asking whether to keep in Telegram or upload to IG!";
+          await answerCallbackQuery(env, cb.id, `Starting ${label}...`);
+          await handleNamedDispatch(
+            env,
+            chatId,
+            cbMessageId,
+            "story2d_reel.yml",
+            { mode: effMode, category: effCat, duration_sec: effDur, art_mode: "pro" },
+            label,
+            hint
+          );
           return Response.json({ ok: true });
         }
 
@@ -1378,6 +1544,11 @@ export default {
 
       if (parsed.kind === "menu_create") {
         await showMenu(env, chatId, null, buildMenuView("menu:create", new Date()));
+        return Response.json({ ok: true });
+      }
+
+      if (parsed.kind === "menu_story2d") {
+        await showMenu(env, chatId, null, buildMenuView("menu:story2d", new Date()));
         return Response.json({ ok: true });
       }
 

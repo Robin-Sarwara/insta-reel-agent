@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import logging
 import re
+from typing import Sequence
 
 from google import genai
 from google.genai import types
+from pydantic import BaseModel, Field
 
 from insta_agent.config import Settings
 from insta_agent.story2d.schemas import (
@@ -20,6 +22,175 @@ from insta_agent.story2d.schemas import (
 )
 
 logger = logging.getLogger(__name__)
+
+STORY2D_CATEGORIES: dict[str, dict[str, str]] = {
+    "relatable_funny": {
+        "label": "😂 Relatable Funny",
+        "bgm": "comedy_quirky",
+        "guidance": "Hilarious everyday Indian relatable life moments (friends, family, traffic, food, plans failing) with sharp comedic timing and a punchy shareable ending.",
+    },
+    "sarcasm": {
+        "label": "😏 Sarcasm",
+        "bgm": "comedy_quirky",
+        "guidance": "Sharp witty desi sarcasm, deadpan irony, and reality-vs-expectation slams that make viewers laugh and tag friends.",
+    },
+    "emotional": {
+        "label": "💔 Emotional",
+        "bgm": "nostalgia_warm",
+        "guidance": "Touching, heartfelt storytelling about parents, quiet sacrifices, growing up, or true friendship that feels genuinely moving without being preachy.",
+    },
+    "moral": {
+        "label": "📖 Moral / Lesson",
+        "bgm": "nostalgia_warm",
+        "guidance": "A modern short fable or real-life observation delivering one crisp, memorable life lesson with an impactful twist at the end.",
+    },
+    "corporate": {
+        "label": "💼 Corporate / Office",
+        "bgm": "corporate_upbeat",
+        "guidance": "Indian corporate/office humor about bosses, pointless meetings, appraisals, emails, deadlines, and weekend plans collapsing.",
+    },
+    "nostalgia": {
+        "label": "🌅 Nostalgia",
+        "bgm": "nostalgia_warm",
+        "guidance": "Warm 90s/2000s Indian childhood memories — school days, summer vacations, Nani ka ghar, power cuts, and simpler friendships.",
+    },
+    "surprise": {
+        "label": "🎲 Surprise Viral Mix",
+        "bgm": "comedy_quirky",
+        "guidance": "Any fresh, ultra-relatable viral Indian slice-of-life observation with an unexpected funny or clever twist.",
+    },
+}
+
+
+class GeneratedStoryScript(BaseModel):
+    title: str = Field(description="Short catchy Reel title (3-7 words)")
+    script: str = Field(description="Complete single-narrator storytelling script split into short punchy paragraphs")
+    bgm_mood: BgmMood = "comedy_quirky"
+
+
+_PROMPT_PREFIX_RE = re.compile(r"^\s*(?:prompt|topic|idea|about|make\s+a\s+reel\s+on)\s*[:\-]\s*", re.IGNORECASE)
+
+
+def looks_like_topic_prompt(user_text: str) -> bool:
+    """Return True if user text reads like a topic/idea prompt rather than a finished script."""
+    raw = str(user_text or "").strip()
+    if not raw:
+        return True
+    if _PROMPT_PREFIX_RE.match(raw):
+        return True
+    non_empty_lines = [ln for ln in raw.splitlines() if ln.strip()]
+    sentence_ends = len(re.findall(r"[।.!?]+", raw))
+    return len(raw) < 190 and len(non_empty_lines) < 3 and sentence_ends < 3
+
+
+def _duration_targets(target_duration_sec: int) -> tuple[str, str]:
+    d = max(20, int(target_duration_sec or 45))
+    if d <= 35:
+        return "4-5", "65-85"
+    if d <= 50:
+        return "5-6", "100-125"
+    return "6-7", "135-165"
+
+
+def generate_story2d_script(
+    settings: Settings,
+    *,
+    mode: str = "auto",
+    category: str = "relatable_funny",
+    topic_prompt: str = "",
+    target_duration_sec: int = 45,
+    language: str = "hi",
+    previous_scripts: Sequence[str] = (),
+    mock: bool = False,
+) -> dict[str, str]:
+    """Generate a single-narrator storytelling script for a chosen category or user topic prompt."""
+    cat_key = category if category in STORY2D_CATEGORIES else "relatable_funny"
+    cat_meta = STORY2D_CATEGORIES[cat_key]
+    para_range, word_range = _duration_targets(target_duration_sec)
+    clean_topic = _PROMPT_PREFIX_RE.sub("", str(topic_prompt or "").strip()).strip()
+
+    if mock or not settings.has_gemini:
+        subject = clean_topic or cat_meta["label"]
+        if language == "hi":
+            script = (
+                f"अरे सुनो! {subject} की असली कहानी यही है — उम्मीदें आसमान पर होती हैं, और हकीकत बिल्कुल ज़मीन पर!\n\n"
+                "शुरुआत में सब बड़ा आसान और फिल्मी लगता है, लेकिन दो मिनट बाद ही असली ड्रामा शुरू हो जाता है।\n\n"
+                "दुनिया के सारे बड़े प्लान आखिर में एक कप चाय और हँसी पर खत्म होते हैं! "
+                "टैग करो अपने उस दोस्त को जिसे ये सबसे ज़्यादा सूट करता है!"
+            )
+        else:
+            script = (
+                f"Here is the real story about {subject}: expectations start sky high, reality hits in 2 seconds!\n\n"
+                "Everyone acts super confident at first, until the first tiny obstacle exposes the whole plan.\n\n"
+                "In the end, you just laugh it off and pretend it was always meant to happen. Tag someone who lives this!"
+            )
+        return {
+            "title": (clean_topic[:48] or cat_meta["label"].split(" ", 1)[-1]).strip(),
+            "script": script,
+            "bgm_mood": cat_meta["bgm"],
+        }
+
+    lang_instruction = (
+        "Write strictly in natural, punchy conversational HINDI (Devanagari script — e.g. 'अरे भाई, जब मेहमान घर आते हैं...') with authentic everyday Indian phrasing. Use zero character name prefixes or stage directions."
+        if language == "hi"
+        else "Write strictly in natural, punchy conversational ENGLISH with vivid relatable storytelling. Use zero character name prefixes or stage directions."
+    )
+    avoid_block = ""
+    if previous_scripts:
+        snippets = "\n---\n".join(s.strip()[:220] for s in list(previous_scripts)[-3:] if s.strip())
+        if snippets:
+            avoid_block = (
+                "\nDO NOT repeat the angle, opening hook, or jokes from these previous drafts — write a FRESH take:\n"
+                f"{snippets}\n"
+            )
+    if mode == "prompt" and clean_topic:
+        core_brief = (
+            f"USER TOPIC / IDEA PROMPT:\n\"\"\"\n{clean_topic}\n\"\"\"\n"
+            "Build a gripping, fresh, highly shareable single-narrator animated Reel script directly around this idea."
+        )
+    else:
+        core_brief = (
+            f"CATEGORY: {cat_meta['label']} ({cat_key})\n"
+            f"CREATIVE ANGLE: {cat_meta['guidance']}\n"
+            "Pick an original, super-relatable everyday Indian concept (NOT Goa plan and NOT barber katora cut unless asked) that grabs attention in the very first 2 seconds."
+        )
+
+    prompt = f"""
+You are a viral short-form storytelling writer for animated 2D Instagram Reels (@realsarcastic3151 style).
+
+{core_brief}
+{avoid_block}
+REQUIREMENTS:
+- Target duration: **~{int(target_duration_sec)} seconds** when narrated aloud.
+- Length: **{para_range} short punchy paragraphs** totaling roughly **{word_range} words** (blank line between beats).
+- Format: **SINGLE NARRATOR storytelling ONLY** (if characters speak, weave their quotes naturally into the narrator's line — no "Person A:" labels).
+- {lang_instruction}
+- Start with an irresistible scroll-stopping hook line in paragraph 1.
+- End with a punchy twist/moral/relatable outro + short natural CTA (like "टैग करो उस दोस्त को..." for funny/sarcasm, or a thoughtful closing line for emotional/moral).
+- Set `bgm_mood` to the best fit (e.g. `{cat_meta['bgm']}`).
+"""
+    client = genai.Client(api_key=settings.gemini_api_key)
+    for model_name in ("gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash"):
+        try:
+            res = client.models.generate_content(
+                model=model_name,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    response_schema=GeneratedStoryScript,
+                    temperature=0.85,
+                ),
+            )
+            gen = GeneratedStoryScript.model_validate_json(res.text)
+            return {
+                "title": (gen.title or "2D Story Reel").strip(),
+                "script": (gen.script or "").strip(),
+                "bgm_mood": gen.bgm_mood or cat_meta["bgm"],
+            }
+        except Exception as exc:
+            logger.warning("Story2D script generation failed on %s: %s", model_name, exc)
+
+    raise RuntimeError("Failed to generate Story2D script across Gemini models.")
 
 
 def _infer_default_bgm(script_text: str) -> BgmMood:
@@ -257,6 +428,7 @@ def plan_story2d_from_script(
     bgm_mood: str = "auto",
     art_mode: str = "pro",
     narration_mode: str = "narrator",
+    target_duration_sec: int = 45,
     mock: bool = False,
 ) -> Story2DReelPlan:
     """Convert any raw story/comedy/relatable script into a structured 2D animated Reel plan."""
@@ -296,9 +468,10 @@ def plan_story2d_from_script(
         "   - Populate `scene.dialogue` with 1–2 crisp back-and-forth turns per scene (each with `speaker`, Devanagari Hindi/English `text`, and vivid `voice_direction`), match `character.name` on screen to those exact speaker names so the right character lip-syncs, and still fill `scene.narration_text` as a concise fallback line."
     )
 
+    scene_range, _word_range = _duration_targets(target_duration_sec)
     prompt = f"""
 You are a viral 2D flat-vector cartoon Reel director (like @realsarcastic3151 animated story Reels in 1080x1920 vertical format).
-Convert the user's script below into a hilarious, punchy, visually varied **6 to 7 scene** animated 2D Reel plan!
+Convert the user's script below into a hilarious, punchy, visually varied **{scene_range} scene** animated 2D Reel plan targeting **~{int(target_duration_sec)} seconds**!
 
 USER SCRIPT:
 \"\"\"
@@ -306,7 +479,7 @@ USER SCRIPT:
 \"\"\"
 
 STRICT ART DIRECTION & LAYOUT RULES:
-1. Keep the user's exact jokes, beats, and punchlines — break them into **6 to 7 punchy, visually dynamic scenes (3.5–6 seconds of narration each)** so visuals, backgrounds, character poses, and animated props change rapidly with every single beat of the narration!
+1. Keep the user's exact jokes, beats, and punchlines — break them into **{scene_range} punchy, visually dynamic scenes** paced cleanly for **~{int(target_duration_sec)} seconds total** so visuals, backgrounds, character poses, and animated props change rapidly with every single beat of the narration!
 2. {lang_rule}
 3. {bgm_rule} Set `handle` to '{handle}' and `voice_gender` to '{voice_gender}'.
 4. **NO OVERLAPPING ELEMENTS** on the 1080x1920 canvas:

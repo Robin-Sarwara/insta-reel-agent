@@ -87,7 +87,7 @@ def _build_qc_contact_sheet(mp4_path: Path, out_jpg: Path, timed_scenes: list[di
 
 
 def _pick_browser_launch_kwargs() -> dict[str, Any]:
-    """Use native Microsoft Edge on Windows if installed (zero extra browser download needed)."""
+    """Use native Chrome/Edge on Windows or system Chrome/Chromium on Linux if installed."""
     edge_paths = (
         Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"),
         Path(r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"),
@@ -95,6 +95,13 @@ def _pick_browser_launch_kwargs() -> dict[str, Any]:
     chrome_paths = (
         Path(r"C:\Program Files\Google\Chrome\Application\chrome.exe"),
         Path(r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe"),
+    )
+    linux_paths = (
+        Path("/usr/bin/google-chrome"),
+        Path("/usr/bin/google-chrome-stable"),
+        Path("/usr/bin/chromium"),
+        Path("/usr/bin/chromium-browser"),
+        Path("/usr/bin/microsoft-edge"),
     )
     kwargs: dict[str, Any] = {
         "headless": True,
@@ -109,6 +116,11 @@ def _pick_browser_launch_kwargs() -> dict[str, Any]:
         kwargs["channel"] = "chrome"
     elif any(p.exists() for p in edge_paths):
         kwargs["channel"] = "msedge"
+    else:
+        for lp in linux_paths:
+            if lp.exists():
+                kwargs["executable_path"] = str(lp)
+                break
     return kwargs
 
 

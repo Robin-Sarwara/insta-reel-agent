@@ -1,0 +1,110 @@
+name: Create 2D Animated Story Reel (Telegram)
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Creation mode (auto = AI category story, custom = script/prompt review)'
+        required: true
+        default: 'auto'
+        type: choice
+        options:
+          - auto
+          - custom
+      category:
+        description: 'Story category (used in auto mode)'
+        required: false
+        default: 'relatable_funny'
+        type: string
+      duration_sec:
+        description: 'Target duration in seconds'
+        required: true
+        default: '45'
+        type: choice
+        options:
+          - '30'
+          - '45'
+          - '60'
+      art_mode:
+        description: 'Director SVG quality (pro = gemini-3.8-flash, standard = fast lite)'
+        required: false
+        default: 'pro'
+        type: choice
+        options:
+          - pro
+          - standard
+
+concurrency:
+  group: story2d-reel
+  cancel-in-progress: false
+
+jobs:
+  create-story2d:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    env:
+      PYTHONIOENCODING: utf-8
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GOOGLE_CLOUD_TTS_API_KEY: ${{ secrets.GOOGLE_CLOUD_TTS_API_KEY }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      TELEGRAM_WEBHOOK_URL: ${{ secrets.TELEGRAM_WEBHOOK_URL }}
+      TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
+      META_AUTH_MODE: ${{ secrets.META_AUTH_MODE || 'facebook_login' }}
+      META_ACCESS_TOKEN: ${{ secrets.META_ACCESS_TOKEN }}
+      META_APP_ID: ${{ secrets.META_APP_ID }}
+      META_APP_SECRET: ${{ secrets.META_APP_SECRET }}
+      IG_USER_ID: ${{ secrets.IG_USER_ID }}
+      HI_IG_USER_ID: ${{ secrets.HI_IG_USER_ID }}
+      HI_META_ACCESS_TOKEN: ${{ secrets.HI_META_ACCESS_TOKEN }}
+      MACHINES_IG_USER_ID: ${{ secrets.MACHINES_IG_USER_ID }}
+      MACHINES_META_ACCESS_TOKEN: ${{ secrets.MACHINES_META_ACCESS_TOKEN }}
+      STORIES_IG_USER_ID: ${{ secrets.STORIES_IG_USER_ID }}
+      STORIES_META_ACCESS_TOKEN: ${{ secrets.STORIES_META_ACCESS_TOKEN }}
+      R2_ENDPOINT_URL: ${{ secrets.R2_ENDPOINT_URL }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME }}
+      R2_PUBLIC_BASE_URL: ${{ secrets.R2_PUBLIC_BASE_URL }}
+      TIMEZONE: Asia/Kolkata
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Install fonts, dependencies & browser
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq fonts-noto-color-emoji fonts-liberation
+          python -m pip install --upgrade pip
+          pip install -e .
+          which google-chrome || which chromium || python -m playwright install chromium
+
+      - name: Run interactive Telegram 2D Story Reel session
+        run: |
+          python -m insta_agent story-2d-telegram \
+            --mode "${{ inputs.mode }}" \
+            --category "${{ inputs.category || 'relatable_funny' }}" \
+            --duration "${{ inputs.duration_sec || '45' }}" \
+            --art-mode "${{ inputs.art_mode || 'pro' }}"
+
+      - name: Restore Telegram webhook
+        if: always() && env.TELEGRAM_WEBHOOK_URL != ''
+        run: |
+          python -m insta_agent restore-webhook --account hi || true
+
+      - name: Send Telegram failure alert
+        if: failure()
+        run: |
+          if [ -n "$TELEGRAM_BOT_TOKEN" ] && [ -n "$TELEGRAM_CHAT_ID" ]; then
+            MSG="[FAILED] 2D Animated Story Reel workflow failed: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            curl -sS -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+              -d "chat_id=${TELEGRAM_CHAT_ID}" \
+              --data-urlencode "text=${MSG}" >/dev/null || true
+          fi

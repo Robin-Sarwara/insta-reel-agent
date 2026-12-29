@@ -54,6 +54,7 @@ def run_story2d_pipeline(
     bgm_mood: str = "auto",
     art_mode: str = "pro",
     narration_mode: str = "narrator",
+    target_duration_sec: int = 45,
     fps: int = 30,
     output_dir: Path | None = None,
     publish: bool = False,
@@ -70,6 +71,7 @@ def run_story2d_pipeline(
         bgm_mood=bgm_mood,
         art_mode=art_mode,
         narration_mode=narration_mode,
+        target_duration_sec=target_duration_sec,
         mock=mock,
     )
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
@@ -138,53 +140,121 @@ def run_story2d_pipeline(
     }
 
     if publish:
-        target_cfg = settings.for_account(account)  # type: ignore[arg-type]
-        db = Database(target_cfg.db_path)
-        tag_str = " ".join(f"#{t.lstrip('#')}" for t in plan.hashtags[:5])
-        full_caption = f"{plan.caption}\n\n{tag_str}".strip()
-        cand = QuoteCandidate(
-            pillar="sarcasm",
-            hook=plan.title[:100],
-            payoff="",
-            visual_prompt="story2d_html_svg",
-            audio_mood=plan.bgm_mood,
-            mood="sarcasm",
-            caption=plan.caption,
-            hashtags=plan.hashtags[:5],
+        pub_info = publish_story2d_result_to_instagram(
+            settings,
+            result,
+            channel=account,
+            notify_telegram=True,
         )
-        audio_meta = AudioTrack(
-            audio_id=f"story2d:{slug}",
-            source="synthetic",
-            title=f"Story2D {voice_engine.upper()} + {plan.bgm_mood}",
-            duration_ms=int(round(float(render_info["duration_sec"]) * 1000)),
-        )
-        reel_id = db.create_reel(candidate=cand, audio=audio_meta, critic_score=9.2, is_trial=False, status="RENDERED")
-        db.update_reel(reel_id, video_path=str(out_mp4), cover_path=str(cover_png))
-        media_id, container_id, published_as_trial, permalink = _upload_and_publish_reel(
-            target_cfg,
-            db,
-            reel_id=reel_id,
-            video_path=out_mp4,
-            cover_path=cover_png,
-            full_caption=full_caption,
-            use_trial=False,
-            audio_id=None,
-            audio_source="synthetic",
-            use_native_ig_audio=False,
-        )
-        if target_cfg.has_telegram:
-            send_telegram_message(
-                target_cfg,
-                f"✅ [PUBLISHED 2D Story Reel #{reel_id}]\nTitle: {plan.title}\nLink: {permalink or f'Media ID {media_id}'}\n\n{full_caption}",
-            )
-        result.update(
-            {
-                "status": "PUBLISHED",
-                "reel_id": reel_id,
-                "ig_media_id": media_id,
-                "ig_container_id": container_id,
-                "is_trial": published_as_trial,
-                "permalink": permalink,
-            }
-        )
+        result.update(pub_info)
     return result
+
+
+def publish_story2d_result_to_instagram(
+    settings: Settings,
+    result: dict[str, Any],
+    *,
+    channel: str = "realsarcastic",
+    notify_telegram: bool = True,
+) -> dict[str, Any]:
+    """Publish an already-rendered Story2D Reel dict to RealSarcastic, Katha Noir, or Apex Editss IG."""
+    from insta_agent.storage import R2Storage
+
+    ch = str(channel or "realsarcastic").strip().lower()
+    if ch in ("katha", "stories"):
+        target_cfg = settings.for_edit_destination("stories")
+        db_path = settings.destination_db_path("stories")
+        r2_key = "stories"
+        label = "Katha Noir"
+    elif ch in ("apex", "machines"):
+        target_cfg = settings.for_edit_destination("machines")
+        db_path = settings.destination_db_path("machines")
+        r2_key = "machines"
+        label = "Apex Editss"
+    elif ch == "en":
+        target_cfg = settings.for_account("en")
+        db_path = target_cfg.db_path
+        r2_key = "en"
+        label = "English Account"
+    else:
+        target_cfg = settings.for_account("hi")
+        db_path = target_cfg.db_path
+        r2_key = "hi"
+        label = "RealSarcastic"
+
+    if not target_cfg.has_meta:
+        msg = f"Instagram credentials not configured for {label}."
+        logger.warning(msg)
+        return {"status": "ERROR", "error": msg, "channel": label}
+
+    out_mp4 = Path(str(result.get("video_path") or ""))
+    cover_png = Path(str(result.get("cover_path") or ""))
+    if not out_mp4.exists():
+        return {"status": "ERROR", "error": f"Rendered video missing: {out_mp4}", "channel": label}
+
+    storage = R2Storage(settings) if settings.has_r2 else None
+    if storage:
+        try:
+            storage.download_state_db(r2_key, db_path)
+        except Exception as exc:
+            logger.warning("R2 state pull skipped for %s: %s", r2_key, exc)
+
+    db = Database(db_path)
+    title = str(result.get("title") or "2D Story Reel")
+    slug = _slugify(title)
+    hashtags = list(result.get("hashtags") or [])[:5]
+    tag_str = " ".join(f"#{str(t).lstrip('#')}" for t in hashtags)
+    caption = str(result.get("caption") or "").strip()
+    full_caption = f"{caption}\n\n{tag_str}".strip()
+    bgm_mood = str(result.get("bgm_mood") or "comedy_quirky")
+
+    cand = QuoteCandidate(
+        pillar="sarcasm",
+        hook=title[:100],
+        payoff="",
+        visual_prompt="story2d_html_svg",
+        audio_mood=bgm_mood,
+        mood="sarcasm",
+        caption=caption,
+        hashtags=hashtags,
+    )
+    audio_meta = AudioTrack(
+        audio_id=f"story2d:{slug}",
+        source="synthetic",
+        title=f"Story2D + {bgm_mood}",
+        duration_ms=int(round(float(result.get("duration_sec") or 30.0) * 1000)),
+    )
+    reel_id = db.create_reel(candidate=cand, audio=audio_meta, critic_score=9.2, is_trial=False, status="RENDERED")
+    db.update_reel(reel_id, video_path=str(out_mp4), cover_path=str(cover_png))
+    media_id, container_id, published_as_trial, permalink = _upload_and_publish_reel(
+        target_cfg,
+        db,
+        reel_id=reel_id,
+        video_path=out_mp4,
+        cover_path=cover_png,
+        full_caption=full_caption,
+        use_trial=False,
+        audio_id=None,
+        audio_source="synthetic",
+        use_native_ig_audio=False,
+    )
+    if storage:
+        try:
+            storage.upload_state_db(r2_key, db_path)
+        except Exception as exc:
+            logger.warning("R2 state push failed for %s: %s", r2_key, exc)
+
+    if notify_telegram and settings.has_telegram:
+        send_telegram_message(
+            settings,
+            f"✅ [PUBLISHED 2D Story Reel #{reel_id} → {label}]\nTitle: {title}\nLink: {permalink or f'Media ID {media_id}'}\n\n{full_caption}",
+        )
+    return {
+        "status": "PUBLISHED",
+        "channel": label,
+        "reel_id": reel_id,
+        "ig_media_id": media_id,
+        "ig_container_id": container_id,
+        "is_trial": published_as_trial,
+        "permalink": permalink,
+    }
