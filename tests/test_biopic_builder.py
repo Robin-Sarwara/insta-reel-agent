@@ -574,3 +574,43 @@ def test_parse_integration_guide_split_in_out_columns_chernobyl() -> None:
     assert spec.beats[2].end_sec == 975.07
     assert spec.beats[2].filename == "100_Golden_Dawn_Over_Chernobyl_Arch_A30.jpg"
     assert spec.total_duration_sec == 975.07
+
+
+def test_render_biopic_resolves_replaced_beat_number_prefix(tmp_path: Path) -> None:
+    import numpy as np
+    from PIL import Image
+    from insta_agent.biopic_builder import BiopicBeat, BiopicTimelineSpec, render_biopic_video
+    from insta_agent.config import Settings, resolve_ffmpeg_exe
+    import subprocess
+
+    imgs = tmp_path / "images"
+    imgs.mkdir()
+    # Provide replaced filename sharing beat prefix `057_` instead of `057_Old_Name.jpg`
+    Image.new("RGB", (640, 360), (20, 60, 120)).save(imgs / "057_New_Replacement_AI.jpg")
+    wav_path = tmp_path / "audio.wav"
+    ff = resolve_ffmpeg_exe(Settings())
+    subprocess.run(
+        [ff, "-y", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", "1.0", str(wav_path)],
+        check=True,
+    )
+    spec_ok = BiopicTimelineSpec(
+        width=640,
+        height=360,
+        fps=12.0,
+        transition_sec=0.0,
+        beats=[BiopicBeat(number=57, start_sec=0.0, end_sec=1.0, duration_sec=1.0, filename="057_Old_Name.jpg", motion="static")],
+    )
+    out_mp4 = tmp_path / "ok.mp4"
+    info = render_biopic_video(Settings(), spec_ok, images_dir=imgs, audio_path=wav_path, srt_path=None, out_mp4_path=out_mp4)
+    assert out_mp4.exists() and info["duration_sec"] >= 0.9
+
+    spec_miss = BiopicTimelineSpec(
+        width=640,
+        height=360,
+        fps=12.0,
+        transition_sec=0.0,
+        beats=[BiopicBeat(number=99, start_sec=0.0, end_sec=1.0, duration_sec=1.0, filename="099_Missing.jpg", motion="static")],
+    )
+    import pytest
+    with pytest.raises(FileNotFoundError, match="099_Missing.jpg"):
+        render_biopic_video(Settings(), spec_miss, images_dir=imgs, audio_path=wav_path, srt_path=None, out_mp4_path=tmp_path / "miss.mp4")

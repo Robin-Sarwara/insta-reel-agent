@@ -666,13 +666,38 @@ def render_biopic_video(
     if not audio_path.exists():
         raise FileNotFoundError(f"Master audio not found: {audio_path}")
 
-    # Resolve all beat image files upfront (fail honestly if any file is missing)
+    # Resolve all beat image files upfront (exact -> case-insensitive -> unique beat-number prefix)
+    by_lower: dict[str, Path] = {}
+    by_num: dict[int, list[Path]] = {}
+    prefix_re = re.compile(r"^(\d{2,3})[_\-\s]")
+    if images_dir.exists():
+        for fp in sorted(images_dir.iterdir()):
+            if not fp.is_file() or fp.suffix.lower() not in {".jpg", ".jpeg", ".png", ".webp"}:
+                continue
+            by_lower[fp.name.lower()] = fp
+            pm = prefix_re.match(fp.name)
+            if pm:
+                by_num.setdefault(int(pm.group(1)), []).append(fp)
+
     missing: list[str] = []
     beat_paths: list[Path] = []
     for b in spec.beats:
         p = images_dir / b.filename
-        if not p.exists():
-            missing.append(b.filename)
+        if p.exists():
+            beat_paths.append(p)
+            continue
+        ci_hit = by_lower.get(b.filename.lower())
+        if ci_hit is not None:
+            beat_paths.append(ci_hit)
+            continue
+        bm = prefix_re.match(b.filename)
+        num_key = int(bm.group(1)) if bm else b.number
+        cands = by_num.get(num_key) or []
+        if len(cands) == 1:
+            logger.info("Resolved replaced beat #%03d image: %s -> %s", b.number, b.filename, cands[0].name)
+            beat_paths.append(cands[0])
+            continue
+        missing.append(b.filename)
         beat_paths.append(p)
     if missing:
         raise FileNotFoundError(f"Missing {len(missing)} scene images in {images_dir}: {missing[:8]}")
