@@ -125,6 +125,10 @@ class Story2DScene(BaseModel):
     headline_line2: str = Field(default="", description="Short punchy ALL-CAPS line 2 (max 5 words)")
     highlight_words: list[str] = Field(default_factory=list, description="1-3 words from headline to highlight in gold/coral")
     narration_text: str = Field(description="Natural spoken Hindi Devanagari (if language=hi) or English line for TTS voiceover")
+    voice_direction: str = Field(
+        default="",
+        description="Concise acting & emotion direction for expressive TTS (e.g. 'Playful sarcastic Indian storyteller with energetic grin and crisp Reel pacing')",
+    )
     background: BackgroundName = "pastel_cream"
     bg_color_a: str = ""
     bg_color_b: str = ""

@@ -492,7 +492,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_s2d.add_argument("--handle", default="@realsarcastic3151", help="Bottom-right watermark handle")
     p_s2d.add_argument("--language", choices=["hi", "en"], default="hi")
     p_s2d.add_argument("--voice-gender", choices=["male", "female"], default="male")
-    p_s2d.add_argument("--voice-engine", choices=["auto", "gtts", "edge", "google_cloud"], default="auto")
+    p_s2d.add_argument("--voice-engine", choices=["auto", "gemini_tts", "google_cloud", "edge", "gtts"], default="auto")
     p_s2d.add_argument(
         "--bgm",
         choices=["auto", "comedy_quirky", "corporate_upbeat", "nostalgia_warm", "dramatic_reveal"],

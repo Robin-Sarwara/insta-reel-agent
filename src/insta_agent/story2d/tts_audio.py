@@ -37,6 +37,14 @@ GCP_VOICES: dict[tuple[str, str], str] = {
     ("en", "female"): "en-IN-Chirp3-HD-Aoede",
 }
 
+GEMINI_TTS_VOICES: dict[tuple[str, str], str] = {
+    ("hi", "male"): "Puck",
+    ("hi", "female"): "Aoede",
+    ("en", "male"): "Puck",
+    ("en", "female"): "Kore",
+}
+
+_INLINE_VOCAL_TAG_RE = re.compile(r"<\s*(?:laugh|sigh|gasp|breath|short\s+pause)\s*>", re.IGNORECASE)
 _EDGE_TTS_UNAVAILABLE = False
 _GTTS_USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -258,6 +266,106 @@ def _gcp_tts_save(text: str, voice_name: str, api_key: str, out_mp3: Path) -> bo
         return False
 
 
+def _strip_inline_vocal_tags(text: str) -> str:
+    """Remove Gemini inline vocal tags before sending text to non-Gemini TTS engines."""
+    cleaned = _INLINE_VOCAL_TAG_RE.sub(" ", str(text or ""))
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def _build_gemini_tts_payload(
+    text: str,
+    voice_name: str,
+    voice_direction: str,
+    language: str,
+) -> dict:
+    default_dir = (
+        "Expressive, charismatic Indian storyteller speaking natural conversational Hindi "
+        "with lively emotion, crisp comic timing, and authentic Instagram Reel energy."
+        if language == "hi"
+        else "Expressive, charismatic storyteller speaking with natural human emotion, "
+        "vivid emphasis, and crisp Instagram Reel pacing."
+    )
+    direction = (voice_direction or "").strip() or default_dir
+    return {
+        "contents": [
+            {
+                "role": "user",
+                "parts": [
+                    {
+                        "text": text,
+                        "speechMetadata": {"style": direction},
+                    }
+                ],
+            }
+        ],
+        "generationConfig": {
+            "responseModalities": ["AUDIO"],
+            "speechConfig": {
+                "voiceConfig": {
+                    "prebuiltVoiceConfig": {"voiceName": voice_name}
+                }
+            },
+        },
+    }
+
+
+def _write_pcm16_to_wav(path: Path, pcm_bytes: bytes, sample_rate: int = 24000) -> None:
+    with wave.open(str(path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        wf.writeframes(pcm_bytes)
+
+
+def _gemini_tts_save(
+    text: str,
+    voice_name: str,
+    api_key: str,
+    out_wav: Path,
+    *,
+    voice_direction: str = "",
+    language: str = "hi",
+    models: Sequence[str] = ("gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"),
+) -> str:
+    """Synthesize expressive acting narration via Gemini TTS. Returns model name used or ''."""
+    import base64
+
+    payload = _build_gemini_tts_payload(text, voice_name, voice_direction, language)
+    try:
+        with httpx.Client(timeout=45.0) as client:
+            for model in models:
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+                resp = client.post(url, params={"key": api_key}, json=payload)
+                if resp.status_code != 200:
+                    err_msg = (resp.text or "").replace(api_key, "***")[:240]
+                    logger.warning("Gemini TTS failed (%s) on %s: %s", resp.status_code, model, err_msg)
+                    continue
+                data = resp.json() or {}
+                candidates = data.get("candidates") or []
+                if not candidates:
+                    logger.warning("Gemini TTS returned no candidates on %s", model)
+                    continue
+                parts = ((candidates[0].get("content") or {}).get("parts")) or []
+                inline = next((p.get("inlineData") for p in parts if isinstance(p, dict) and p.get("inlineData")), None)
+                if not inline or not inline.get("data"):
+                    logger.warning("Gemini TTS returned no inlineData audio on %s", model)
+                    continue
+                raw_bytes = base64.b64decode(inline["data"])
+                mime = str(inline.get("mimeType") or "").lower()
+                if "wav" in mime or raw_bytes[:4] == b"RIFF":
+                    out_wav.write_bytes(raw_bytes)
+                else:
+                    rate_m = re.search(r"rate=(\d+)", mime)
+                    pcm_rate = int(rate_m.group(1)) if rate_m else 24000
+                    _write_pcm16_to_wav(out_wav, raw_bytes, sample_rate=pcm_rate)
+                if out_wav.exists() and out_wav.stat().st_size > 2000:
+                    return model
+        return ""
+    except Exception as exc:
+        logger.warning("Gemini TTS error (%s): %s", type(exc).__name__, str(exc).replace(api_key, "***")[:200])
+        return ""
+
+
 def synthesize_scene_voiceover(
     settings: Settings,
     text: str,
@@ -266,6 +374,7 @@ def synthesize_scene_voiceover(
     language: str = "hi",
     voice_gender: str = "male",
     voice_engine: str = "auto",
+    voice_direction: str = "",
     fps: int = 30,
     mock: bool = False,
 ) -> tuple[np.ndarray, float, list[float]]:
@@ -284,19 +393,42 @@ def synthesize_scene_voiceover(
 
     ffmpeg_exe = resolve_ffmpeg_exe(settings)
     raw_mp3 = out_wav.with_suffix(".mp3")
+    raw_src_wav = out_wav.with_name(f"_gem_{out_wav.name}")
+    src_audio_path = raw_mp3
+    plain_text = _strip_inline_vocal_tags(clean_text) or clean_text
     lang_key = "hi" if language == "hi" else "en"
     gen_key = "female" if voice_gender == "female" else "male"
 
     used_engine = ""
     used_voice = ""
-    if voice_engine in ("auto", "google_cloud"):
+    if voice_engine in ("auto", "gemini_tts"):
+        gem_key = (
+            getattr(settings, "gemini_api_key", "")
+            or os.getenv("GEMINI_API_KEY", "")
+        ).strip()
+        if gem_key:
+            gem_voice = GEMINI_TTS_VOICES[(lang_key, gen_key)]
+            used_model = _gemini_tts_save(
+                clean_text,
+                gem_voice,
+                gem_key,
+                raw_src_wav,
+                voice_direction=voice_direction,
+                language=lang_key,
+            )
+            if used_model:
+                used_engine = "gemini_tts"
+                used_voice = f"{used_model}:{gem_voice}"
+                src_audio_path = raw_src_wav
+
+    if not used_engine and voice_engine in ("auto", "google_cloud"):
         gcp_key = (
             getattr(settings, "google_cloud_tts_api_key", "")
             or os.getenv("GOOGLE_CLOUD_TTS_API_KEY", "")
         ).strip()
         if gcp_key:
             gcp_voice = GCP_VOICES[(lang_key, gen_key)]
-            if _gcp_tts_save(clean_text, gcp_voice, gcp_key, raw_mp3):
+            if _gcp_tts_save(plain_text, gcp_voice, gcp_key, raw_mp3):
                 used_engine = "google_cloud"
                 used_voice = gcp_voice
 
@@ -304,7 +436,7 @@ def synthesize_scene_voiceover(
         voice = EDGE_VOICES[(lang_key, gen_key)]
         rate = "+6%" if lang_key == "hi" else "+5%"
         try:
-            asyncio.run(_edge_tts_save(clean_text, voice, rate, raw_mp3))
+            asyncio.run(_edge_tts_save(plain_text, voice, rate, raw_mp3))
             if raw_mp3.exists() and raw_mp3.stat().st_size > 200:
                 used_engine = "edge"
                 used_voice = voice
@@ -316,12 +448,12 @@ def synthesize_scene_voiceover(
             logger.warning("edge-tts unavailable (%s); falling back to gtts for remaining scenes.", exc)
 
     if not used_engine:
-        if _gtts_http_save(clean_text, lang_key, raw_mp3):
+        if _gtts_http_save(plain_text, lang_key, raw_mp3):
             used_engine = "gtts"
             used_voice = f"gtts-{lang_key}"
 
     if not used_engine:
-        raise RuntimeError("All TTS backends failed (google_cloud, edge, gtts)")
+        raise RuntimeError("All TTS backends failed (gemini_tts, google_cloud, edge, gtts)")
 
     logger.info("Scene VO synthesized via %s (%s)", used_engine, used_voice)
 
@@ -333,9 +465,10 @@ def synthesize_scene_voiceover(
         audio_filter = ""
 
     tmp_raw = out_wav.with_name(f"_raw_{out_wav.name}")
-    samples = _load_wav_mono(ffmpeg_exe, raw_mp3, tmp_raw, audio_filter=audio_filter)
+    samples = _load_wav_mono(ffmpeg_exe, src_audio_path, tmp_raw, audio_filter=audio_filter)
     tmp_raw.unlink(missing_ok=True)
     raw_mp3.unlink(missing_ok=True)
+    raw_src_wav.unlink(missing_ok=True)
     samples = _trim_silence(samples, thresh=0.012, pad_sec=0.07)
     if len(samples) < int(SR * 0.6):
         pad = np.zeros(int(SR * 0.6) - len(samples), dtype=np.float32)
@@ -607,6 +740,7 @@ def build_story2d_master_audio(
             language=plan.language,
             voice_gender=plan.voice_gender,
             voice_engine=voice_engine,
+            voice_direction=getattr(sc, "voice_direction", ""),
             fps=fps,
             mock=mock,
         )

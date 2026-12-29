@@ -10,7 +10,9 @@ from insta_agent.config import Settings
 from insta_agent.story2d import run_story2d_pipeline
 from insta_agent.story2d.schemas import sanitize_custom_svg
 from insta_agent.story2d.tts_audio import (
+    _build_gemini_tts_payload,
     _split_tts_chunks,
+    _strip_inline_vocal_tags,
     synthesize_story_bgm,
     synthesize_story_sfx,
 )
@@ -66,6 +68,24 @@ def test_split_tts_chunks_preserves_hindi_and_english_words() -> None:
     assert len(chunks) >= 2
     assert all(0 < len(c) <= 180 for c in chunks)
     assert " ".join(sample.split()) == " ".join(" ".join(chunks).split())
+
+
+def test_strip_inline_vocal_tags_and_gemini_prompt() -> None:
+    line = "अरे भाई! <laugh> टिकट देखी? <short pause> दादी बीमार! <gasp> बस अब मोमोज़ खाओ <sigh>।"
+    stripped = _strip_inline_vocal_tags(line)
+    assert "<laugh>" not in stripped
+    assert "<short pause>" not in stripped
+    assert "<gasp>" not in stripped
+    assert "<sigh>" not in stripped
+    assert "अरे भाई!" in stripped and "दादी बीमार!" in stripped
+
+    payload = _build_gemini_tts_payload(line, "Puck", "Cheeky Indian stand-up comic", "hi")
+    part = payload["contents"][0]["parts"][0]
+    assert part["text"] == line
+    assert "# AUDIO PROFILE" not in part["text"]
+    assert "DIRECTOR'S NOTES" not in part["text"]
+    assert part["speechMetadata"]["style"] == "Cheeky Indian stand-up comic"
+    assert payload["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"] == "Puck"
 
 
 def test_story2d_offline_end_to_end_render(tmp_path: Path) -> None:
