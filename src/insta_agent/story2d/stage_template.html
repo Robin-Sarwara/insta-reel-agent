@@ -1,0 +1,735 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=1080, height=1920, initial-scale=1.0" />
+<title>Story2D Reel Stage</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 1080px;
+    height: 1920px;
+    overflow: hidden;
+    background: #111827;
+    font-family: "Arial Black", "Segoe UI Black", "Impact", "Noto Sans", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  #stage {
+    position: relative;
+    width: 1080px;
+    height: 1920px;
+    overflow: hidden;
+    background: #0f172a;
+  }
+  #scene-layer {
+    position: absolute;
+    inset: 0;
+    transform-origin: 50% 50%;
+  }
+  #bg-layer {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+  }
+  #headline-box {
+    position: absolute;
+    top: 105px;
+    left: 44px;
+    right: 44px;
+    z-index: 30;
+    text-align: center;
+    pointer-events: none;
+  }
+  .headline-line {
+    font-size: 62px;
+    line-height: 1.08;
+    font-weight: 900;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+    color: #ffffff;
+    -webkit-text-stroke: 8px #111111;
+    paint-order: stroke fill;
+    text-shadow: 0 7px 0 rgba(0, 0, 0, 0.88), 0 12px 24px rgba(0, 0, 0, 0.45);
+    margin-bottom: 6px;
+  }
+  .hl-gold { color: #FFE047; }
+  .hl-coral { color: #FF785A; }
+  #props-layer, #chars-layer {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+  #props-layer { z-index: 15; }
+  #chars-layer { z-index: 20; }
+  #watermark {
+    position: absolute;
+    right: 36px;
+    bottom: 48px;
+    z-index: 40;
+    font-size: 34px;
+    font-weight: 900;
+    color: #ffffff;
+    -webkit-text-stroke: 3px #000000;
+    paint-order: stroke fill;
+    text-shadow: 0 4px 10px rgba(0, 0, 0, 0.65);
+    letter-spacing: 0.3px;
+  }
+  .prop-wrap {
+    position: absolute;
+    transform-origin: 50% 50%;
+  }
+  .comic-card {
+    background: #ffffff;
+    border: 6px solid #151515;
+    border-radius: 26px;
+    box-shadow: 0 12px 0 rgba(0, 0, 0, 0.25);
+  }
+  .pill {
+    display: inline-block;
+    padding: 14px 28px;
+    border-radius: 18px;
+    border: 5px solid #151515;
+    color: #ffffff;
+    font-size: 32px;
+    font-weight: 900;
+    text-transform: uppercase;
+    white-space: nowrap;
+    box-shadow: 0 8px 0 rgba(0, 0, 0, 0.25);
+  }
+  .wave-anim { will-change: transform; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="scene-layer">
+    <div id="bg-layer"></div>
+    <div id="props-layer"></div>
+    <div id="chars-layer"></div>
+    <div id="headline-box"></div>
+  </div>
+  <div id="watermark"></div>
+</div>
+
+<script>
+const STORY_DATA = /*__STORY_DATA_JSON__*/ {};
+
+const stage = document.getElementById("stage");
+const sceneLayer = document.getElementById("scene-layer");
+const bgLayer = document.getElementById("bg-layer");
+const propsLayer = document.getElementById("props-layer");
+const charsLayer = document.getElementById("chars-layer");
+const headlineBox = document.getElementById("headline-box");
+const watermarkEl = document.getElementById("watermark");
+
+watermarkEl.textContent = STORY_DATA.handle || "@realsarcastic3151";
+
+function esc(s) {
+  return String(s || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function clamp01(x) { return Math.max(0, Math.min(1, x)); }
+
+function easeOutBack(x) {
+  const c1 = 1.70158, c3 = c1 + 1;
+  return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
+}
+
+function easeOutCubic(x) { return 1 - Math.pow(1 - x, 3); }
+
+function formatHeadlineLine(line, hlWords) {
+  if (!line) return "";
+  const hlSet = new Set((hlWords || []).map(w => String(w).toUpperCase().replace(/[^A-Z0-9!=?]/g, "")));
+  return line.split(/\s+/).map((tok, i) => {
+    const clean = tok.toUpperCase().replace(/[^A-Z0-9!=?]/g, "");
+    if (hlSet.has(clean)) {
+      const cls = i % 2 === 0 ? "hl-gold" : "hl-coral";
+      return `<span class="${cls}">${esc(tok)}</span>`;
+    }
+    return esc(tok);
+  }).join(" ");
+}
+
+function renderBackground(bg, tLocal, colorA, colorB) {
+  const waveShift = (tLocal * 72) % 240;
+  const sway = Math.sin(tLocal * 2.1) * 4.5;
+  const bulbGlow = 0.85 + 0.15 * Math.sin(tLocal * 4.2);
+
+  if (bg === "beach") {
+    const wavePaths = [0, 1, 2, 3].map(r => {
+      const y = 1090 + r * 58;
+      return `<path d="M ${-240 + waveShift * (r % 2 === 0 ? 1 : -1)} ${y}
+        Q ${-120 + waveShift * (r % 2 === 0 ? 1 : -1)} ${y - 18}, ${0 + waveShift * (r % 2 === 0 ? 1 : -1)} ${y}
+        T ${240 + waveShift * (r % 2 === 0 ? 1 : -1)} ${y} T ${480 + waveShift * (r % 2 === 0 ? 1 : -1)} ${y}
+        T ${720 + waveShift * (r % 2 === 0 ? 1 : -1)} ${y} T ${960 + waveShift * (r % 2 === 0 ? 1 : -1)} ${y}
+        T ${1200 + waveShift * (r % 2 === 0 ? 1 : -1)} ${y} T ${1440 + waveShift * (r % 2 === 0 ? 1 : -1)} ${y}"
+        fill="none" stroke="rgba(255,255,255,0.55)" stroke-width="6" stroke-linecap="round"/>`;
+    }).join("");
+    return `<svg viewBox="0 0 1080 1920" width="1080" height="1920">
+      <defs>
+        <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#38BDF8"/>
+          <stop offset="100%" stop-color="#BAE6FD"/>
+        </linearGradient>
+      </defs>
+      <rect width="1080" height="1060" fill="url(#sky)"/>
+      <circle cx="845" cy="480" r="108" fill="#FFE047" stroke="#F59E0B" stroke-width="8"/>
+      <rect y="1020" width="1080" height="320" fill="#0284C7"/>
+      ${wavePaths}
+      <rect y="1325" width="1080" height="595" fill="#FDE08D"/>
+      <path d="M 0 1325 Q 540 1290 1080 1325" fill="none" stroke="#F59E0B" stroke-width="4" opacity="0.5"/>
+      <!-- Umbrella -->
+      <line x1="850" y1="1380" x2="850" y2="1060" stroke="#7C2D12" stroke-width="14" stroke-linecap="round"/>
+      <path d="M 650 1120 Q 850 920 1050 1120 Z" fill="#EF4444" stroke="#151515" stroke-width="6"/>
+      <!-- Swaying Palm Tree -->
+      <g transform="translate(150,1360) rotate(${sway * 0.45})">
+        <path d="M -22 0 Q 25 -290 -10 -580 L 22 -580 Q 65 -290 22 0 Z" fill="#A16207" stroke="#151515" stroke-width="5"/>
+        <g transform="translate(6,-575) rotate(${sway})">
+          <path d="M 0 0 Q -140 -60 -240 20 Q -120 -10 0 18 Z" fill="#16A34A" stroke="#151515" stroke-width="5"/>
+          <path d="M 0 0 Q -120 -150 -190 -110 Q -80 -80 0 0 Z" fill="#22C55E" stroke="#151515" stroke-width="5"/>
+          <path d="M 0 0 Q 130 -140 230 -80 Q 100 -55 0 0 Z" fill="#16A34A" stroke="#151515" stroke-width="5"/>
+          <path d="M 0 0 Q 145 -20 250 70 Q 115 20 0 18 Z" fill="#22C55E" stroke="#151515" stroke-width="5"/>
+          <path d="M 0 0 Q -40 -190 40 -220 Q 20 -95 0 0 Z" fill="#15803D" stroke="#151515" stroke-width="5"/>
+        </g>
+      </g>
+    </svg>`;
+  }
+
+  if (bg === "dark_bulb") {
+    return `<svg viewBox="0 0 1080 1920" width="1080" height="1920">
+      <defs>
+        <radialGradient id="bulb" cx="15%" cy="19%" r="48%">
+          <stop offset="0%" stop-color="rgba(255,224,71,${0.48 * bulbGlow})"/>
+          <stop offset="100%" stop-color="rgba(30,41,59,0)"/>
+        </radialGradient>
+      </defs>
+      <rect width="1080" height="1500" fill="#253244"/>
+      <rect y="1500" width="1080" height="420" fill="#1E293B"/>
+      <rect width="1080" height="1920" fill="url(#bulb)"/>
+      <line x1="160" y1="0" x2="160" y2="330" stroke="#0F172A" stroke-width="8"/>
+      <circle cx="160" cy="365" r="36" fill="#FFE047" stroke="#151515" stroke-width="5"/>
+      <rect x="142" y="316" width="36" height="22" rx="6" fill="#64748B" stroke="#151515" stroke-width="4"/>
+    </svg>`;
+  }
+
+  if (bg === "brick_wall") {
+    let bricks = "";
+    for (let row = 0; row < 16; row++) {
+      const y = row * 94;
+      const offset = (row % 2) * 90;
+      for (let col = -1; col < 7; col++) {
+        const x = col * 180 + offset;
+        const shade = (row + col) % 3 === 0 ? "#DC2626" : (row + col) % 3 === 1 ? "#EF4444" : "#E11D48";
+        bricks += `<rect x="${x}" y="${y}" width="174" height="86" rx="4" fill="${shade}" stroke="#7F1D1D" stroke-width="5"/>`;
+      }
+    }
+    return `<svg viewBox="0 0 1080 1920" width="1080" height="1920">
+      <rect width="1080" height="1500" fill="#991B1B"/>
+      ${bricks}
+      <rect y="1500" width="1080" height="420" fill="#FDE047" stroke="#151515" stroke-width="6"/>
+    </svg>`;
+  }
+
+  if (bg === "split_pink_blue") {
+    return `<svg viewBox="0 0 1080 1920" width="1080" height="1920">
+      <rect x="0" y="0" width="540" height="1920" fill="#FCA5A5"/>
+      <rect x="540" y="0" width="540" height="1920" fill="#93C5FD"/>
+      <line x1="540" y1="0" x2="540" y2="1920" stroke="#151515" stroke-width="8"/>
+      <rect y="1540" width="540" height="380" fill="#F87171" opacity="0.45"/>
+      <rect x="540" y="1540" width="540" height="380" fill="#60A5FA" opacity="0.45"/>
+    </svg>`;
+  }
+
+  if (bg === "sunset_street") {
+    return `<svg viewBox="0 0 1080 1920" width="1080" height="1920">
+      <defs>
+        <linearGradient id="sun" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#312E81"/>
+          <stop offset="48%" stop-color="#C2410C"/>
+          <stop offset="78%" stop-color="#F59E0B"/>
+          <stop offset="100%" stop-color="#FBBF24"/>
+        </linearGradient>
+      </defs>
+      <rect width="1080" height="1480" fill="url(#sun)"/>
+      <rect y="1460" width="1080" height="460" fill="#334155"/>
+      <line x1="0" y1="1460" x2="1080" y2="1460" stroke="#151515" stroke-width="6"/>
+      <rect x="60" y="1660" width="150" height="18" rx="9" fill="#FFE047"/>
+      <rect x="460" y="1660" width="150" height="18" rx="9" fill="#FFE047"/>
+      <rect x="860" y="1660" width="150" height="18" rx="9" fill="#FFE047"/>
+    </svg>`;
+  }
+
+  if (bg === "office_navy") {
+    return `<svg viewBox="0 0 1080 1920" width="1080" height="1920">
+      <rect width="1080" height="1460" fill="#0F172A"/>
+      <rect x="90" y="340" width="900" height="620" rx="22" fill="#1E293B" stroke="#334155" stroke-width="6"/>
+      <rect y="1460" width="1080" height="460" fill="#334155"/>
+      <line x1="0" y1="1460" x2="1080" y2="1460" stroke="#0F172A" stroke-width="6"/>
+    </svg>`;
+  }
+
+  if (bg === "night_city") {
+    const blds = [
+      [0, 960, 180, 580], [170, 820, 190, 720], [350, 1020, 160, 520],
+      [500, 760, 210, 780], [700, 920, 170, 620], [860, 860, 220, 680],
+    ].map(([x, y, w, h]) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#1E293B" stroke="#0F172A" stroke-width="4"/>`).join("");
+    return `<svg viewBox="0 0 1080 1920" width="1080" height="1920">
+      <rect width="1080" height="1920" fill="#0F172A"/>
+      <circle cx="840" cy="400" r="78" fill="#FEF08A"/>
+      ${blds}
+      <rect y="1520" width="1080" height="400" fill="#111827"/>
+    </svg>`;
+  }
+
+  if (bg === "sky_blue") {
+    return `<svg viewBox="0 0 1080 1920" width="1080" height="1920">
+      <rect width="1080" height="1920" fill="${esc(colorA || '#DCEEFF')}"/>
+      <rect y="1500" width="1080" height="420" fill="#BFDBFE"/>
+    </svg>`;
+  }
+
+  if (bg === "classroom") {
+    return `<svg viewBox="0 0 1080 1920" width="1080" height="1920">
+      <rect width="1080" height="1480" fill="#FEF3C7"/>
+      <rect x="110" y="420" width="860" height="500" rx="18" fill="#14532D" stroke="#92400E" stroke-width="18"/>
+      <rect y="1480" width="1080" height="440" fill="#D97706" opacity="0.45"/>
+    </svg>`;
+  }
+
+  if (bg === "home_warm") {
+    return `<svg viewBox="0 0 1080 1920" width="1080" height="1920">
+      <rect width="1080" height="1480" fill="#FFEDD5"/>
+      <rect y="1480" width="1080" height="440" fill="#FDBA74"/>
+      <line x1="0" y1="1480" x2="1080" y2="1480" stroke="#151515" stroke-width="6"/>
+    </svg>`;
+  }
+
+  // Default: pastel_cream
+  return `<svg viewBox="0 0 1080 1920" width="1080" height="1920">
+    <rect width="1080" height="1500" fill="${esc(colorA || '#FEF6D8')}"/>
+    <rect y="1500" width="1080" height="420" fill="${esc(colorB || '#FDE68A')}"/>
+    <line x1="0" y1="1500" x2="1080" y2="1500" stroke="#151515" stroke-width="5" opacity="0.18"/>
+  </svg>`;
+}
+
+function renderHair(style, capColor) {
+  if (style === "cap") {
+    return `
+      <path d="M 48 92 C 44 38, 156 38, 152 92 Z" fill="${esc(capColor || '#EF4444')}" stroke="#151515" stroke-width="5"/>
+      <path d="M 42 90 L 168 88 Q 178 96 164 102 L 42 100 Z" fill="${esc(capColor || '#EF4444')}" stroke="#151515" stroke-width="5"/>
+      <path d="M 46 98 Q 36 122 52 132 M 154 98 Q 164 122 148 132" stroke="#151515" stroke-width="10" stroke-linecap="round" fill="none"/>`;
+  }
+  if (style === "curly") {
+    return `<path d="M 42 104 C 28 74, 48 48, 70 50 C 82 28, 118 28, 130 50 C 152 48, 172 74, 158 104 C 150 90, 140 78, 100 76 C 60 78, 50 90, 42 104 Z" fill="#1F2937" stroke="#151515" stroke-width="5"/>`;
+  }
+  if (style === "neat") {
+    return `<path d="M 46 104 C 42 46, 158 46, 154 104 C 138 78, 62 78, 46 104 Z" fill="#18181B" stroke="#151515" stroke-width="5"/>`;
+  }
+  if (style === "bun") {
+    return `
+      <circle cx="100" cy="40" r="24" fill="#18181B" stroke="#151515" stroke-width="5"/>
+      <path d="M 44 106 C 42 48, 158 48, 156 106 C 140 76, 60 76, 44 106 Z" fill="#18181B" stroke="#151515" stroke-width="5"/>`;
+  }
+  if (style === "ponytail") {
+    return `
+      <path d="M 150 76 Q 192 92 178 158 Q 160 130 148 102 Z" fill="#18181B" stroke="#151515" stroke-width="5"/>
+      <path d="M 44 106 C 42 48, 158 48, 156 106 C 140 76, 60 76, 44 106 Z" fill="#18181B" stroke="#151515" stroke-width="5"/>`;
+  }
+  if (style === "bald") return "";
+  // Default: spiky
+  return `<path d="M 44 102 L 32 72 L 56 66 L 52 38 L 78 52 L 96 24 L 114 50 L 140 32 L 138 62 L 166 64 L 154 102 C 134 74, 66 74, 44 102 Z" fill="#18181B" stroke="#151515" stroke-width="5" stroke-linejoin="round"/>`;
+}
+
+function renderEyes(expr, blink) {
+  if (blink) {
+    return `<line x1="70" y1="108" x2="88" y2="108" stroke="#151515" stroke-width="5" stroke-linecap="round"/>
+            <line x1="112" y1="108" x2="130" y2="108" stroke="#151515" stroke-width="5" stroke-linecap="round"/>`;
+  }
+  if (expr === "dizzy") {
+    return `
+      <g stroke="#151515" stroke-width="4" fill="none">
+        <circle cx="78" cy="108" r="13"/><path d="M 78 108 m -7 0 a 7 7 0 1 0 14 0 a 4 4 0 1 0 -8 0"/>
+        <circle cx="122" cy="108" r="13"/><path d="M 122 108 m -7 0 a 7 7 0 1 0 14 0 a 4 4 0 1 0 -8 0"/>
+      </g>`;
+  }
+  if (expr === "laugh") {
+    return `<path d="M 66 110 Q 78 96 90 110" fill="none" stroke="#151515" stroke-width="5" stroke-linecap="round"/>
+            <path d="M 110 110 Q 122 96 134 110" fill="none" stroke="#151515" stroke-width="5" stroke-linecap="round"/>`;
+  }
+  if (expr === "shocked" || expr === "sweating") {
+    return `<circle cx="78" cy="108" r="11" fill="#fff" stroke="#151515" stroke-width="4"/>
+            <circle cx="122" cy="108" r="11" fill="#fff" stroke="#151515" stroke-width="4"/>
+            <circle cx="78" cy="108" r="4.5" fill="#151515"/>
+            <circle cx="122" cy="108" r="4.5" fill="#151515"/>`;
+  }
+  if (expr === "angry") {
+    return `<line x1="65" y1="92" x2="90" y2="100" stroke="#151515" stroke-width="5" stroke-linecap="round"/>
+            <line x1="135" y1="92" x2="110" y2="100" stroke="#151515" stroke-width="5" stroke-linecap="round"/>
+            <circle cx="78" cy="110" r="6" fill="#151515"/><circle cx="122" cy="110" r="6" fill="#151515"/>`;
+  }
+  if (expr === "sad") {
+    return `<line x1="66" y1="96" x2="86" y2="90" stroke="#151515" stroke-width="4" stroke-linecap="round"/>
+            <line x1="134" y1="96" x2="114" y2="90" stroke="#151515" stroke-width="4" stroke-linecap="round"/>
+            <circle cx="78" cy="110" r="5.5" fill="#151515"/><circle cx="122" cy="110" r="5.5" fill="#151515"/>`;
+  }
+  return `<circle cx="78" cy="108" r="6.5" fill="#151515"/><circle cx="122" cy="108" r="6.5" fill="#151515"/>`;
+}
+
+function renderMouth(expr, talkOpen) {
+  if (expr === "shocked" || expr === "sweating") {
+    const ry = 12 + talkOpen * 8;
+    return `<ellipse cx="100" cy="138" rx="13" ry="${ry}" fill="#991B1B" stroke="#151515" stroke-width="4"/>`;
+  }
+  if (expr === "sad" || expr === "dizzy") {
+    if (talkOpen > 0.35) {
+      return `<ellipse cx="100" cy="140" rx="13" ry="${5 + talkOpen * 7}" fill="#7F1D1D" stroke="#151515" stroke-width="4"/>`;
+    }
+    return `<path d="M 80 144 Q 100 128 120 144" fill="none" stroke="#151515" stroke-width="5" stroke-linecap="round"/>`;
+  }
+  if (expr === "angry") {
+    return `<rect x="82" y="132" width="36" height="${10 + talkOpen * 8}" rx="5" fill="#fff" stroke="#151515" stroke-width="4"/>`;
+  }
+  if (expr === "laugh") {
+    return `<path d="M 74 126 Q 100 ${158 + talkOpen * 10} 126 126 Z" fill="#991B1B" stroke="#151515" stroke-width="4"/>
+            <path d="M 80 128 L 120 128" stroke="#fff" stroke-width="6"/>`;
+  }
+  if (talkOpen > 0.25) {
+    const h = 8 + talkOpen * 15;
+    return `<path d="M 78 130 Q 100 ${130 + h * 1.9} 122 130 Z" fill="#991B1B" stroke="#151515" stroke-width="4"/>`;
+  }
+  return `<path d="M 78 130 Q 100 148 122 130" fill="none" stroke="#151515" stroke-width="5" stroke-linecap="round"/>`;
+}
+
+function renderCharacterSVG(ch, tLocal, talkEnv) {
+  const bob = Math.sin(tLocal * 3.8 + (ch.x_pct || 0)) * 5.0;
+  const wave = Math.sin(tLocal * 7.5 + (ch.x_pct || 0)) * 18.0;
+  const blink = (Math.floor(tLocal * 1.1 + (ch.x_pct || 0) * 0.1) % 5 === 0) && ((tLocal * 1.1) % 1 < 0.12);
+  const talkOpen = ch.speak ? clamp01(talkEnv) : 0;
+
+  let leftArm = `<line x1="62" y1="186" x2="26" y2="${228 + wave * 0.3}" stroke="#151515" stroke-width="18" stroke-linecap="round"/>
+                 <line x1="62" y1="186" x2="26" y2="${228 + wave * 0.3}" stroke="${esc(ch.shirt_color)}" stroke-width="10" stroke-linecap="round"/>
+                 <circle cx="24" cy="${232 + wave * 0.3}" r="11" fill="${esc(ch.skin_color)}" stroke="#151515" stroke-width="4"/>`;
+  let rightArm = `<line x1="138" y1="186" x2="174" y2="${228 - wave * 0.3}" stroke="#151515" stroke-width="18" stroke-linecap="round"/>
+                  <line x1="138" y1="186" x2="174" y2="${228 - wave * 0.3}" stroke="${esc(ch.shirt_color)}" stroke-width="10" stroke-linecap="round"/>
+                  <circle cx="176" cy="${232 - wave * 0.3}" r="11" fill="${esc(ch.skin_color)}" stroke="#151515" stroke-width="4"/>`;
+
+  if (ch.pose === "both_hands_up") {
+    leftArm = `<line x1="62" y1="184" x2="18" y2="${132 + wave * 0.6}" stroke="#151515" stroke-width="18" stroke-linecap="round"/>
+               <line x1="62" y1="184" x2="18" y2="${132 + wave * 0.6}" stroke="${esc(ch.shirt_color)}" stroke-width="10" stroke-linecap="round"/>
+               <circle cx="16" cy="${128 + wave * 0.6}" r="11" fill="${esc(ch.skin_color)}" stroke="#151515" stroke-width="4"/>`;
+    rightArm = `<line x1="138" y1="184" x2="182" y2="${132 - wave * 0.6}" stroke="#151515" stroke-width="18" stroke-linecap="round"/>
+                <line x1="138" y1="184" x2="182" y2="${132 - wave * 0.6}" stroke="${esc(ch.shirt_color)}" stroke-width="10" stroke-linecap="round"/>
+                <circle cx="184" cy="${128 - wave * 0.6}" r="11" fill="${esc(ch.skin_color)}" stroke="#151515" stroke-width="4"/>`;
+  } else if (ch.pose === "wave") {
+    rightArm = `<line x1="138" y1="184" x2="184" y2="${126 + wave}" stroke="#151515" stroke-width="18" stroke-linecap="round"/>
+                <line x1="138" y1="184" x2="184" y2="${126 + wave}" stroke="${esc(ch.shirt_color)}" stroke-width="10" stroke-linecap="round"/>
+                <circle cx="186" cy="${122 + wave}" r="11" fill="${esc(ch.skin_color)}" stroke="#151515" stroke-width="4"/>`;
+  } else if (ch.pose === "shrug") {
+    leftArm = `<path d="M 62 186 L 26 206 L 14 176" fill="none" stroke="#151515" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+               <path d="M 62 186 L 26 206 L 14 176" fill="none" stroke="${esc(ch.shirt_color)}" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+               <circle cx="14" cy="172" r="11" fill="${esc(ch.skin_color)}" stroke="#151515" stroke-width="4"/>`;
+    rightArm = `<path d="M 138 186 L 174 206 L 186 176" fill="none" stroke="#151515" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+                <path d="M 138 186 L 174 206 L 186 176" fill="none" stroke="${esc(ch.shirt_color)}" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+                <circle cx="186" cy="172" r="11" fill="${esc(ch.skin_color)}" stroke="#151515" stroke-width="4"/>`;
+  }
+
+  const sweat = (ch.expression === "sweating" || ch.expression === "shocked")
+    ? `<path d="M 142 84 Q 156 108 142 118 Q 128 108 142 84 Z" fill="#38BDF8" stroke="#151515" stroke-width="3.5" transform="translate(0,${(tLocal * 20) % 10})"/>`
+    : "";
+  const glasses = ch.has_glasses
+    ? `<g fill="none" stroke="#151515" stroke-width="4.5">
+         <circle cx="78" cy="108" r="16"/><circle cx="122" cy="108" r="16"/>
+         <line x1="94" y1="108" x2="106" y2="108"/>
+       </g>` : "";
+  const tie = ch.has_tie
+    ? `<polygon points="94,168 106,168 110,226 100,242 90,226" fill="#DC2626" stroke="#151515" stroke-width="3.5"/>` : "";
+  const badge = ch.has_id_badge
+    ? `<rect x="112" y="196" width="22" height="30" rx="4" fill="#F8FAFC" stroke="#151515" stroke-width="3"/>
+       <rect x="116" y="202" width="14" height="8" fill="#3B82F6"/>` : "";
+
+  return `<svg viewBox="0 0 200 350" width="260" height="455" style="overflow:visible;">
+    <ellipse cx="100" cy="336" rx="68" ry="13" fill="rgba(0,0,0,0.28)"/>
+    <g transform="translate(0,${bob})">
+      ${leftArm}${rightArm}
+      <!-- Legs -->
+      <rect x="70" y="256" width="24" height="72" rx="8" fill="${esc(ch.pants_color)}" stroke="#151515" stroke-width="5"/>
+      <rect x="106" y="256" width="24" height="72" rx="8" fill="${esc(ch.pants_color)}" stroke="#151515" stroke-width="5"/>
+      <ellipse cx="78" cy="330" rx="22" ry="10" fill="#1F2937" stroke="#151515" stroke-width="4.5"/>
+      <ellipse cx="122" cy="330" rx="22" ry="10" fill="#1F2937" stroke="#151515" stroke-width="4.5"/>
+      <!-- Torso -->
+      <rect x="58" y="164" width="84" height="100" rx="24" fill="${esc(ch.shirt_color)}" stroke="#151515" stroke-width="5.5"/>
+      ${tie}${badge}
+      <!-- Neck & Head -->
+      <rect x="88" y="148" width="24" height="22" fill="${esc(ch.skin_color)}" stroke="#151515" stroke-width="4"/>
+      <circle cx="48" cy="112" r="10" fill="${esc(ch.skin_color)}" stroke="#151515" stroke-width="4.5"/>
+      <circle cx="152" cy="112" r="10" fill="${esc(ch.skin_color)}" stroke="#151515" stroke-width="4.5"/>
+      <circle cx="100" cy="108" r="54" fill="${esc(ch.skin_color)}" stroke="#151515" stroke-width="5.5"/>
+      ${renderHair(ch.hair_style, ch.cap_color)}
+      ${renderEyes(ch.expression, blink)}
+      ${glasses}
+      ${renderMouth(ch.expression, talkOpen)}
+      ${sweat}
+    </g>
+  </svg>`;
+}
+
+function renderStarburstBadge(text, bgColor, sizePx = 210) {
+  const txt = String(text || "");
+  const pts = [];
+  const spikes = 12;
+  for (let i = 0; i < spikes * 2; i++) {
+    const r = i % 2 === 0 ? sizePx * 0.49 : sizePx * 0.39;
+    const ang = (i * Math.PI) / spikes - Math.PI / 2;
+    pts.push(`${sizePx / 2 + Math.cos(ang) * r},${sizePx / 2 + Math.sin(ang) * r}`);
+  }
+  const lenFactor = txt.length >= 8 ? 0.105 : txt.length >= 6 ? 0.12 : 0.145;
+  const fontPx = Math.max(20, Math.round(sizePx * lenFactor));
+  return `<div style="position:relative;width:${sizePx}px;height:${sizePx}px;display:flex;align-items:center;justify-content:center;">
+    <svg viewBox="0 0 ${sizePx} ${sizePx}" width="${sizePx}" height="${sizePx}" style="position:absolute;inset:0;filter:drop-shadow(0 8px 0 rgba(0,0,0,0.35));">
+      <polygon points="${pts.join(" ")}" fill="${esc(bgColor)}" stroke="#151515" stroke-width="6" stroke-linejoin="round"/>
+    </svg>
+    <div style="position:relative;z-index:2;max-width:${Math.round(sizePx * 0.72)}px;font-size:${fontPx}px;font-weight:900;color:#111;text-align:center;line-height:1.05;padding:0 8px;overflow-wrap:break-word;">${esc(txt)}</div>
+  </div>`;
+}
+
+function renderPropHTML(pr, tLocal, dur) {
+  const dStart = (pr.delay_frac || 0) * dur;
+  const elapsed = tLocal - dStart;
+  if (elapsed < 0) return "";
+  const pop = easeOutBack(clamp01(elapsed / 0.32));
+  const cx = (pr.x_pct / 100) * 1080;
+  const cy = (pr.y_pct / 100) * 1920;
+  const sc = (pr.scale || 1.0) * Math.max(0.01, pop);
+
+  let inner = "";
+  if (pr.kind === "starburst") {
+    inner = renderStarburstBadge(pr.title || "BOOM!", pr.accent_color || "#FFE047", 240);
+  } else if (pr.kind === "whatsapp_phone") {
+    const items = (pr.items || []).slice(0, 4);
+    const span = Math.max(0.6, dur - dStart - 0.3);
+    const rows = items.map((msg, i) => {
+      const mStart = (i / Math.max(1, items.length)) * span * 0.78;
+      const mProg = clamp01((elapsed - mStart) / 0.28);
+      if (mProg <= 0) return "";
+      const isLast = i === items.length - 1;
+      const bg = isLast ? "#FEF08A" : (i % 2 === 0 ? "#DCFCE7" : "#FFFFFF");
+      return `<div style="background:${bg};border:4px solid #151515;border-radius:18px;padding:18px 22px;margin:14px 0;font-size:28px;color:#111;font-weight:800;text-align:center;transform:scale(${easeOutBack(mProg)});">${esc(msg)}</div>`;
+    }).join("");
+    const cntProg = easeOutCubic(clamp01(elapsed / Math.max(0.8, span * 0.7)));
+    const cntVal = Math.round((pr.counter_start || 0) + ((pr.counter_end || 500) - (pr.counter_start || 0)) * cntProg);
+    inner = `<div style="position:relative;width:540px;height:690px;background:#F1F5F9;border:16px solid #1E293B;border-radius:52px;box-shadow:0 20px 45px rgba(0,0,0,0.45);overflow:hidden;">
+      <div style="background:#065F46;color:#fff;padding:24px;font-size:32px;font-weight:900;text-align:center;letter-spacing:0.5px;">${esc(pr.title || "GROUP CHAT")}</div>
+      <div style="padding:18px 24px;">${rows}</div>
+    </div>
+    <div style="position:absolute;top:-54px;right:-60px;">${renderStarburstBadge(String(cntVal), "#EF4444", 156)}</div>`;
+  } else if (pr.kind === "laptop_counter") {
+    const cntProg = easeOutCubic(clamp01(elapsed / Math.max(0.7, (dur - dStart) * 0.65)));
+    const cntVal = Math.round((pr.counter_start || 0) + ((pr.counter_end || 47) - (pr.counter_start || 0)) * cntProg);
+    const colors = ["#EF4444", "#F59E0B", "#EC4899", "#38BDF8"];
+    const coords = [[-220, -250], [220, -250], [-220, 210], [220, 210]];
+    const pills = (pr.items || []).slice(0, 4).map((txt, i) => {
+      const pProg = clamp01((elapsed - i * 0.25) / 0.26);
+      if (pProg <= 0) return "";
+      return `<div class="pill" style="position:absolute;left:50%;top:50%;background:${colors[i % colors.length]};transform:translate(-50%,-50%) translate(${coords[i][0]}px,${coords[i][1]}px) scale(${easeOutBack(pProg)});">${esc(txt)}</div>`;
+    }).join("");
+    inner = `<div style="position:relative;width:620px;height:380px;">
+      <div style="width:580px;height:330px;margin:0 auto;background:#0F172A;border:12px solid #475569;border-radius:26px;display:flex;flex-direction:column;align-items:center;justify-content:center;box-shadow:0 16px 34px rgba(0,0,0,0.4);">
+        <div style="font-size:122px;color:#EF4444;font-weight:900;line-height:1;">${cntVal}</div>
+        <div style="font-size:40px;color:#FFE047;font-weight:900;margin-top:8px;">${esc(pr.title || "PROBLEMS!")}</div>
+      </div>
+      <div style="width:650px;height:28px;margin:-4px auto 0;background:#64748B;border:5px solid #151515;border-radius:0 0 22px 22px;"></div>
+      ${pills}
+    </div>`;
+  } else if (pr.kind === "ticket_card") {
+    inner = `<div class="comic-card" style="width:650px;padding:30px 40px;text-align:center;border-top:18px solid ${esc(pr.accent_color || '#EF4444')};">
+      <div style="font-size:24px;color:#64748B;font-weight:900;letter-spacing:2px;margin-bottom:6px;">✈ BOARDING PASS</div>
+      <div style="font-size:42px;color:#111;font-weight:900;letter-spacing:0.6px;">${esc(pr.title || "TICKET")}</div>
+      <div style="border-top:4px dashed #CBD5E1;margin:18px 0;"></div>
+      <div style="font-size:48px;color:#DC2626;font-weight:900;">${esc(pr.subtitle || "")}</div>
+    </div>`;
+  } else if (pr.kind === "speech_bubble") {
+    const tail = pr.tail_dir === "right"
+      ? `<div style="position:absolute;right:-26px;top:40%;width:0;height:0;border-top:18px solid transparent;border-bottom:18px solid transparent;border-left:28px solid #151515;"></div>`
+      : `<div style="position:absolute;left:-26px;top:40%;width:0;height:0;border-top:18px solid transparent;border-bottom:18px solid transparent;border-right:28px solid #151515;"></div>`;
+    inner = `<div class="comic-card" style="position:relative;max-width:460px;padding:26px 32px;font-size:32px;color:#111;font-weight:800;text-align:center;line-height:1.25;">${esc(pr.title || pr.subtitle || "")}${tail}</div>`;
+  } else if (pr.kind === "excuse_cards") {
+    const isHex = (s) => /^#[0-9a-f]{3,8}$/i.test(String(s || "").trim());
+    const cards = (pr.items || []).slice(0, 2).map((raw, i) => {
+      let [top, mid, bot, col] = String(raw).split("|");
+      if (!col && isHex(bot)) {
+        col = bot.trim();
+        bot = "";
+      }
+      const pProg = clamp01((elapsed - i * 0.45) / 0.28);
+      if (pProg <= 0) return `<div style="width:370px;"></div>`;
+      const accent = col || (i === 0 ? "#EF4444" : "#3B82F6");
+      return `<div class="comic-card" style="width:370px;padding:28px 22px;text-align:center;border-top:14px solid ${esc(accent)};transform:scale(${easeOutBack(pProg)});">
+        <div style="font-size:26px;color:#475569;font-weight:900;">${esc(top || "")}</div>
+        <div style="font-size:42px;color:${bot ? '#111' : esc(accent)};font-weight:900;margin:${bot ? '16px 0' : '22px 0 6px'};line-height:1.12;">${esc(mid || "")}</div>
+        ${bot ? `<div style="font-size:34px;color:${esc(accent)};font-weight:900;">${esc(bot)}</div>` : ""}
+      </div>`;
+    }).join("");
+    inner = `<div style="display:flex;gap:52px;align-items:center;justify-content:center;">${cards}</div>`;
+  } else if (pr.kind === "comparison_cards") {
+    const cards = (pr.items || []).slice(0, 2).map((raw, i) => {
+      const [top, mid, bot, mark] = String(raw).split("|");
+      const xSvg = (mark || "").toUpperCase() === "X"
+        ? `<div style="font-size:84px;color:#EF4444;font-weight:900;line-height:1;margin:8px 0;">✖</div>` : "";
+      return `<div class="comic-card" style="width:390px;padding:28px 22px;text-align:center;">
+        <div style="font-size:30px;color:#111;font-weight:900;">${esc(top || "")}</div>
+        ${xSvg}
+        <div style="font-size:42px;color:#DC2626;font-weight:900;margin:14px 0;">${esc(mid || "")}</div>
+        <div style="font-size:30px;color:#334155;font-weight:900;">${esc(bot || "")}</div>
+      </div>`;
+    }).join("");
+    inner = `<div style="display:flex;gap:80px;align-items:center;justify-content:center;">${cards}</div>`;
+  } else if (pr.kind === "orbit_cycle") {
+    const items = (pr.items || []).slice(0, 3);
+    const rot = tLocal * 0.6;
+    const boxes = items.map((raw, i) => {
+      const [t1, t2, col] = String(raw).split("|");
+      const ang = rot + (i * Math.PI * 2) / Math.max(1, items.length);
+      const bx = Math.cos(ang) * 265;
+      const by = Math.sin(ang) * 205;
+      return `<div style="position:absolute;left:50%;top:50%;width:240px;padding:18px;border-radius:18px;background:${esc(col || '#2563EB')};border:5px solid #151515;color:#fff;text-align:center;transform:translate(-50%,-50%) translate(${bx}px,${by}px);box-shadow:0 8px 0 rgba(0,0,0,0.22);">
+        <div style="font-size:28px;font-weight:900;">${esc(t1 || "")}</div>
+        <div style="font-size:22px;font-weight:700;opacity:0.95;">${esc(t2 || "")}</div>
+      </div>`;
+    }).join("");
+    inner = `<div style="position:relative;width:620px;height:480px;">
+      <svg viewBox="0 0 620 480" width="620" height="480" style="position:absolute;inset:0;">
+        <ellipse cx="310" cy="240" rx="265" ry="205" fill="none" stroke="#1E3A8A" stroke-width="7" stroke-dasharray="18 14"/>
+      </svg>${boxes}
+    </div>`;
+  } else if (pr.kind === "thought_bubbles") {
+    const coords = [[-220, -140], [210, -110], [0, 30]];
+    const clouds = (pr.items || []).slice(0, 3).map((txt, i) => {
+      const pProg = clamp01((elapsed - i * 0.32) / 0.3);
+      if (pProg <= 0) return "";
+      const floatY = Math.sin(tLocal * 2.5 + i) * 8;
+      return `<div class="comic-card" style="position:absolute;left:50%;top:50%;padding:18px 34px;border-radius:42px;font-size:32px;color:#111;white-space:nowrap;transform:translate(-50%,-50%) translate(${coords[i][0]}px,${coords[i][1] + floatY}px) scale(${easeOutBack(pProg)});">${esc(txt)}</div>`;
+    }).join("");
+    inner = `<div style="position:relative;width:720px;height:380px;">${clouds}</div>`;
+  } else if (pr.kind === "alarm_clock") {
+    const jitter = Math.sin(tLocal * 38) * 9;
+    inner = `<div style="position:relative;width:290px;height:320px;transform:rotate(${jitter}deg);">
+      <div style="font-size:48px;color:#FFE047;-webkit-text-stroke:3px #111;text-align:center;font-weight:900;margin-bottom:8px;">${esc(pr.subtitle || "UTH!!")}</div>
+      <svg viewBox="0 0 260 240" width="260" height="240" style="display:block;margin:0 auto;">
+        <circle cx="52" cy="48" r="34" fill="#EF4444" stroke="#151515" stroke-width="8"/>
+        <circle cx="208" cy="48" r="34" fill="#EF4444" stroke="#151515" stroke-width="8"/>
+        <circle cx="130" cy="132" r="92" fill="#EF4444" stroke="#151515" stroke-width="9"/>
+        <circle cx="130" cy="132" r="70" fill="#FFFFFF" stroke="#151515" stroke-width="6"/>
+        <text x="130" y="128" text-anchor="middle" font-size="30" font-weight="900" fill="#DC2626">${esc(pr.title || "6:30")}</text>
+        <text x="130" y="158" text-anchor="middle" font-size="22" font-weight="900" fill="#DC2626">AM</text>
+      </svg>
+    </div>`;
+  } else if (pr.kind === "street_stall") {
+    const steam = [0, 1, 2].map(i => {
+      const oy = ((tLocal * 36 + i * 16) % 42);
+      const op = 0.85 * (1 - oy / 42);
+      return `<path d="M ${275 + i * 50} ${248 - oy} Q ${263 + i * 50} ${233 - oy} ${277 + i * 50} ${218 - oy}" fill="none" stroke="rgba(255,255,255,${op.toFixed(2)})" stroke-width="6" stroke-linecap="round"/>`;
+    }).join("");
+    const bulbs = Array.from({ length: 8 }, (_, i) =>
+      `<rect x="${45 + i * 74}" y="12" width="32" height="32" rx="6" fill="#FFE047" stroke="#151515" stroke-width="5"/>`
+    ).join("");
+    inner = `<svg viewBox="0 0 650 380" width="650" height="380">
+      <rect x="25" y="42" width="600" height="320" rx="18" fill="${esc(pr.accent_color || '#DC2626')}" stroke="#151515" stroke-width="8"/>
+      ${bulbs}
+      ${steam}
+      <rect x="75" y="88" width="500" height="92" rx="12" fill="#FFE047" stroke="#151515" stroke-width="6"/>
+      <text x="325" y="150" text-anchor="middle" font-size="48" font-weight="900" fill="#B91C1C">${esc(pr.title || "SHARMA MOMOS")}</text>
+      <rect x="190" y="236" width="270" height="112" rx="12" fill="#E2E8F0" stroke="#151515" stroke-width="6"/>
+      <circle cx="275" cy="292" r="24" fill="#fff" stroke="#151515" stroke-width="5"/>
+      <circle cx="325" cy="292" r="24" fill="#fff" stroke="#151515" stroke-width="5"/>
+      <circle cx="375" cy="292" r="24" fill="#fff" stroke="#151515" stroke-width="5"/>
+    </svg>`;
+  } else if (pr.kind === "custom_svg" && pr.svg_markup) {
+    inner = `<div style="width:420px;height:320px;display:flex;align-items:center;justify-content:center;">${pr.svg_markup}</div>`;
+  }
+
+  return `<div class="prop-wrap" style="left:${cx}px;top:${cy}px;transform:translate(-50%,-50%) scale(${sc.toFixed(3)});">${inner}</div>`;
+}
+
+function findScene(tSec) {
+  const scenes = STORY_DATA.scenes || [];
+  if (!scenes.length) return null;
+  for (let i = 0; i < scenes.length; i++) {
+    if (tSec >= scenes[i].start_sec && tSec < scenes[i].end_sec) return scenes[i];
+  }
+  return scenes[scenes.length - 1];
+}
+
+window.renderAt = function(tSec) {
+  const sc = findScene(tSec);
+  if (!sc) return;
+  const dur = Math.max(0.5, sc.end_sec - sc.start_sec);
+  const tLocal = Math.max(0, tSec - sc.start_sec);
+  const prog = clamp01(tLocal / dur);
+  const fps = STORY_DATA.fps || 30;
+  const envArr = sc.audio_envelope || [0];
+  const fLocal = Math.min(envArr.length - 1, Math.max(0, Math.floor(tLocal * fps)));
+  const talkEnv = envArr[fLocal] || 0;
+
+  // Background
+  bgLayer.innerHTML = renderBackground(sc.background, tLocal, sc.bg_color_a, sc.bg_color_b);
+
+  // Headline
+  const hPop = easeOutBack(clamp01(tLocal / 0.28));
+  headlineBox.style.transform = `scale(${(0.88 + 0.12 * hPop).toFixed(3)})`;
+  headlineBox.innerHTML =
+    `<div class="headline-line">${formatHeadlineLine(sc.headline_line1, sc.highlight_words)}</div>` +
+    (sc.headline_line2 ? `<div class="headline-line">${formatHeadlineLine(sc.headline_line2, sc.highlight_words)}</div>` : "");
+
+  // Props + optional screen shake on impact starbursts
+  let shakeX = 0, shakeY = 0;
+  const propsHTML = (sc.props || []).map(pr => {
+    if (pr.shake_screen) {
+      const dt = tLocal - (pr.delay_frac || 0) * dur;
+      if (dt >= 0 && dt < 0.48) {
+        const amp = 22 * Math.exp(-dt * 6.5);
+        shakeX += Math.sin(dt * 95) * amp;
+        shakeY += Math.cos(dt * 112) * amp * 0.7;
+      }
+    }
+    return renderPropHTML(pr, tLocal, dur);
+  }).join("");
+  propsLayer.innerHTML = propsHTML;
+
+  // Characters
+  const charsHTML = (sc.characters || []).map(ch => {
+    const cx = (ch.x_pct / 100) * 1080;
+    const cy = (ch.y_pct / 100) * 1920;
+    const cScale = ch.scale || 1.0;
+    let opacity = 1.0;
+    if (ch.fade_out_at_frac > 0 && prog >= ch.fade_out_at_frac) {
+      opacity = Math.max(0.18, 1.0 - ((prog - ch.fade_out_at_frac) / Math.max(0.12, 1.0 - ch.fade_out_at_frac)) * 0.85);
+    }
+    const enter = easeOutBack(clamp01(tLocal / 0.30));
+    return `<div style="position:absolute;left:${cx}px;top:${cy}px;opacity:${opacity.toFixed(3)};transform:translate(-50%,-50%) scale(${(cScale * (0.85 + 0.15 * enter)).toFixed(3)});">
+      ${renderCharacterSVG(ch, tLocal, talkEnv)}
+    </div>`;
+  }).join("");
+  charsLayer.innerHTML = charsHTML;
+
+  // Scene entrance transition
+  let tx = shakeX, ty = shakeY, scScene = 1.0, opScene = 1.0;
+  if (sc.transition_in === "pop_zoom" && tLocal < 0.22) {
+    scScene = 0.92 + 0.08 * easeOutBack(tLocal / 0.22);
+  } else if (sc.transition_in === "slide_left" && tLocal < 0.24) {
+    tx += (1 - easeOutCubic(tLocal / 0.24)) * 220;
+  } else if (sc.transition_in === "fade" && tLocal < 0.28) {
+    opScene = easeOutCubic(tLocal / 0.28);
+  }
+  sceneLayer.style.opacity = opScene.toFixed(3);
+  sceneLayer.style.transform = `translate(${tx.toFixed(1)}px,${ty.toFixed(1)}px) scale(${scScene.toFixed(3)})`;
+};
+
+if (STORY_DATA.scenes && STORY_DATA.scenes.length) {
+  window.renderAt(0.0);
+}
+</script>
+</body>
+</html>

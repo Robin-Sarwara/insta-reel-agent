@@ -483,6 +483,27 @@ def _build_parser() -> argparse.ArgumentParser:
     p_bp.add_argument("--force", action="store_true", help="Re-process even if already recorded in DB")
     p_bp.add_argument("--no-telegram", action="store_true", help="Disable upload notification message")
 
+    p_s2d = sub.add_parser(
+        "story-2d",
+        help="Generate a 1080x1920 2D HTML/CSS/SVG animated cartoon Reel directly from a script",
+    )
+    p_s2d.add_argument("--script", default="", help="Raw story/comedy script text (Hindi, Hinglish, or English)")
+    p_s2d.add_argument("--script-file", default="", help="Path to a .txt/.md file containing the script")
+    p_s2d.add_argument("--handle", default="@realsarcastic3151", help="Bottom-right watermark handle")
+    p_s2d.add_argument("--language", choices=["hi", "en"], default="hi")
+    p_s2d.add_argument("--voice-gender", choices=["male", "female"], default="male")
+    p_s2d.add_argument("--voice-engine", choices=["auto", "gtts", "edge", "google_cloud"], default="auto")
+    p_s2d.add_argument(
+        "--bgm",
+        choices=["auto", "comedy_quirky", "corporate_upbeat", "nostalgia_warm", "dramatic_reveal"],
+        default="auto",
+    )
+    p_s2d.add_argument("--fps", type=int, default=30)
+    p_s2d.add_argument("--output-dir", default="", help="Optional output folder")
+    p_s2d.add_argument("--publish", action="store_true", help="Publish directly to Instagram after rendering")
+    p_s2d.add_argument("--account", choices=["hi", "en"], default="hi")
+    p_s2d.add_argument("--mock", action="store_true", help="Offline deterministic mock director + synth audio")
+
     return parser
 
 
@@ -900,6 +921,37 @@ def main(argv: Sequence[str] | None = None) -> int:
         console.print(res)
         st_val = str(res.get("status") or "")
         return 0 if st_val in {"RENDERED_PREVIEW", "PUBLISHED", "ALREADY_PUBLISHED", "NO_BIOPICS_FOUND"} else 1
+
+    if args.command == "story-2d":
+        from insta_agent.story2d import run_story2d_pipeline
+
+        raw_script = str(args.script or "").strip()
+        if not raw_script and args.script_file:
+            sf = Path(args.script_file)
+            if not sf.exists():
+                console.print(f"[bold red]Script file not found:[/bold red] {sf}")
+                return 1
+            raw_script = sf.read_text(encoding="utf-8-sig", errors="replace").strip()
+        if not raw_script:
+            console.print("[bold red]Provide --script or --script-file.[/bold red]")
+            return 1
+
+        res = run_story2d_pipeline(
+            base_settings,
+            raw_script,
+            handle=str(args.handle or "@realsarcastic3151"),
+            language=str(args.language),
+            voice_gender=str(args.voice_gender),
+            voice_engine=str(args.voice_engine),
+            bgm_mood=str(args.bgm),
+            fps=int(args.fps),
+            output_dir=Path(args.output_dir) if args.output_dir else None,
+            publish=bool(args.publish),
+            account=str(args.account),
+            mock=bool(args.mock),
+        )
+        console.print(res)
+        return 0 if res.get("status") in {"RENDERED", "PUBLISHED"} else 1
 
     if args.command == "studio":
         from insta_agent.notifier import send_studio_progress, send_studio_result
