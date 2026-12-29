@@ -524,3 +524,53 @@ Beat
     assert spec.beats[0].filename == "001_R01_Taj_Hotel_Mumbai.jpg" and spec.beats[0].motion == "zoom_in"
     assert spec.beats[1].filename == "002_A01_2611_Silhouette_Outside_Taj.jpg" and spec.beats[1].motion == "pan_right"
     assert spec.beats[2].filename == "003_R02_Taj_Hotel_Mumbai.jpg" and spec.beats[2].motion == "zoom_out"
+
+
+def test_parse_integration_guide_split_in_out_columns_chernobyl() -> None:
+    chernobyl_guide = """Chernobyl Nuclear Disaster 1986 Documentary — Complete Integration & Sync Guide
+* Total Runtime: 16:15.07 (975.07 seconds)
+3. Master 100-Beat SRT-Synced Timeline Table
+#
+\tIn
+\tOut
+\tDur
+\tSRT Cue
+\tType
+\tExact Filename
+\tNarration & Visual Sync Beat
+\t001
+\t00:00.00
+\t00:06.17
+\t6.17s
+\tCue 1
+\tReal (R01)
+\t001_Chernobyl_NPP_Overview_R01.jpg
+\t26 April 1986, 01:23 AM — Chernobyl plant setting
+\t002
+\t00:06.17
+\t00:17.16
+\t10.98s
+\tCue 2
+\tAI (A01)
+\t002_Blue_Ionized_Radiation_Beam_A01.jpg
+\tBlue beam of light piercing night sky over Pripyat
+\t100
+\t15:56.16
+\t16:15.07
+\t18.91s
+\tCue 97
+\tAI (A30)
+\t100_Golden_Dawn_Over_Chernobyl_Arch_A30.jpg
+\tFinal legacy: when secrecy outweighs truth, humanity pays
+"""
+    spec = parse_integration_guide(chernobyl_guide)
+    assert len(spec.beats) == 3
+    assert spec.beats[0].number == 1
+    assert spec.beats[0].start_sec == 0.0 and spec.beats[0].end_sec == 6.17
+    assert spec.beats[0].filename == "001_Chernobyl_NPP_Overview_R01.jpg"
+    assert spec.beats[0].cue == "26 April 1986, 01:23 AM — Chernobyl plant setting"
+    assert spec.beats[1].filename == "002_Blue_Ionized_Radiation_Beam_A01.jpg"
+    assert spec.beats[2].number == 100
+    assert spec.beats[2].end_sec == 975.07
+    assert spec.beats[2].filename == "100_Golden_Dawn_Over_Chernobyl_Arch_A30.jpg"
+    assert spec.total_duration_sec == 975.07

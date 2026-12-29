@@ -106,7 +106,8 @@ def parse_timecode_sec(raw: str) -> float:
 
 _IMG_FILE_RE = re.compile(r"([A-Za-z0-9_.\-]+\.(?:jpg|jpeg|png|webp))", re.IGNORECASE)
 _PURE_TYPE_TAG_RE = re.compile(
-    r"^(?:real(?:\s+photo|\s+web\s+photo|\s+archival)?|ai(?:\s+scene|\s+generated|\s+reconstruction)?|photo|scene|web|stock|archival|mixed)$",
+    r"^(?:(?:real|ai)(?:\s*\([A-Za-z0-9_-]+\)|\s+(?:photo|web\s+photo|archival|scene|generated|reconstruction))?"
+    r"|photo|scene|web|stock|archival|mixed|cue\s+\d+[a-z]?)$",
     re.IGNORECASE,
 )
 _MOTION_CYCLE: tuple[str, ...] = ("zoom_in", "zoom_out", "pan_right", "pan_left")
@@ -286,7 +287,7 @@ def parse_integration_guide(text: str) -> BiopicTimelineSpec:
     # type-before-filename or filename-before-type, and natural prose motion cues).
     beat_anchor_re = re.compile(
         r"(?m)^[ \t]*(\d{2,3})[ \t]*\n(?:[ \t]*CH[ \t]*\d+[ \t]*\n)?"
-        r"[ \t]*(\d{1,2}:\d{2}(?:\.\d+)?)\s*[–\-—]\s*(\d{1,2}:\d{2}(?:\.\d+)?)[ \t]*$",
+        r"[ \t]*(\d{1,2}:\d{2}(?:\.\d+)?)[ \t]*(?:[–\-—][ \t]*|\n[ \t]*)(\d{1,2}:\d{2}(?:\.\d+)?)[ \t]*$",
         re.IGNORECASE,
     )
     anchors = list(beat_anchor_re.finditer(norm))
