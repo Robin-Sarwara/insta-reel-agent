@@ -244,6 +244,41 @@ class Database:
                     payload_json TEXT NOT NULL,
                     created_at TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS music_feedback_history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    created_at TEXT NOT NULL,
+                    reel_id INTEGER,
+                    date_str TEXT NOT NULL DEFAULT '',
+                    file_name TEXT NOT NULL DEFAULT '',
+                    pillar TEXT NOT NULL DEFAULT '',
+                    quote TEXT NOT NULL DEFAULT '',
+                    caption TEXT NOT NULL DEFAULT '',
+                    mood_hint TEXT NOT NULL DEFAULT '',
+                    search_query TEXT NOT NULL DEFAULT '',
+                    audio_id TEXT NOT NULL DEFAULT '',
+                    audio_title TEXT NOT NULL DEFAULT '',
+                    audio_artist TEXT NOT NULL DEFAULT '',
+                    audio_source TEXT NOT NULL DEFAULT '',
+                    permalink TEXT NOT NULL DEFAULT '',
+                    user_rating TEXT NOT NULL DEFAULT '',
+                    user_review TEXT NOT NULL DEFAULT '',
+                    suggested_song TEXT NOT NULL DEFAULT '',
+                    rated_at TEXT NOT NULL DEFAULT ''
+                );
+
+                CREATE TABLE IF NOT EXISTS music_taste_lessons (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    created_at TEXT NOT NULL,
+                    feedback_id INTEGER,
+                    rating TEXT NOT NULL DEFAULT '',
+                    pillar TEXT NOT NULL DEFAULT '',
+                    quote_excerpt TEXT NOT NULL DEFAULT '',
+                    chosen_song TEXT NOT NULL DEFAULT '',
+                    suggested_song TEXT NOT NULL DEFAULT '',
+                    raw_review TEXT NOT NULL DEFAULT '',
+                    distilled_rule TEXT NOT NULL
+                );
                 """
             )
             # Idempotent column migrations for existing DBs
@@ -1340,4 +1375,275 @@ class Database:
             "skill_scores": skill_scores,
             "pattern_scores": pattern_scores,
             "taste_lessons": lessons,
+        }
+
+    # --- RealSarcastic BG Music Feedback & Self-Improving Taste Memory ---
+
+    def record_music_selection(
+        self,
+        *,
+        reel_id: int | None = None,
+        date_str: str = "",
+        file_name: str = "",
+        pillar: str = "",
+        quote: str = "",
+        caption: str = "",
+        mood_hint: str = "",
+        search_query: str = "",
+        audio_id: str = "",
+        audio_title: str = "",
+        audio_artist: str = "",
+        audio_source: str = "",
+        permalink: str = "",
+    ) -> int:
+        with self._connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO music_feedback_history (
+                    created_at, reel_id, date_str, file_name, pillar,
+                    quote, caption, mood_hint, search_query,
+                    audio_id, audio_title, audio_artist, audio_source, permalink
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    utc_now_iso(),
+                    reel_id,
+                    date_str.strip(),
+                    file_name.strip(),
+                    pillar.strip().lower(),
+                    quote.strip()[:1000],
+                    caption.strip()[:1500],
+                    mood_hint.strip()[:200],
+                    search_query.strip()[:200],
+                    audio_id.strip(),
+                    audio_title.strip()[:200],
+                    audio_artist.strip()[:200],
+                    audio_source.strip(),
+                    permalink.strip()[:500],
+                ),
+            )
+            return int(cur.lastrowid)
+
+    def get_music_feedback(self, feedback_id: int) -> dict | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM music_feedback_history WHERE id = ?",
+                (int(feedback_id),),
+            ).fetchone()
+        return dict(row) if row is not None else None
+
+    def save_music_rating(
+        self,
+        feedback_id: int,
+        *,
+        rating: str = "",
+        review_text: str = "",
+        suggested_song: str = "",
+    ) -> dict | None:
+        existing = self.get_music_feedback(feedback_id)
+        if existing is None:
+            return None
+        clean_rating = (rating or "").strip().lower()
+        clean_review = (review_text or "").strip()
+        clean_song = (suggested_song or "").strip()[:160]
+        sets: list[str] = ["rated_at = ?"]
+        params: list[object] = [utc_now_iso()]
+        if clean_rating:
+            sets.append("user_rating = ?")
+            params.append(clean_rating)
+        if clean_review:
+            prev_rev = str(existing.get("user_review") or "").strip()
+            merged_rev = (
+                f"{prev_rev} | {clean_review}".strip(" |")
+                if (prev_rev and clean_review not in prev_rev)
+                else clean_review
+            )
+            sets.append("user_review = ?")
+            params.append(merged_rev[:1200])
+        if clean_song:
+            sets.append("suggested_song = ?")
+            params.append(clean_song)
+        params.append(int(feedback_id))
+        with self._connect() as conn:
+            conn.execute(
+                f"UPDATE music_feedback_history SET {', '.join(sets)} WHERE id = ?",
+                params,
+            )
+        return self.get_music_feedback(feedback_id)
+
+    def add_music_taste_lesson(
+        self,
+        *,
+        feedback_id: int | None,
+        rating: str = "",
+        pillar: str = "",
+        quote_excerpt: str = "",
+        chosen_song: str = "",
+        suggested_song: str = "",
+        raw_review: str = "",
+        distilled_rule: str,
+    ) -> int:
+        with self._connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO music_taste_lessons (
+                    created_at, feedback_id, rating, pillar,
+                    quote_excerpt, chosen_song, suggested_song,
+                    raw_review, distilled_rule
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    utc_now_iso(),
+                    feedback_id,
+                    (rating or "").strip().lower(),
+                    pillar.strip().lower(),
+                    quote_excerpt.strip()[:240],
+                    chosen_song.strip()[:200],
+                    suggested_song.strip()[:160],
+                    (raw_review or "").strip()[:1000],
+                    distilled_rule.strip()[:300],
+                ),
+            )
+            return int(cur.lastrowid)
+
+    def get_recent_music_lessons(self, limit: int = 12, pillar: str | None = None) -> list[dict]:
+        with self._connect() as conn:
+            rows = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT * FROM music_taste_lessons ORDER BY id DESC LIMIT 100"
+                ).fetchall()
+            ]
+        if pillar:
+            p_low = pillar.strip().lower()
+            rows.sort(key=lambda r: (0 if str(r.get("pillar") or "").lower() == p_low else 1, -int(r["id"])))
+        return rows[: max(1, int(limit))]
+
+    def get_blocked_music_entries(self, pillar: str | None = None) -> list[dict]:
+        """Return currently blocked songs honoring both global (`block_all`) and per-mood (`worst`) rules.
+
+        Newest rating wins if the owner later changes their mind on a song/mood.
+        """
+        with self._connect() as conn:
+            rows = [
+                dict(r)
+                for r in conn.execute(
+                    """
+                    SELECT * FROM music_feedback_history
+                    WHERE user_rating != ''
+                    ORDER BY id DESC
+                    LIMIT 400
+                    """
+                ).fetchall()
+            ]
+
+        def _key(title: str) -> str:
+            return re.sub(r"[^a-z0-9]+", " ", (title or "").lower()).strip()
+
+        target_pillar = (pillar or "").strip().lower()
+        latest_global: dict[str, dict] = {}
+        latest_mood: dict[tuple[str, str], dict] = {}
+        for row in rows:
+            t_key = _key(str(row.get("audio_title") or ""))
+            if not t_key:
+                continue
+            r_pillar = str(row.get("pillar") or "").strip().lower()
+            if t_key not in latest_global:
+                latest_global[t_key] = row
+            mk = (t_key, r_pillar)
+            if mk not in latest_mood:
+                latest_mood[mk] = row
+
+        blocked: list[dict] = []
+        seen_global_keys: set[str] = set()
+        for t_key, row in latest_global.items():
+            if str(row.get("user_rating") or "").strip().lower() == "block_all":
+                seen_global_keys.add(t_key)
+                blocked.append({**row, "block_scope": "all"})
+
+        for (t_key, r_pillar), row in latest_mood.items():
+            if t_key in seen_global_keys:
+                continue
+            if str(row.get("user_rating") or "").strip().lower() != "worst":
+                continue
+            if target_pillar and r_pillar != target_pillar:
+                continue
+            blocked.append({**row, "block_scope": "mood"})
+        return blocked
+
+    def get_music_learning_context(self, pillar: str | None = None) -> dict[str, object]:
+        """Return compact structured training context for RealSarcastic BG music selection."""
+        with self._connect() as conn:
+            rows = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT * FROM music_feedback_history ORDER BY id DESC LIMIT 200"
+                ).fetchall()
+            ]
+
+        target_pillar = (pillar or "").strip().lower()
+        lessons = [
+            str(r["distilled_rule"]).strip()
+            for r in self.get_recent_music_lessons(limit=12, pillar=target_pillar or None)
+            if str(r.get("distilled_rule") or "").strip()
+        ]
+
+        blocked_entries = self.get_blocked_music_entries(pillar=target_pillar or None)
+        blocked_all: list[str] = []
+        blocked_for_mood: list[str] = []
+        for be in blocked_entries:
+            title = str(be.get("audio_title") or "").strip()
+            artist = str(be.get("audio_artist") or "").strip()
+            label = f"{title} — {artist}".strip(" —") if artist else title
+            if be.get("block_scope") == "all":
+                if label and label not in blocked_all:
+                    blocked_all.append(label)
+            else:
+                r_p = str(be.get("pillar") or "").strip().lower()
+                mood_label = label if target_pillar else f"[{r_p}] {label}"
+                if mood_label and mood_label not in blocked_for_mood:
+                    blocked_for_mood.append(mood_label)
+
+        correction_examples: list[dict] = []
+        loved_songs: list[str] = []
+        rare_songs: list[str] = []
+        seen_loved: set[str] = set()
+        seen_rare: set[str] = set()
+
+        for row in rows:
+            rating = str(row.get("user_rating") or "").strip().lower()
+            sugg = str(row.get("suggested_song") or "").strip()
+            rev = str(row.get("user_review") or "").strip()
+            title = str(row.get("audio_title") or "").strip()
+            r_p = str(row.get("pillar") or "").strip().lower()
+
+            if (sugg or (rating in {"worst", "block_all", "average"} and rev)) and len(correction_examples) < 8:
+                correction_examples.append(row)
+
+            if sugg:
+                lk = f"{r_p}:{sugg.lower()}"
+                if lk not in seen_loved and len(loved_songs) < 10:
+                    seen_loved.add(lk)
+                    loved_songs.append(f"[{r_p}] {sugg} (user suggested)")
+
+            if rating in {"excellent", "good"} and title:
+                lk = f"{r_p}:{title.lower()}"
+                if lk not in seen_loved and len(loved_songs) < 10:
+                    seen_loved.add(lk)
+                    loved_songs.append(f"[{r_p}] {title}")
+            elif rating == "average" and title:
+                rk = f"{r_p}:{title.lower()}"
+                if rk not in seen_rare and len(rare_songs) < 6:
+                    seen_rare.add(rk)
+                    rare_songs.append(f"[{r_p}] {title}")
+
+        last_titles = self.get_recent_audio_titles(limit=1)
+        return {
+            "lessons": lessons,
+            "correction_examples": correction_examples,
+            "loved_songs": loved_songs,
+            "rare_songs": rare_songs,
+            "blocked_for_mood": blocked_for_mood,
+            "blocked_all": blocked_all,
+            "last_reel_song": last_titles[0] if last_titles else "",
         }

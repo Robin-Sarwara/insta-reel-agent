@@ -27,13 +27,14 @@ from google import genai
 from google.genai import types
 from pydantic import BaseModel, Field
 
-from insta_agent.audio import select_audio_track
+from insta_agent.audio import extract_song_family_key, select_audio_track
 from insta_agent.config import Settings, resolve_ffmpeg_exe
 from insta_agent.db import Database
 from insta_agent.drive_queue import choose_next_daily_drive_reel, download_daily_drive_reel
 from insta_agent.ideation import sanitize_hashtags
 from insta_agent.models import AudioTrack, Pillar, QuoteCandidate
-from insta_agent.notifier import send_telegram_message
+from insta_agent.music_feedback import format_music_learning_prompt_block
+from insta_agent.notifier import send_telegram_message, send_telegram_music_rating_prompt
 from insta_agent.pipeline import _upload_and_publish_reel
 from insta_agent.renderer import _extract_video_cover_frame, verify_mp4
 from insta_agent.upload_reel import ReelCaptionAnalyzerAgent, _probe_video_streams
@@ -349,22 +350,42 @@ def infer_music_mood_for_reel(
     *,
     quote: str,
     caption: str,
+    db: Database | None = None,
     mock: bool = False,
 ) -> tuple[Pillar, str, str]:
     """Choose the best matching `(pillar, mood_hint, search_query)` for a RealSarcastic Reel."""
     fb_pillar, fb_hint, fb_query = _fallback_mood_for_reel(quote, caption)
+    learning_ctx = db.get_music_learning_context() if db is not None else None
+    last_song = str((learning_ctx or {}).get("last_reel_song") or "").strip()
+    last_key = extract_song_family_key(last_song) if last_song else ""
+    if last_key and extract_song_family_key(fb_query) == last_key:
+        alt_map: dict[Pillar, str] = {
+            "sarcasm": "With You AP Dhillon",
+            "nostalgia": "Tera Yaar Hoon Main",
+            "betrayal": "Cheques Shubh",
+            "heartbreak": "Afsos Anuv Jain",
+            "love": "Baarishein Anuv Jain",
+            "motivational": "Winning Speech Karan Aujla",
+            "peace": "Safarnama",
+            "relatable": "Ilahi Mohit Chauhan",
+        }
+        fb_query = alt_map.get(fb_pillar, "Khaabon Ke Parinday")
+
     if mock or not settings.has_gemini:
         return fb_pillar, fb_hint, fb_query
 
+    learned_block = format_music_learning_prompt_block(learning_ctx)
     prompt = f"""
 You pick background music for an Indian Instagram Reels page called RealSarcastic (@realsarcastic).
 Read this Roman Hindi Reel quote & caption carefully and choose the BEST matching Hindi/Desi/Punjabi song vibe.
 
 Quote: {quote.strip() or "(none)"}
 Caption: {caption.strip() or "(none)"}
-
+{learned_block}
 Guidelines:
 - Match the EXACT humor/emotion of the quote (do NOT put sad breakup songs on funny winter/lazy-weekend/sarcastic friend memes!).
+- Reusing loved songs from earlier Reels is totally fine — just pick a DIFFERENT song than the immediately previous Reel!
+- NEVER pick any globally blocked (`block_all`) song, and NEVER pick any song blocked for its mood (`worst`).
 - Funny / sarcastic / lazy / winter / fake-plan Reels -> cheeky upbeat/chill tracks (e.g., "Softly Karan Aujla", "Matargashti slowed", "With You AP Dhillon", "No Love Shubh", "Badtameez Dil", "Sooraj Dooba Hai", "Illahi Mohit Chauhan").
 - Year-end / nostalgic / friendship Reels -> warm feel-good Hindi tracks (e.g., "Woh Din", "Tera Yaar Hoon Main", "Safarnama", "Dil Chahta Hai", "Khaabon Ke Parinday").
 - Emotional / silent pain / late-night Reels -> soft soulful tracks (e.g., "Choo Lo", "Alag Aasmaan", "Faasle Aditya Rikhari", "Kasoor Prateek Kuhad").
@@ -551,6 +572,7 @@ def run_realsarcastic_drive_publish(
         settings,
         quote=quote_txt,
         caption=caption_body,
+        db=db,
         mock=mock,
     )
     logger.info(
@@ -573,6 +595,7 @@ def run_realsarcastic_drive_publish(
         temp_dir=work_dir / "_audio",
         mock=mock,
         target_duration_sec=dur_sec,
+        recent_repeat_window=1,
     )
     audio_path = Path(audio_track.local_path) if audio_track.local_path else None
     if audio_path is None or not audio_path.exists():
@@ -666,6 +689,21 @@ def run_realsarcastic_drive_publish(
         music_title=audio_track.title,
         video_path=str(final_mp4),
     )
+    music_feedback_id = db.record_music_selection(
+        reel_id=reel_id,
+        date_str=resolved_date,
+        file_name=item.file_name,
+        pillar=pillar,
+        quote=quote_txt,
+        caption=caption_body,
+        mood_hint=mood_hint,
+        search_query=search_query,
+        audio_id=audio_track.audio_id,
+        audio_title=audio_track.title,
+        audio_artist=audio_track.artist,
+        audio_source=audio_track.source,
+        permalink=permalink,
+    )
 
     if notify_telegram and settings.has_telegram and not mock:
         artist_part = f" — {audio_track.artist}" if audio_track.artist else ""
@@ -677,10 +715,23 @@ def run_realsarcastic_drive_publish(
             f"Link: {permalink or f'Media ID {media_id}'}\n\n"
             f"{full_caption}",
         )
+        send_telegram_music_rating_prompt(
+            settings,
+            account=settings.account_key,
+            feedback_id=music_feedback_id,
+            file_name=item.file_name,
+            pillar=pillar,
+            mood_hint=mood_hint,
+            quote=quote_txt or caption_body,
+            song_title=audio_track.title,
+            song_artist=audio_track.artist,
+            permalink=permalink,
+        )
 
     return {
         "status": "PUBLISHED",
         "reel_id": reel_id,
+        "music_feedback_id": music_feedback_id,
         "date": resolved_date,
         "file_name": item.file_name,
         "slot": item.slot_index,

@@ -899,8 +899,9 @@ def fetch_deezer_track_by_id(track_id: str) -> AudioTrack | None:
 def _format_song_taste_context(
     song_taste_profile: dict[str, list[str]] | None,
     top_performing_songs: list[dict] | None,
+    music_learning_ctx: dict[str, object] | None = None,
 ) -> str:
-    """Format owner's song taste memory + top-performing Reel songs compactly for Gemini prompts."""
+    """Format owner's song taste memory + top-performing Reel songs + learned rules compactly for Gemini prompts."""
     parts: list[str] = []
     taste = song_taste_profile or {}
     if taste.get("liked"):
@@ -913,6 +914,12 @@ def _format_song_taste_context(
             for s in top_performing_songs[:4]
         ]
         parts.append("TOP-PERFORMING SONGS ON THIS PAGE (proven high reach/engagement):\n" + "\n".join(perf_lines))
+    if music_learning_ctx:
+        from insta_agent.music_feedback import format_music_learning_prompt_block
+
+        learned_block = format_music_learning_prompt_block(music_learning_ctx).strip()
+        if learned_block:
+            parts.append(learned_block)
     return ("\n" + "\n".join(parts) + "\n") if parts else ""
 
 
@@ -926,6 +933,7 @@ def _discover_trending_vocal_queries(
     exclude_song_keys: set[str] | None = None,
     song_taste_profile: dict[str, list[str]] | None = None,
     top_performing_songs: list[dict] | None = None,
+    music_learning_ctx: dict[str, object] | None = None,
     song_mood_pillar: Pillar | None = None,
     desired_count: int = 5,
 ) -> list[str]:
@@ -945,7 +953,7 @@ def _discover_trending_vocal_queries(
         if avoid_parts
         else ""
     )
-    taste_block = _format_song_taste_context(song_taste_profile, top_performing_songs)
+    taste_block = _format_song_taste_context(song_taste_profile, top_performing_songs, music_learning_ctx)
     extra_pillar_guidance = (
         (
             f"- Since this is a `lyrics` Reel with mood `{effective_pillar}` ({PILLAR_CONFIG[effective_pillar]['description']}), "
@@ -1034,6 +1042,7 @@ def _gemini_rank_audio_tracks(
     music_query_override: str = "",
     song_taste_profile: dict[str, list[str]] | None = None,
     top_performing_songs: list[dict] | None = None,
+    music_learning_ctx: dict[str, object] | None = None,
     song_mood_pillar: Pillar | None = None,
     top_k: int = 8,
 ) -> list[AudioTrack]:
@@ -1052,7 +1061,7 @@ def _gemini_rank_audio_tracks(
         if music_query_override.strip()
         else ""
     )
-    taste_block = _format_song_taste_context(song_taste_profile, top_performing_songs)
+    taste_block = _format_song_taste_context(song_taste_profile, top_performing_songs, music_learning_ctx)
     prompt = f"""
 Pick the TOP {k_limit} audio tracks (from Instagram `/ig_audio`, Apple Music / iTunes studio previews, and Deezer studio previews) that are CLEAN STUDIO SONGS or VIRAL SLOWED+REVERB EDITS fitting this Reel.
 Pillar: {effective_pillar} ({PILLAR_CONFIG[effective_pillar]['description']})
@@ -1236,18 +1245,32 @@ def _collect_ig_candidates(
     out_queries: list[str] | None = None,
     song_taste_profile: dict[str, list[str]] | None = None,
     top_performing_songs: list[dict] | None = None,
+    music_learning_ctx: dict[str, object] | None = None,
     song_mood_pillar: Pillar | None = None,
     min_queries: int = 6,
     min_downloadable: int = 3,
+    recent_repeat_window: int = 10,
 ) -> list[AudioTrack]:
     effective_pillar: Pillar = song_mood_pillar or pillar
     max_search_cnt = max(6, int(min_queries))
     min_dl_cnt = max(3, int(min_downloadable))
+    repeat_win = max(0, int(recent_repeat_window))
     searches: list[tuple[str, str]] = []
     override_clean = music_query_override.strip()
-    recent_titles = db.get_recent_audio_titles(limit=10) if not override_clean else []
+    recent_titles = db.get_recent_audio_titles(limit=repeat_win) if (not override_clean and repeat_win > 0) else []
     recent_title_keys = {k for t in recent_titles if (k := extract_song_family_key(t))}
-    explicit_blocked_keys = {k for k in (exclude_song_keys or ()) if k}
+    blocked_entries = db.get_blocked_music_entries(pillar=effective_pillar) if not override_clean else []
+    hard_blocked_keys = {
+        k
+        for e in blocked_entries
+        if (k := extract_song_family_key(str(e.get("audio_title") or ""), str(e.get("audio_artist") or "")))
+    }
+    hard_blocked_ids = {
+        str(e.get("audio_id") or "").strip()
+        for e in blocked_entries
+        if str(e.get("audio_id") or "").strip()
+    }
+    explicit_blocked_keys = {k for k in (exclude_song_keys or ()) if k} | hard_blocked_keys
     all_blocked_keys = explicit_blocked_keys | recent_title_keys
 
     if override_clean:
@@ -1264,6 +1287,7 @@ def _collect_ig_candidates(
             exclude_song_keys=all_blocked_keys,
             song_taste_profile=song_taste_profile,
             top_performing_songs=top_performing_songs,
+            music_learning_ctx=music_learning_ctx,
             song_mood_pillar=song_mood_pillar,
             desired_count=max(5, min_dl_cnt + 2),
         )
@@ -1452,7 +1476,7 @@ def _collect_ig_candidates(
         if ig_client is not None:
             ig_client.close()
 
-    recent_ids = db.get_recent_audio_ids(limit=12)
+    recent_ids = (db.get_recent_audio_ids(limit=repeat_win) if repeat_win > 0 else set()) | hard_blocked_ids
     if override_clean:
         tracks = list(by_id.values())
         clean_tracks = [t for t in tracks if not _is_junk_ig_audio_title(t.title, t.artist)]
@@ -1479,12 +1503,13 @@ def _collect_ig_candidates(
         max_per_query: int = 2,
     ) -> list[AudioTrack]:
         filtered_pools: list[list[AudioTrack]] = []
+        picked_across_pools: set[str] = set()
         for q_list in per_query_tracks:
             sorted_q = sorted(q_list, key=lambda t: (1 if t.download_url else 0), reverse=True)
             accepted_q: list[AudioTrack] = []
             seen_q_local_keys: dict[str, int] = {}
             for tr in sorted_q:
-                if tr.audio_id in blocked_ids:
+                if tr.audio_id in blocked_ids or tr.audio_id in picked_across_pools:
                     continue
                 if drop_junk and _is_junk_ig_audio_title(tr.title, tr.artist):
                     continue
@@ -1496,6 +1521,7 @@ def _collect_ig_candidates(
                 if skey:
                     seen_q_local_keys[skey] = seen_q_local_keys.get(skey, 0) + 1
                 accepted_q.append(tr)
+                picked_across_pools.add(tr.audio_id)
                 if len(accepted_q) >= max_per_query:
                     break
             if accepted_q:
@@ -1527,14 +1553,23 @@ def _collect_ig_candidates(
         drop_junk=True,
     )
     if sum(1 for t in tracks if t.download_url) < min_dl_cnt:
-        # Fallback: relax past-reel memory while keeping explicit current-session exclusions + junk filter
+        # Fallback: relax past-reel memory while keeping explicit + mood/global blocks & junk filter
         tracks = _build_interleaved(
             blocked_keys=explicit_blocked_keys,
-            blocked_ids=set(),
+            blocked_ids=hard_blocked_ids,
             drop_junk=True,
         )
     if sum(1 for t in tracks if t.download_url) < 2:
-        tracks = sorted(by_id.values(), key=lambda t: (1 if t.download_url else 0), reverse=True)
+        tracks = sorted(
+            [
+                t
+                for t in by_id.values()
+                if t.audio_id not in hard_blocked_ids
+                and not _matches_song_family(extract_song_family_key(t.title, t.artist), hard_blocked_keys)
+            ],
+            key=lambda t: (1 if t.download_url else 0),
+            reverse=True,
+        )
     return tracks
 
 
@@ -1558,6 +1593,7 @@ def select_audio_candidates(
     out_queries: list[str] | None = None,
     target_duration_sec: float = 7.0,
     song_mood_pillar: Pillar | None = None,
+    recent_repeat_window: int = 10,
 ) -> list[tuple[AudioTrack, AudioLyricAnalysis]]:
     """Return top `max_results` distinct, downloaded & Gemini-verified IG audio tracks with chorus timestamps."""
     del trend_brief
@@ -1573,8 +1609,10 @@ def select_audio_candidates(
         return []
 
     has_override = bool(music_query_override.strip())
+    effective_pillar: Pillar = song_mood_pillar or pillar
     song_taste_profile = db.get_song_taste_profile(pillar=pillar, liked_limit=8, disliked_limit=5)
     top_performing_songs = db.get_top_performing_songs(min_reach=50, limit=5)
+    music_learning_ctx = db.get_music_learning_context(pillar=effective_pillar)
 
     ig_candidates = _collect_ig_candidates(
         settings,
@@ -1591,9 +1629,11 @@ def select_audio_candidates(
         out_queries=out_queries,
         song_taste_profile=song_taste_profile,
         top_performing_songs=top_performing_songs,
+        music_learning_ctx=music_learning_ctx,
         song_mood_pillar=song_mood_pillar,
         min_queries=max(6, int(max_results) + 3),
         min_downloadable=max(3, int(max_results)),
+        recent_repeat_window=recent_repeat_window,
     )
     if not ig_candidates:
         return []
@@ -1608,6 +1648,7 @@ def select_audio_candidates(
         music_query_override=music_query_override,
         song_taste_profile=song_taste_profile,
         top_performing_songs=top_performing_songs,
+        music_learning_ctx=music_learning_ctx,
         song_mood_pillar=song_mood_pillar,
         top_k=max(8, min(14, int(max_results) * 2 + 2)),
     )
@@ -1768,6 +1809,7 @@ def select_audio_track(
     mock: bool = False,
     target_duration_sec: float = 10.5,
     song_mood_pillar: Pillar | None = None,
+    recent_repeat_window: int = 10,
 ) -> AudioTrack:
     """Choose a vocal-lyric IG song and locate its best sung chorus start timestamp."""
     work_dir = temp_dir or (settings.output_dir / "_tmp_audio")
@@ -1789,6 +1831,7 @@ def select_audio_track(
         max_results=1,
         target_duration_sec=target_duration_sec,
         song_mood_pillar=song_mood_pillar,
+        recent_repeat_window=recent_repeat_window,
     )
     if not candidates and music_query_override.strip():
         candidates = select_audio_candidates(
@@ -1806,6 +1849,7 @@ def select_audio_track(
             max_results=1,
             target_duration_sec=target_duration_sec,
             song_mood_pillar=song_mood_pillar,
+            recent_repeat_window=recent_repeat_window,
         )
     if candidates:
         chosen_track, chosen_analysis = candidates[0]

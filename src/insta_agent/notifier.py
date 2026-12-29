@@ -3349,6 +3349,74 @@ def send_telegram_edit_rating_prompt(
         return False
 
 
+def send_telegram_music_rating_prompt(
+    settings: Settings,
+    *,
+    account: str,
+    feedback_id: int,
+    file_name: str,
+    pillar: str,
+    mood_hint: str,
+    quote: str,
+    song_title: str,
+    song_artist: str = "",
+    permalink: str = "",
+) -> bool:
+    """Send an always-on 24/7 Telegram BG music feedback card for RealSarcastic Reels."""
+    if not settings.has_telegram or feedback_id <= 0:
+        return False
+    acct = (account or "hi").strip().lower()
+    artist_part = f" — {song_artist}" if song_artist else ""
+    quote_short = (quote or "").replace("\n", " ").strip()[:140]
+    link_line = f"\nLink: {permalink}" if permalink else ""
+    text = (
+        f"🎵 Rate BG Music #{feedback_id} — RealSarcastic ({file_name})\n"
+        f"• Song: {song_title}{artist_part}\n"
+        f"• Mood: {pillar}" + (f" ({mood_hint})" if mood_hint else "") + "\n"
+        f"• Quote: \"{quote_short}\""
+        f"{link_line}\n\n"
+        "How well did this song fit the Reel? (Your feedback trains the agent!)"
+    )
+    reply_markup = {
+        "inline_keyboard": [
+            [
+                {"text": "🌟 Excellent", "callback_data": f"musicrate:{acct}:{feedback_id}:excellent"},
+                {"text": "👍 Good", "callback_data": f"musicrate:{acct}:{feedback_id}:good"},
+            ],
+            [
+                {"text": "😐 Average", "callback_data": f"musicrate:{acct}:{feedback_id}:average"},
+                {"text": "👎 Worst (This Mood)", "callback_data": f"musicrate:{acct}:{feedback_id}:worst"},
+            ],
+            [
+                {"text": "🚫 Block Song (All Reels)", "callback_data": f"musicrate:{acct}:{feedback_id}:block_all"},
+            ],
+            [
+                {"text": "🎵 Suggest Better Song", "callback_data": f"musicrate:{acct}:{feedback_id}:suggest"},
+                {"text": "✍️ Write Review", "callback_data": f"musicrate:{acct}:{feedback_id}:review"},
+            ],
+        ]
+    }
+    url = f"https://api.telegram.org/bot{settings.telegram_bot_token}/sendMessage"
+    try:
+        with httpx.Client(timeout=15.0) as client:
+            resp = client.post(
+                url,
+                json={
+                    "chat_id": settings.telegram_chat_id,
+                    "text": text[:3900],
+                    "disable_web_page_preview": True,
+                    "reply_markup": reply_markup,
+                },
+            )
+            if resp.status_code != 200:
+                logger.warning("Telegram music rating prompt failed (%s): %s", resp.status_code, resp.text[:200])
+                return False
+            return True
+    except Exception as exc:
+        logger.warning("Telegram music rating prompt error: %s", exc)
+        return False
+
+
 def send_studio_progress(
     settings: Settings,
     *,

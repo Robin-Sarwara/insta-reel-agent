@@ -1226,6 +1226,72 @@ export default {
           } else {
             await answerCallbackQuery(env, cb.id, "");
           }
+        } else if (cbData.startsWith("musicrate:")) {
+          const parts = cbData.split(":");
+          const acct = (parts[1] || "hi").trim().toLowerCase();
+          const feedbackId = String(parts[2] || "").trim();
+          const action = (parts[3] || "").trim().toLowerCase();
+          if (!/^\d+$/.test(feedbackId)) {
+            await answerCallbackQuery(env, cb.id, "Invalid music feedback ID.");
+          } else if (action === "suggest") {
+            await answerCallbackQuery(env, cb.id, "Reply with the better song!");
+            await sendTelegramReply(
+              env,
+              chatId,
+              `🎵 [musicsong:${acct}:${feedbackId}] Reply to this message with the BEST song name + artist for Reel #${feedbackId} (e.g. 'Softly Karan Aujla — upbeat sarcastic vibe'):`,
+              { force_reply: true, selective: true, input_field_placeholder: "Song name + artist..." }
+            );
+          } else if (action === "review") {
+            await answerCallbackQuery(env, cb.id, "Reply with your music review!");
+            await sendTelegramReply(
+              env,
+              chatId,
+              `✍️ [musicreview:${acct}:${feedbackId}] Reply to this message with why this song worked or didn't for Reel #${feedbackId}:`,
+              { force_reply: true, selective: true, input_field_placeholder: "Write your music feedback..." }
+            );
+          } else if (["excellent", "good", "average", "worst", "block_all"].includes(action)) {
+            const badges = {
+              excellent: "🌟 Excellent",
+              good: "👍 Good",
+              average: "😐 Average",
+              worst: "👎 Worst (Blocked for Mood)",
+              block_all: "🚫 Blocked (All Reels)",
+            };
+            await answerCallbackQuery(env, cb.id, `Saved: ${badges[action]}`);
+            await editInlineKeyboard(env, chatId, cbMessageId, {
+              inline_keyboard: [
+                [{ text: `✅ Rated: ${badges[action]}`, callback_data: "trigger:noop" }],
+                [
+                  { text: "🎵 Suggest Better Song", callback_data: `musicrate:${acct}:${feedbackId}:suggest` },
+                  { text: "✍️ Write Review", callback_data: `musicrate:${acct}:${feedbackId}:review` },
+                ],
+              ],
+            });
+            await dispatchNamedWorkflow(env, "record_music_rating.yml", {
+              account: acct,
+              feedback_id: feedbackId,
+              rating: action,
+              review_text: "",
+              suggested_song: "",
+            });
+            if (["average", "worst", "block_all"].includes(action)) {
+              await sendTelegramReply(
+                env,
+                chatId,
+                `🎵 [musicsong:${acct}:${feedbackId}] Rated Music #${feedbackId} as ${badges[action]}! Training now (~30s).\n\nWhich song would have been BEST for this Reel instead? Reply with Song Name + Artist (or ignore if done).`,
+                { force_reply: true, selective: true, input_field_placeholder: "Optional: better song + artist..." }
+              );
+            } else {
+              await sendTelegramReply(
+                env,
+                chatId,
+                `✍️ [musicreview:${acct}:${feedbackId}] Rated Music #${feedbackId} as ${badges[action]}! Training now (~30s).\n\nWant to share WHY this song matched well? Reply to this message (or ignore if done).`,
+                { force_reply: true, selective: true, input_field_placeholder: "Optional: why it fit well..." }
+              );
+            }
+          } else {
+            await answerCallbackQuery(env, cb.id, "");
+          }
         } else if (cbData === "trigger:noop") {
           await answerCallbackQuery(env, cb.id, "Already saved!");
         }
@@ -1249,6 +1315,48 @@ export default {
           env,
           chatId,
           `🧠 Got your review for Edit #${revPid}! Distilling your rule & training Smart Vision now (~30s)...`
+        );
+        return Response.json({ ok: true });
+      }
+
+      // Capture stateless suggested-song replies for `[musicsong:<account>:<feedback_id>]`
+      const songMatch = replyText.match(/\[musicsong:([a-z]+):(\d+)\]/i);
+      if (songMatch && msg && typeof msg.text === "string" && msg.text.trim()) {
+        const songAcct = songMatch[1].toLowerCase();
+        const fbId = songMatch[2];
+        const songBody = msg.text.trim().slice(0, 300);
+        await dispatchNamedWorkflow(env, "record_music_rating.yml", {
+          account: songAcct,
+          feedback_id: fbId,
+          rating: "",
+          review_text: "",
+          suggested_song: songBody,
+        });
+        await sendTelegramReply(
+          env,
+          chatId,
+          `🎵 Got your better song for Music #${fbId} ("${songBody}")! Learning this vibe rule now (~30s)...`
+        );
+        return Response.json({ ok: true });
+      }
+
+      // Capture stateless written music review replies for `[musicreview:<account>:<feedback_id>]`
+      const mRevMatch = replyText.match(/\[musicreview:([a-z]+):(\d+)\]/i);
+      if (mRevMatch && msg && typeof msg.text === "string" && msg.text.trim()) {
+        const mRevAcct = mRevMatch[1].toLowerCase();
+        const fbId = mRevMatch[2];
+        const mRevBody = msg.text.trim().slice(0, 600);
+        await dispatchNamedWorkflow(env, "record_music_rating.yml", {
+          account: mRevAcct,
+          feedback_id: fbId,
+          rating: "",
+          review_text: mRevBody,
+          suggested_song: "",
+        });
+        await sendTelegramReply(
+          env,
+          chatId,
+          `🧠 Got your music review for #${fbId}! Distilling your taste rule now (~30s)...`
         );
         return Response.json({ ok: true });
       }

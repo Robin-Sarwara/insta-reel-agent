@@ -1,0 +1,105 @@
+name: Record BG Music Rating & Review
+
+# Fast (~30s) asynchronous music feedback processor dispatched 24/7 by Cloudflare Worker
+# when the owner rates a RealSarcastic Reel's BG music, blocks a song (mood/global),
+# suggests a better song, or replies with a review.
+# Shares the target account's concurrency group so R2 SQLite sync never races with auto uploads.
+on:
+  workflow_dispatch:
+    inputs:
+      account:
+        description: 'Account DB to train (hi, en)'
+        required: true
+        default: 'hi'
+        type: string
+      feedback_id:
+        description: 'music_feedback_history row ID'
+        required: true
+        type: string
+      rating:
+        description: 'Optional rating: excellent, good, average, worst, block_all'
+        required: false
+        default: ''
+        type: string
+      review_text:
+        description: 'Optional written review critique from owner'
+        required: false
+        default: ''
+        type: string
+      suggested_song:
+        description: 'Optional better song suggested by owner'
+        required: false
+        default: ''
+        type: string
+
+concurrency:
+  group: insta-reel-agent-${{ inputs.account || 'hi' }}
+  cancel-in-progress: false
+
+jobs:
+  record-music-rating:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    env:
+      PYTHONIOENCODING: utf-8
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GEMINI_TEXT_MODEL: gemini-3.5-flash-lite
+      GEMINI_UTILITY_MODEL: gemini-3.5-flash-lite
+      R2_ENDPOINT_URL: ${{ secrets.R2_ENDPOINT_URL }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME }}
+      R2_PUBLIC_BASE_URL: ${{ secrets.R2_PUBLIC_BASE_URL }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      TIMEZONE: Asia/Kolkata
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .
+
+      - name: Pull persistent SQLite DB from Cloudflare R2
+        id: pull_state
+        env:
+          INPUT_ACCOUNT: ${{ inputs.account || 'hi' }}
+        run: |
+          python -m insta_agent sync-state --account "$INPUT_ACCOUNT" --direction pull
+
+      - name: Record music rating/song suggestion and distill taste rule
+        env:
+          INPUT_ACCOUNT: ${{ inputs.account || 'hi' }}
+          INPUT_FEEDBACK_ID: ${{ inputs.feedback_id }}
+          INPUT_RATING: ${{ inputs.rating || '' }}
+          INPUT_REVIEW_TEXT: ${{ inputs.review_text || '' }}
+          INPUT_SUGGESTED_SONG: ${{ inputs.suggested_song || '' }}
+        run: |
+          ARGS=(--account "$INPUT_ACCOUNT" --feedback-id "$INPUT_FEEDBACK_ID")
+          if [ -n "$INPUT_RATING" ]; then
+            ARGS+=(--rating "$INPUT_RATING")
+          fi
+          if [ -n "$INPUT_REVIEW_TEXT" ]; then
+            ARGS+=(--review "$INPUT_REVIEW_TEXT")
+          fi
+          if [ -n "$INPUT_SUGGESTED_SONG" ]; then
+            ARGS+=(--suggested-song "$INPUT_SUGGESTED_SONG")
+          fi
+          python -m insta_agent record-music-rating "${ARGS[@]}"
+
+      - name: Push updated SQLite DB to Cloudflare R2
+        if: always() && steps.pull_state.outcome == 'success'
+        env:
+          INPUT_ACCOUNT: ${{ inputs.account || 'hi' }}
+        run: |
+          python -m insta_agent sync-state --account "$INPUT_ACCOUNT" --direction push

@@ -277,6 +277,18 @@ def _build_parser() -> argparse.ArgumentParser:
     p_rate.add_argument("--mock", action="store_true")
     p_rate.add_argument("--no-telegram", action="store_true")
 
+    p_mrate = sub.add_parser(
+        "record-music-rating",
+        help="Record a BG music rating, block scope, review, or suggested better song & train RealSarcastic taste rules",
+    )
+    p_mrate.add_argument("--account", choices=["hi", "en"], default="hi")
+    p_mrate.add_argument("--feedback-id", type=int, required=True)
+    p_mrate.add_argument("--rating", choices=["", "excellent", "good", "average", "worst", "block_all"], default="")
+    p_mrate.add_argument("--review", default="")
+    p_mrate.add_argument("--suggested-song", default="")
+    p_mrate.add_argument("--mock", action="store_true")
+    p_mrate.add_argument("--no-telegram", action="store_true")
+
     p_daemon = sub.add_parser(
         "daemon",
         help="Start the 24/7 autonomous scheduler (3 Reels/day peak-hour mood-matched per account)",
@@ -626,6 +638,25 @@ def main(argv: Sequence[str] | None = None) -> int:
             pattern_id=int(args.pattern_id),
             rating=str(args.rating or ""),
             review_text=str(args.review or ""),
+            mock=bool(args.mock),
+            notify_telegram=not bool(args.no_telegram),
+        )
+        console.print(res)
+        return 0 if res.get("status") == "RECORDED" else 1
+
+    if args.command == "record-music-rating":
+        from insta_agent.music_feedback import process_music_feedback
+
+        acct = str(args.account)
+        m_db_path = base_settings.for_account(acct).db_path  # type: ignore[arg-type]
+        m_db = Database(m_db_path)
+        res = process_music_feedback(
+            base_settings,
+            m_db,
+            feedback_id=int(args.feedback_id),
+            rating=str(args.rating or ""),
+            review_text=str(args.review or ""),
+            suggested_song=str(args.suggested_song or ""),
             mock=bool(args.mock),
             notify_telegram=not bool(args.no_telegram),
         )
