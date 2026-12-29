@@ -104,17 +104,35 @@ def parse_timecode_sec(raw: str) -> float:
     return float(txt)
 
 
-def _normalize_motion(raw: str) -> str:
-    low = re.sub(r"[_\s]+", " ", (raw or "").strip().lower())
-    if "zoom out" in low:
+_IMG_FILE_RE = re.compile(r"([A-Za-z0-9_.\-]+\.(?:jpg|jpeg|png|webp))", re.IGNORECASE)
+_PURE_TYPE_TAG_RE = re.compile(
+    r"^(?:real(?:\s+photo|\s+web\s+photo|\s+archival)?|ai(?:\s+scene|\s+generated|\s+reconstruction)?|photo|scene|web|stock|archival|mixed)$",
+    re.IGNORECASE,
+)
+_MOTION_CYCLE: tuple[str, ...] = ("zoom_in", "zoom_out", "pan_right", "pan_left")
+
+
+def _detect_motion_from_line(raw: str) -> str | None:
+    """Return normalized Ken Burns motion if `raw` contains an explicit camera-motion cue, else None."""
+    low = re.sub(r"[_\-]+", " ", (raw or "").strip().lower())
+    low = re.sub(r"\s+", " ", low)
+    if not low:
+        return None
+    if re.search(r"\b(?:zoom out|pull out|pull back|dolly out)\b", low):
         return "zoom_out"
-    if "pan left" in low:
+    if re.search(r"\b(?:pan left|drift left|slide left)\b", low):
         return "pan_left"
-    if "pan right" in low:
+    if re.search(r"\b(?:pan right|drift right|slide right|pan across|slow pan)\b", low):
         return "pan_right"
-    if "static" in low or "hold" in low:
+    if re.search(r"\b(?:static|hold|still frame|freeze)\b", low):
         return "static"
-    return "zoom_in"
+    if re.search(r"\b(?:zoom in|push in|dolly in|cut in|slow zoom)\b", low):
+        return "zoom_in"
+    return None
+
+
+def _normalize_motion(raw: str) -> str:
+    return _detect_motion_from_line(raw) or "zoom_in"
 
 
 def parse_integration_guide(text: str) -> BiopicTimelineSpec:
@@ -216,89 +234,159 @@ def parse_integration_guide(text: str) -> BiopicTimelineSpec:
                 key_stat_badge="",
             )
         )
+    # Tabular 4-column Chapter Overview (e.g. `CH 01 \n 00:00.0–00:51.4 \n 001–008 \n Title`)
+    table_ch_re = re.compile(
+        r"(?m)^[ \t]*CH[ \t]+(\d+)[ \t]*\n"
+        r"[ \t]*(\d{1,2}:\d{2}(?:\.\d+)?)\s*[–\-—]\s*(\d{1,2}:\d{2}(?:\.\d+)?)[ \t]*\n"
+        r"[ \t]*\d{2,3}\s*[–\-—]\s*\d{2,3}[ \t]*\n"
+        r"[ \t]*([^\n]+)",
+        re.IGNORECASE,
+    )
+    for cm in table_ch_re.finditer(norm):
+        ch_num = int(cm.group(1))
+        if ch_num in seen_ch:
+            continue
+        seen_ch.add(ch_num)
+        title_txt = cm.group(4).strip()
+        chapters.append(
+            BiopicChapter(
+                number=ch_num,
+                title=title_txt,
+                start_sec=parse_timecode_sec(cm.group(2)),
+                end_sec=parse_timecode_sec(cm.group(3)),
+                top_left_overlay=title_txt,
+                key_stat_badge="",
+            )
+        )
+    # Start-only bullet chapters (e.g. `* 00:00 — Chapter 1: Title`; end_sec backfilled after beats)
+    start_only_ch_re = re.compile(
+        r"(?m)^[ \t]*(?:[*•\-][ \t]+)?(\d{1,2}:\d{2}(?:\.\d+)?)\s*[–\-—]\s*Chapter[ \t]+(\d+)\s*:\s*(.+?)[ \t]*$",
+        re.IGNORECASE,
+    )
+    for cm in start_only_ch_re.finditer(norm):
+        ch_num = int(cm.group(2))
+        if ch_num in seen_ch:
+            continue
+        seen_ch.add(ch_num)
+        title_txt = cm.group(3).strip()
+        s_sec = parse_timecode_sec(cm.group(1))
+        chapters.append(
+            BiopicChapter(
+                number=ch_num,
+                title=title_txt,
+                start_sec=s_sec,
+                end_sec=s_sec,  # backfilled below once beats are parsed
+                top_left_overlay=title_txt,
+                key_stat_badge="",
+            )
+        )
     chapters.sort(key=lambda c: (c.start_sec, c.number))
 
-    # Beat rows (supports 6-column `Beat|TC|Dur|File|Motion|Cue` AND multi-column 7-10 col SRT-synced tables)
-    beat_re = re.compile(
-        r"(?ms)^[ \t]*(\d{2,3})[ \t]*\n?[ \t]*(\d{1,2}:\d{2}(?:\.\d+)?)\s*[–\-—]\s*(\d{1,2}:\d{2}(?:\.\d+)?)"
-        r"[ \t]*\n?[ \t]*(\d+(?:\.\d+)?)\s*s?[ \t]*\n?[ \t]*([A-Za-z0-9_.\-]+\.(?:jpg|jpeg|png|webp))"
-        r"[ \t]*\n?[ \t]*(Zoom[\s_]+In|Zoom[\s_]+Out|Pan[\s_]+Left|Pan[\s_]+Right|Static|Hold)"
-        r"[ \t]*\n?[ \t]*([^\n]+)",
+    # Universal column-order-agnostic beat-block scanner (supports 6–10 columns, optional Motion/Type columns,
+    # type-before-filename or filename-before-type, and natural prose motion cues).
+    beat_anchor_re = re.compile(
+        r"(?m)^[ \t]*(\d{2,3})[ \t]*\n(?:[ \t]*CH[ \t]*\d+[ \t]*\n)?"
+        r"[ \t]*(\d{1,2}:\d{2}(?:\.\d+)?)\s*[–\-—]\s*(\d{1,2}:\d{2}(?:\.\d+)?)[ \t]*$",
         re.IGNORECASE,
     )
-    motion_head = r"(?:Zoom[\s_]+In|Zoom[\s_]+Out|Pan[\s_]+Left|Pan[\s_]+Right|Static|Hold)"
-    beat_multicolumn_re = re.compile(
-        rf"(?m)^[ \t]*(\d{{2,3}})[ \t]*\n[ \t]*(?:CH[ \t]*\d+[ \t]*\n)?"
-        rf"[ \t]*(\d{{1,2}}:\d{{2}}(?:\.\d+)?)\s*[–\-—]\s*(\d{{1,2}}:\d{{2}}(?:\.\d+)?)"
-        rf"[ \t]*\n[ \t]*(\d+(?:\.\d+)?)\s*s?"
-        rf"[ \t]*\n[ \t]*([A-Za-z0-9_.\-]+\.(?:jpg|jpeg|png|webp))"
-        rf"((?:[ \t]*\n[ \t]*(?!{motion_head}\b)[^\n]+){{1,4}})"
-        rf"[ \t]*\n[ \t]*({motion_head}[^\n]*)",
-        re.IGNORECASE,
-    )
+    anchors = list(beat_anchor_re.finditer(norm))
     beats: list[BiopicBeat] = []
     seen_nums: set[int] = set()
-    for bm in beat_re.finditer(norm):
-        num = int(bm.group(1))
+    section_stop_re = re.compile(r"(?m)^[ \t]*(?:Section[ \t]+\d+|#{1,4}[ \t]+|\d+\.[ \t]+[A-Z][A-Za-z ]{3,}:?)")
+
+    for idx, am in enumerate(anchors):
+        num = int(am.group(1))
         if num in seen_nums:
             continue
-        seen_nums.add(num)
-        start_s = parse_timecode_sec(bm.group(2))
-        end_s = parse_timecode_sec(bm.group(3))
-        dur_s = max(0.5, float(bm.group(4)) if bm.group(4) else (end_s - start_s))
-        cue = bm.group(7).strip()
+        block_end = anchors[idx + 1].start() if idx + 1 < len(anchors) else len(norm)
+        block_raw = norm[am.end() : block_end]
+        sec_cut = section_stop_re.search(block_raw)
+        if sec_cut:
+            block_raw = block_raw[: sec_cut.start()]
+        lines = [ln.strip() for ln in block_raw.splitlines() if ln.strip()][:10]
+        if not lines:
+            continue
+
+        # Locate the image filename anywhere in the beat block (skips non-beat tables like chapters)
+        img_name = ""
+        img_idx = -1
+        for li, ln in enumerate(lines):
+            fm = _IMG_FILE_RE.search(ln)
+            if fm:
+                img_name = fm.group(1).strip()
+                img_idx = li
+                break
+        if not img_name:
+            continue
+
+        start_s = parse_timecode_sec(am.group(2))
+        end_s = parse_timecode_sec(am.group(3))
+        dur_s = max(0.5, end_s - start_s)
+        motion_detected: str | None = None
         tc_card = ""
-        card_m = re.search(r"Title\s*Card\s*:\s*([^)\]]+)", cue, re.IGNORECASE)
-        if card_m:
-            tc_card = card_m.group(1).strip()
+        cue_parts: list[str] = []
+
+        for li, ln in enumerate(lines):
+            if li == img_idx:
+                continue
+            dm = re.fullmatch(r"(\d+(?:\.\d+)?)\s*s?", ln, re.IGNORECASE)
+            if dm:
+                dur_s = max(0.5, float(dm.group(1)))
+                continue
+            if _PURE_TYPE_TAG_RE.fullmatch(ln):
+                continue
+            card_m = re.search(r"Title\s*Card\s*:\s*([^)\]]+)", ln, re.IGNORECASE)
+            if card_m and not tc_card:
+                tc_card = card_m.group(1).strip()
+            det_m = _detect_motion_from_line(ln)
+            if det_m is not None:
+                # Only treat short/English-leading camera notes as the motion cue rather than Devanagari narration
+                if motion_detected is None:
+                    motion_detected = det_m
+                continue
+            cue_parts.append(ln)
+
+        cue = cue_parts[-1] if cue_parts else (lines[img_idx + 1] if img_idx + 1 < len(lines) else "")
+        final_motion = motion_detected if motion_detected is not None else _MOTION_CYCLE[len(beats) % len(_MOTION_CYCLE)]
+        seen_nums.add(num)
         beats.append(
             BiopicBeat(
                 number=num,
                 start_sec=start_s,
                 end_sec=end_s,
                 duration_sec=dur_s,
-                filename=bm.group(5).strip(),
-                motion=_normalize_motion(bm.group(6)),
+                filename=img_name,
+                motion=final_motion,
                 cue=cue,
                 title_card=tc_card,
             )
         )
-    if not beats:
-        for bm in beat_multicolumn_re.finditer(norm):
-            num = int(bm.group(1))
-            if num in seen_nums:
-                continue
-            seen_nums.add(num)
-            start_s = parse_timecode_sec(bm.group(2))
-            end_s = parse_timecode_sec(bm.group(3))
-            dur_s = max(0.5, float(bm.group(4)) if bm.group(4) else (end_s - start_s))
-            mid_lines = [ln.strip() for ln in bm.group(6).splitlines() if ln.strip()]
-            cue = mid_lines[-1] if mid_lines else ""
-            tc_card = ""
-            for ml in mid_lines:
-                card_m = re.search(r"Title\s*Card\s*:\s*([^)\]]+)", ml, re.IGNORECASE)
-                if card_m:
-                    tc_card = card_m.group(1).strip()
-                    break
-            beats.append(
-                BiopicBeat(
-                    number=num,
-                    start_sec=start_s,
-                    end_sec=end_s,
-                    duration_sec=dur_s,
-                    filename=bm.group(5).strip(),
-                    motion=_normalize_motion(bm.group(7)),
-                    cue=cue,
-                    title_card=tc_card,
+
+    beats.sort(key=lambda b: (b.start_sec, b.number))
+    # Backfill end_sec for start-only chapter bullets (e.g. Ratan Tata)
+    max_beat_end = max((b.end_sec for b in beats), default=0.0)
+    fixed_chapters: list[BiopicChapter] = []
+    for idx, ch in enumerate(chapters):
+        if ch.end_sec <= ch.start_sec:
+            nxt_end = chapters[idx + 1].start_sec if idx + 1 < len(chapters) else max(ch.start_sec + 10.0, max_beat_end)
+            fixed_chapters.append(
+                BiopicChapter(
+                    number=ch.number,
+                    title=ch.title,
+                    start_sec=ch.start_sec,
+                    end_sec=max(ch.start_sec + 1.0, nxt_end),
+                    top_left_overlay=ch.top_left_overlay,
+                    key_stat_badge=ch.key_stat_badge,
                 )
             )
-    beats.sort(key=lambda b: (b.start_sec, b.number))
+        else:
+            fixed_chapters.append(ch)
     return BiopicTimelineSpec(
         width=w,
         height=h,
         fps=fps,
         transition_sec=trans_sec,
-        chapters=chapters,
+        chapters=fixed_chapters,
         beats=beats,
     )
 
@@ -310,7 +398,7 @@ def parse_biopic_upload_details(text: str, *, person_name: str = "") -> BiopicUp
     clean = clean.replace("\uec03", "").replace("\uec02", "")
 
     title = ""
-    t_m = re.search(r"(?im)^\*\s*Primary[^:]*:\s*(.+)$", clean)
+    t_m = re.search(r"(?im)^\*\s*(?:Primary[^:]*|Option\s*1[^:]*):\s*(.+)$", clean)
     if not t_m:
         t_m = re.search(r"(?im)^(?:title|primary\s+title)\s*:\s*(.+)$", clean)
     if t_m:
@@ -320,8 +408,8 @@ def parse_biopic_upload_details(text: str, *, person_name: str = "") -> BiopicUp
 
     desc = ""
     d_m = re.search(
-        r"(?ms)^[ \t]*(?:2\.\s*[^\n]*Description|(?:Ready-to-Paste\s+)?(?:YouTube\s+|Video\s+)?Description)[^\n]*\n(.*?)"
-        r"(?=^[ \t]*(?:3\.\s*[^\n]*Tags|(?:YouTube\s+|Video\s+)?Tags\b)|\Z)",
+        r"(?ms)^[ \t]*(?:\d+\.\s*[^\n]*Description|(?:Ready-to-Paste\s+|Full\s+|SEO-Optimized\s+)?(?:YouTube\s+|Video\s+|SEO\s+)?Description)[^\n]*\n(.*?)"
+        r"(?=^[ \t]*(?:\d+\.\s*[^\n]*Tags|(?:YouTube\s+|Video\s+|Comma-Separated\s+)?(?:SEO\s+)?Tags\b)|\Z)",
         clean,
         re.IGNORECASE,
     )
@@ -330,8 +418,8 @@ def parse_biopic_upload_details(text: str, *, person_name: str = "") -> BiopicUp
 
     tags: list[str] = []
     tg_m = re.search(
-        r"(?ms)^[ \t]*(?:3\.\s*[^\n]*Tags|(?:YouTube\s+|Video\s+)?Tags(?:\s*\([^)]*\))?)[^\n]*\n(.*?)"
-        r"(?=^[ \t]*(?:4\.\s*[^\n]*Pinned\s+Comment|Pinned\s+Comment\b)|\Z)",
+        r"(?ms)^[ \t]*(?:\d+\.\s*[^\n]*Tags|(?:YouTube\s+|Video\s+|Comma-Separated\s+)?(?:SEO\s+)?Tags(?:\s*\([^)]*\))?)[^\n]*\n(.*?)"
+        r"(?=^[ \t]*(?:\d+\.\s*|(?:Focused\s+)?Hashtags\b|(?:High-Engagement\s+)?Pinned\s+Comment\b|Upload\s+Settings\b)|\Z)",
         clean,
         re.IGNORECASE,
     )
@@ -341,8 +429,8 @@ def parse_biopic_upload_details(text: str, *, person_name: str = "") -> BiopicUp
 
     pinned = ""
     pc_m = re.search(
-        r"(?ms)^[ \t]*(?:4\.\s*[^\n]*Pinned\s+Comment|Pinned\s+Comment)[^\n]*\n(.*?)"
-        r"(?=^[ \t]*(?:5\.\s*|Upload\s+Settings\b)|\Z)",
+        r"(?ms)^[ \t]*(?:\d+\.\s*[^\n]*Pinned\s+Comment|(?:High-Engagement\s+)?Pinned\s+Comment)[^\n]*\n(.*?)"
+        r"(?=^[ \t]*(?:\d+\.\s*|Upload\s+Settings\b|Recommended\s+YouTube\s+Studio\b)|\Z)",
         clean,
         re.IGNORECASE,
     )
@@ -360,7 +448,7 @@ def parse_biopic_upload_details(text: str, *, person_name: str = "") -> BiopicUp
     made_for_kids = False
     k_m = re.search(r"(?im)Made\s+for\s+Kids\s*:\s*([^|\n]+)", clean)
     if not k_m:
-        k_m = re.search(r"(?im)^[ \t]*(?:Made\s+for\s+Kids|Audience\s+Designation)\s*(?::|\n)[ \t]*([^\n]+)", clean)
+        k_m = re.search(r"(?im)^[ \t]*(?:Made\s+for\s+Kids|Audience(?:\s+Designation)?)\s*(?::|\n)[ \t]*([^\n]+)", clean)
     if k_m and k_m.group(1).strip().lower().startswith("yes"):
         made_for_kids = True
 

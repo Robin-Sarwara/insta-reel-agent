@@ -405,3 +405,122 @@ Beat
     assert spec.beats[1].duration_sec == 12.2
     assert spec.beats[1].cue == "Facing Salman Khan — 30-year-old non-TV outsider"
     assert spec.beats[1].motion == "zoom_out"
+
+
+def test_parse_neeraj_no_motion_table_and_upload_details() -> None:
+    neeraj_guide = """Neeraj Chopra Biopic — Complete Integration & Sync Guide
+Section 1: Chapter Overview (Exact SRT Boundaries)
+Chapter
+\tExact Timestamp
+\tBeats
+\tChapter Title & Storyline Arc
+\tCH 01
+\t00:00.0–00:51.4
+\t001–008
+\tCold Open: Doha 2025 (90.23m Historic Throw) & Intro
+\tCH 02
+\t00:51.4–02:08.7
+\t009–018
+\tKhandra Roots, Childhood (~80 kg) & First Javelin
+Section 3: Complete 94-Beat SRT-Synced Timeline Table
+Beat #
+\tTimestamp
+\tDuration
+\tImage Filename
+\tSource Type
+\tHindi Narration Anchor
+\t001
+\t00:01.5-00:08.8
+\t7.3s
+\t001_R01_Neeraj_Tokyo2020_Gold_Podium_Real.jpg
+\tReal Photo
+\tसोलह मई, दो हजार पच्चीस।
+\t002
+\t00:08.8-00:15.1
+\t6.3s
+\t002_R02_Neeraj_Tokyo2020_Javelin_Throw_Real.jpg
+\tReal Photo
+\tदोहा स्टेडियम।
+"""
+    spec = parse_integration_guide(neeraj_guide)
+    assert len(spec.chapters) == 2
+    assert spec.chapters[0].start_sec == 0.0 and spec.chapters[0].end_sec == 51.4
+    assert "Doha 2025" in spec.chapters[0].title
+    assert len(spec.beats) == 2
+    assert spec.beats[0].filename == "001_R01_Neeraj_Tokyo2020_Gold_Podium_Real.jpg"
+    assert spec.beats[0].motion == "zoom_in"
+    assert spec.beats[1].motion == "zoom_out"  # cycles smoothly when Motion column is omitted
+
+    neeraj_upload = """Neeraj Chopra Biopic — YouTube Upload Details
+1. Three High-CTR Title Options (Hindi / Hinglish)
+* Option 1 (Primary Recommended): Neeraj Chopra: 80 Kg से 90.23m तक | Full Biopic
+* Option 2: Alternate Title
+2. Full SEO Description (Copy-Paste Ready)
+कहानी हरियाणा के खंडरा गाँव के लड़के की।
+#NeerajChopra #JavelinThrow
+3. Comma-Separated SEO Tags
+Neeraj Chopra, Neeraj Chopra biopic, Javelin Throw India
+4. Focused Hashtags (Max 5)
+#NeerajChopra #JavelinThrow #OlympicGold
+5. Pinned Comment (Copy-Paste Ready)
+नीरज चोपड़ा का कौन सा पल सबसे यादगार था?
+6. Recommended YouTube Studio Upload Settings
+Setting
+\tRecommended Value
+\tCategory
+\tSports (or Education)
+\tAudience
+\tNo, it's not made for kids
+"""
+    meta = parse_biopic_upload_details(neeraj_upload, person_name="Neeraj Chopra")
+    assert meta.title == "Neeraj Chopra: 80 Kg से 90.23m तक | Full Biopic"
+    assert "खंडरा" in meta.description
+    assert meta.tags == ["Neeraj Chopra", "Neeraj Chopra biopic", "Javelin Throw India"]
+    assert "कौन सा पल" in meta.pinned_comment
+    assert meta.category_id == "17"
+    assert meta.made_for_kids is False
+
+
+def test_parse_ratan_tata_type_before_filename_and_prose_motions() -> None:
+    ratan_guide = """Ratan Tata Biopic — Complete Integration & Sync Guide
+2. Chapter Structure (Exact SRT-Verified Timestamps)
+* 00:00 — Chapter 1: 26/11 की वो रात — जलते ताज के बाहर एक निडर इंसान
+* 01:00 — Chapter 2: बंबई का टाटा पैलेस और बचपन का अकेलापन
+3. Complete 100-Beat SRT-Synced Editing Timeline
+Beat
+\tIn–Out
+\tDur
+\tType
+\tExact Filename
+\tSpoken Hindi SRT Cue (Entry Trigger)
+\tMotion / Edit Note
+\t001
+\t00:00–00:08
+\t8.6s
+\tREAL
+\t001_R01_Taj_Hotel_Mumbai.jpg
+\tछब्बीस नवंबर दो हजार आठ की रात।
+\tSlow push-in, fade from black
+\t002
+\t00:08–00:13
+\t4.9s
+\tAI
+\t002_A01_2611_Silhouette_Outside_Taj.jpg
+\tचारों तरफ गोलियों की आवाजें।
+\tSlow pan across facade
+\t003
+\t00:13–00:27
+\t13.8s
+\tREAL
+\t003_R02_Taj_Hotel_Mumbai.jpg
+\tउस भयानक रात में।
+\tZoom out slowly
+"""
+    spec = parse_integration_guide(ratan_guide)
+    assert len(spec.chapters) == 2
+    assert spec.chapters[0].start_sec == 0.0 and spec.chapters[0].end_sec == 60.0
+    assert spec.chapters[1].start_sec == 60.0 and spec.chapters[1].end_sec >= 70.0
+    assert len(spec.beats) == 3
+    assert spec.beats[0].filename == "001_R01_Taj_Hotel_Mumbai.jpg" and spec.beats[0].motion == "zoom_in"
+    assert spec.beats[1].filename == "002_A01_2611_Silhouette_Outside_Taj.jpg" and spec.beats[1].motion == "pan_right"
+    assert spec.beats[2].filename == "003_R02_Taj_Hotel_Mumbai.jpg" and spec.beats[2].motion == "zoom_out"
