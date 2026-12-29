@@ -1,10 +1,10 @@
 name: Autonomous Instagram Reels (24x7)
 
-# Autonomous RealSarcastic (`hindiquotes`) daily schedule: 4 Reels/day from Drive
-#   - 02:47 UTC -> 08:17 IST (slot_morning   -> reel-1)
-#   - 07:17 UTC -> 12:47 IST (slot_afternoon -> reel-2)
-#   - 11:37 UTC -> 17:07 IST (slot_evening   -> reel-3)
-#   - 15:17 UTC -> 20:47 IST (slot_night     -> reel-4)
+# Autonomous RealSarcastic daily schedule: 2 Sarcastic 2D + 1 Quote + 1 Emotional/Moral 2D
+#   - 02:47 UTC -> 08:17 IST (slot_morning   -> 2D Sarcastic #1)
+#   - 07:07 UTC -> 12:37 IST (slot_afternoon -> Daily Hindi Quote Reel)
+#   - 11:37 UTC -> 17:07 IST (slot_evening   -> 2D Sarcastic #2)
+#   - 15:07 UTC -> 20:37 IST (slot_night     -> 2D Emotional / Moral)
 # Zero overlap with `machines_reels.yml` (09:47/21:47 IST) or `stories_reels.yml` (07:17/15:17/23:17 IST).
 # On-demand Telegram `reel` command still triggers interactive questions via workflow_dispatch.
 on:
@@ -172,16 +172,16 @@ jobs:
           ACCOUNT="${{ steps.resolve.outputs.account }}"
           case "${{ steps.resolve.outputs.action }}" in
             slot_morning)
-              REQUIRE_TELEGRAM_APPROVAL="false" python -m insta_agent auto-drive-reel --account "$ACCOUNT" --slot 1 --no-trial
+              REQUIRE_TELEGRAM_APPROVAL="false" python -m insta_agent auto-2d-drive-reel --account "$ACCOUNT" --bucket sarcastic --no-trial --fallback-quote
               ;;
             slot_afternoon)
-              REQUIRE_TELEGRAM_APPROVAL="false" python -m insta_agent auto-drive-reel --account "$ACCOUNT" --slot 2 --no-trial
+              REQUIRE_TELEGRAM_APPROVAL="false" python -m insta_agent auto-drive-reel --account "$ACCOUNT" --no-trial
               ;;
             slot_evening)
-              REQUIRE_TELEGRAM_APPROVAL="false" python -m insta_agent auto-drive-reel --account "$ACCOUNT" --slot 3 --no-trial
+              REQUIRE_TELEGRAM_APPROVAL="false" python -m insta_agent auto-2d-drive-reel --account "$ACCOUNT" --bucket sarcastic --no-trial --fallback-quote
               ;;
             slot_night)
-              REQUIRE_TELEGRAM_APPROVAL="false" python -m insta_agent auto-drive-reel --account "$ACCOUNT" --slot 4 --no-trial
+              REQUIRE_TELEGRAM_APPROVAL="false" python -m insta_agent auto-2d-drive-reel --account "$ACCOUNT" --bucket emotional --no-trial --fallback-quote
               ;;
             dry_run_morning)
               python -m insta_agent dry-run --account "$ACCOUNT"

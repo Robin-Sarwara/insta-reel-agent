@@ -77,11 +77,11 @@ function isAlternatingDay(utcDateStr, startDateStr) {
 }
 
 const UTC_SCHEDULE_TABLE = [
-  // RealSarcastic (hindiquotes) — 4 Reels/day + Sun Insights
-  { hour: 2, minute: 47, day: null, workflow: "auto_reels.yml", label: "08:17 IST RealSarcastic reel-1", inputs: { action: "slot_morning", account: "hi" } },
-  { hour: 7, minute: 7, day: null, workflow: "auto_reels.yml", label: "12:37 IST RealSarcastic reel-2", inputs: { action: "slot_afternoon", account: "hi" } },
-  { hour: 11, minute: 37, day: null, workflow: "auto_reels.yml", label: "17:07 IST RealSarcastic reel-3", inputs: { action: "slot_evening", account: "hi" } },
-  { hour: 15, minute: 7, day: null, workflow: "auto_reels.yml", label: "20:37 IST RealSarcastic reel-4", inputs: { action: "slot_night", account: "hi" } },
+  // RealSarcastic — 4 Reels/day (2 Sarcastic 2D + 1 Quote + 1 Emotional 2D) + Sun Insights
+  { hour: 2, minute: 47, day: null, workflow: "auto_reels.yml", label: "08:17 IST RealSarcastic 2D Sarcastic #1", inputs: { action: "slot_morning", account: "hi" } },
+  { hour: 7, minute: 7, day: null, workflow: "auto_reels.yml", label: "12:37 IST RealSarcastic Quote Reel", inputs: { action: "slot_afternoon", account: "hi" } },
+  { hour: 11, minute: 37, day: null, workflow: "auto_reels.yml", label: "17:07 IST RealSarcastic 2D Sarcastic #2", inputs: { action: "slot_evening", account: "hi" } },
+  { hour: 15, minute: 7, day: null, workflow: "auto_reels.yml", label: "20:37 IST RealSarcastic 2D Emotional/Moral", inputs: { action: "slot_night", account: "hi" } },
   { hour: 17, minute: 41, day: 0, workflow: "auto_reels.yml", label: "Sun 23:11 IST RealSarcastic insights", inputs: { action: "insights", account: "hi" } },
   // Apex Editss — 4 Reels/day (2 Cars + 2 Bikes alternating)
   { hour: 4, minute: 17, day: null, workflow: "machines_reels.yml", label: "09:47 IST Apex Editss Cars #1", inputs: { category: "Cars" } },
@@ -204,10 +204,10 @@ function buildTimingsView(accountKey = "all", nowDate = new Date()) {
       text:
         "⏰ RealSarcastic Timings (IST)\n" +
         "━━━━━━━━━━━━━━━━━━━━\n" +
-        `• Slot 1 (reel-1): ${formatUtcToIst12h(2, 47)}\n` +
-        `• Slot 2 (reel-2): ${formatUtcToIst12h(7, 7)}\n` +
-        `• Slot 3 (reel-3): ${formatUtcToIst12h(11, 37)}\n` +
-        `• Slot 4 (reel-4): ${formatUtcToIst12h(15, 7)}\n` +
+        `• Slot 1 (😏 2D Sarcastic #1): ${formatUtcToIst12h(2, 47)}\n` +
+        `• Slot 2 (📜 Hindi Quote Reel): ${formatUtcToIst12h(7, 7)}\n` +
+        `• Slot 3 (😏 2D Sarcastic #2): ${formatUtcToIst12h(11, 37)}\n` +
+        `• Slot 4 (💔 2D Emotional/Moral): ${formatUtcToIst12h(15, 7)}\n` +
         `• Weekly Insights: Sun ${formatUtcToIst12h(17, 41)}\n\n` +
         `⏭️ Next Post: ${nextStr}`,
       reply_markup: {
@@ -342,12 +342,12 @@ function buildMenuView(viewKey, nowDate = new Date()) {
       reply_markup: {
         inline_keyboard: [
           [
-            { text: "⚡ Slot 1 (reel-1)", callback_data: "run:auto_reels:slot_morning:hi" },
-            { text: "⚡ Slot 2 (reel-2)", callback_data: "run:auto_reels:slot_afternoon:hi" },
+            { text: "😏 2D Sarcastic #1", callback_data: "run:auto_reels:slot_morning:hi" },
+            { text: "📜 Quote Reel", callback_data: "run:auto_reels:slot_afternoon:hi" },
           ],
           [
-            { text: "⚡ Slot 3 (reel-3)", callback_data: "run:auto_reels:slot_evening:hi" },
-            { text: "⚡ Slot 4 (reel-4)", callback_data: "run:auto_reels:slot_night:hi" },
+            { text: "😏 2D Sarcastic #2", callback_data: "run:auto_reels:slot_evening:hi" },
+            { text: "💔 2D Emotional", callback_data: "run:auto_reels:slot_night:hi" },
           ],
           [{ text: "🎬 Create Custom Quote Reel", callback_data: "menu:create_rs" }],
           [{ text: "⬆️ Upload My Own Video File", callback_data: "trigger:on_demand_upload:hi" }],
@@ -1249,10 +1249,10 @@ export default {
         if (cbData.startsWith("run:auto_reels:")) {
           const [, , action, acct] = cbData.split(":");
           const labelMap = {
-            slot_morning: "RealSarcastic Slot 1 (reel-1)",
-            slot_afternoon: "RealSarcastic Slot 2 (reel-2)",
-            slot_evening: "RealSarcastic Slot 3 (reel-3)",
-            slot_night: "RealSarcastic Slot 4 (reel-4)",
+            slot_morning: "RealSarcastic 2D Sarcastic #1",
+            slot_afternoon: "RealSarcastic Daily Quote Reel",
+            slot_evening: "RealSarcastic 2D Sarcastic #2",
+            slot_night: "RealSarcastic 2D Emotional / Moral",
             insights: "RealSarcastic Weekly Insights",
           };
           const label = labelMap[action] || `RealSarcastic (${action})`;
@@ -1266,7 +1266,9 @@ export default {
             label,
             action === "insights"
               ? "Fetching latest IG insights and sending summary (~30–60s)."
-              : "Downloading Drive Reel, matching Hindi BG music, and publishing (~1–2 min)."
+              : action === "slot_afternoon"
+              ? "Downloading daily Quote Reel, matching Hindi BG music, and publishing (~1–2 min)."
+              : "Downloading next unuploaded 2D Animated Reel with its original voiceover + reel_info caption and publishing (~1–2 min)."
           );
           return Response.json({ ok: true });
         }

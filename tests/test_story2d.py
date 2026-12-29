@@ -179,6 +179,56 @@ def test_looks_like_topic_prompt_and_generate_story2d_script_mock() -> None:
     assert "first day at gym" in gen_p["script"].lower()
 
 
+def test_parse_2d_reel_info_formats_a_and_b_strip_metadata() -> None:
+    from insta_agent.realsarcastic_drive import parse_2d_reel_info
+
+    goa_raw = (
+        "Goa Plan Reality (Funny / Sarcastic)\n"
+        "Caption: Doston ka Goa plan sirf WhatsApp group mein hi complete hota hai… Tag karo us fake friend ko.\n"
+        "#GoaPlan #FriendsTrip #HindiReels #DesiMemes #DesiSarcasm\n"
+        "Runtime: 31.32s | Resolution: 1080x1920 @ 30fps\n"
+        "Best IST Posting Time: 7:30 PM – 9:30 PM IST\n"
+        "Cover Text: GOA PLAN = SCI-FI!\n"
+        "Pinned Comment Idea: Tumhare group mein kaun hai?\n"
+        "Voiceover Script (Hindi)\n"
+        "1. दोस्तों का गोवा प्लान!\n"
+    )
+    p1 = parse_2d_reel_info(goa_raw, fallback_title="Goa_Plan_Reality")
+    assert "Doston ka Goa plan" in p1.caption_body
+    assert "Runtime" not in p1.caption_body
+    assert "Pinned" not in p1.caption_body
+    assert "Voiceover" not in p1.caption_body
+    assert p1.hashtags == ["GoaPlan", "FriendsTrip", "HindiReels", "DesiMemes", "DesiSarcasm"]
+
+    corp_raw = (
+        "Reel Info — Corporate Life (EMI Brand Ambassador)\n"
+        "Video File: corporate_life_full_reel.mp4 (63.0s, 1080×1920, 30 fps)\n"
+        "________________\n"
+        "Copy-Paste Caption & Hashtags\n"
+        "Employee nahi, EMI ka unpaid brand ambassador hoon bhai. Sach bolo?\n"
+        "#CorporateLifeIndia #OfficeMemesIndia #EMILife #HindiReels #DesiSarcasm\n"
+        "________________\n"
+        "Publishing Notes\n"
+        "* Best Posting Time (IST): 6:30 PM – 9:00 PM\n"
+    )
+    p2 = parse_2d_reel_info(corp_raw, fallback_title="Corporate_Life")
+    assert p2.quote.startswith("Corporate Life")
+    assert "EMI ka unpaid brand ambassador" in p2.caption_body
+    assert "Publishing Notes" not in p2.caption_body
+    assert p2.hashtags == ["CorporateLifeIndia", "OfficeMemesIndia", "EMILife", "HindiReels", "DesiSarcasm"]
+
+    keemat_raw = (
+        "Keemat Waqt Ki (Emotional / Moral Story)\n"
+        "Caption: Ghadi wahi thi, bas jagah badal gayi thi… jahan qadar na ho, wahan khud ko kam mat samjho.\n"
+        "#MoralStory #LifeLessons #HindiReels #InspirationalHindi #DeepThoughts\n"
+        "Runtime: 65.35s\n"
+    )
+    p3 = parse_2d_reel_info(keemat_raw, fallback_title="Keemat_Waqt_Ki")
+    assert "Ghadi wahi thi" in p3.caption_body
+    assert "Runtime" not in p3.caption_body
+    assert p3.hashtags == ["MoralStory", "LifeLessons", "HindiReels", "InspirationalHindi", "DeepThoughts"]
+
+
 def test_story2d_offline_end_to_end_render(tmp_path: Path) -> None:
     settings = Settings(gemini_api_key="", output_dir=tmp_path / "out")
     out_dir = tmp_path / "demo_2d"

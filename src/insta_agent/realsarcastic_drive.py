@@ -30,7 +30,12 @@ from pydantic import BaseModel, Field
 from insta_agent.audio import extract_song_family_key, select_audio_track
 from insta_agent.config import Settings, resolve_ffmpeg_exe
 from insta_agent.db import Database
-from insta_agent.drive_queue import choose_next_daily_drive_reel, download_daily_drive_reel
+from insta_agent.drive_queue import (
+    choose_next_2d_animation_reel,
+    choose_next_daily_drive_reel,
+    download_2d_animation_reel,
+    download_daily_drive_reel,
+)
 from insta_agent.ideation import sanitize_hashtags
 from insta_agent.models import AudioTrack, Pillar, QuoteCandidate
 from insta_agent.music_feedback import format_music_learning_prompt_block
@@ -745,6 +750,275 @@ def run_realsarcastic_drive_publish(
         "music_source": audio_track.source,
         "music_start_sec": audio_track.start_sec,
         "pillar": pillar,
+        "caption": caption_body,
+        "hashtags": hashtags,
+        "video_path": str(final_mp4),
+        "cover_path": str(cover_png),
+        "mp4_info": mp4_info,
+    }
+
+
+_S2D_INFO_STOP_RE = re.compile(
+    r"(?i)^(?:"
+    r"_{3,}|-{3,}|\*{3,}|"
+    r"runtime\s*:|video\s+file\s*:|resolution\s*:|size\s*:|watermark\s*:|"
+    r"best\s+(?:ist\s+)?posting\s+time\b|posting\s+(?:time|notes?)\b|"
+    r"publishing\s+notes?\b|cover\s+text\b|pinned\s+comment\b|"
+    r"voiceover\s+script\b|script\b\s*[\(:]|handle\s*:|notes?\s*:"
+    r")"
+)
+_S2D_CAP_HEADER_RE = re.compile(
+    r"(?i)^(?:#{1,6}\s*)?(?:\*{1,2})?(?:copy[- ]paste\s+)?(?:instagram\s+)?caption(?:\s*(?:&|and)\s*(?:hash)?tags?)?(?:\s*\([^)]*\))?(?:\*{1,2})?(?:\s*:\s*(.*)|\s*$)"
+)
+
+
+def parse_2d_reel_info(raw_text: str, fallback_title: str = "") -> ParsedReelCopy:
+    """Parse title, clean caption body, and hashtags from a 2D story `reel_info` doc (Formats A & B)."""
+    lines = _clean_doc_text(raw_text).splitlines()
+    title = (fallback_title or "2D Story Reel").replace("_", " ").strip()
+    for ln in lines:
+        st = ln.strip()
+        if not st or _MD_DIVIDER_RE.match(st) or re.fullmatch(r"_+", st):
+            continue
+        title = re.sub(r"(?i)^reel\s+info\s*[—–\-:]\s*", "", st).strip() or title
+        break
+
+    cap_lines: list[str] = []
+    tags: list[str] = []
+    seen_tags: set[str] = set()
+    in_caption = False
+
+    def _add_tags_from(text_line: str) -> None:
+        for tm in re.finditer(r"#([A-Za-z0-9_]+)", text_line):
+            tok = tm.group(1).strip()
+            low = tok.lower()
+            if len(tok) >= 2 and low not in seen_tags and len(tags) < 5:
+                seen_tags.add(low)
+                tags.append(tok)
+
+    for ln in lines:
+        st = ln.strip()
+        if not in_caption:
+            m_hdr = _S2D_CAP_HEADER_RE.match(st)
+            if m_hdr:
+                in_caption = True
+                inline = (m_hdr.group(1) or "").strip()
+                if inline:
+                    _add_tags_from(inline)
+                    no_tags = re.sub(r"(?:\s*#[A-Za-z0-9_]+)+", "", inline).strip()
+                    if no_tags:
+                        cap_lines.append(no_tags)
+            continue
+
+        if not st:
+            if cap_lines and tags:
+                break
+            continue
+        if _S2D_INFO_STOP_RE.match(st) or _MD_DIVIDER_RE.match(st) or re.fullmatch(r"_+", st):
+            break
+        m_ht = _HASHTAG_LABEL_RE.match(st)
+        if m_ht:
+            _add_tags_from(m_ht.group(1))
+            continue
+        if re.fullmatch(r"(?:#[A-Za-z0-9_]+\s*)+", st):
+            _add_tags_from(st)
+            continue
+        _add_tags_from(st)
+        no_tail = re.sub(r"(?:\s+#[A-Za-z0-9_]+)+\s*$", "", st).strip()
+        if no_tail:
+            cap_lines.append(no_tail)
+
+    caption_body = strip_editorial_metadata("\n".join(cap_lines).strip())
+    if not caption_body:
+        caption_body = title
+    return ParsedReelCopy(
+        reel_name=title,
+        quote=title,
+        caption_body=caption_body,
+        hashtags=tags,
+    )
+
+
+def run_realsarcastic_2d_drive_publish(
+    settings: Settings,
+    db: Database,
+    *,
+    bucket: str = "sarcastic",
+    folder_name_override: str = "",
+    dry_run: bool = False,
+    is_trial: bool = False,
+    mock: bool = False,
+    notify_telegram: bool = True,
+    force: bool = False,
+    fallback_to_quote: bool = False,
+) -> dict[str, object]:
+    """Publish the next unuploaded 2D animated Reel from `2d story content/<bucket>/`, keeping original audio."""
+    eff_bucket = "emotional" if str(bucket).strip().lower() in ("emotional", "moral") else "sarcastic"
+    bucket_label = "💔 Emotional / Moral" if eff_bucket == "emotional" else "😏 Sarcastic / Funny"
+    pillar: Pillar = "emotional" if eff_bucket == "emotional" else "sarcasm"
+
+    bucket_exists, item = choose_next_2d_animation_reel(
+        settings,
+        db,
+        bucket=eff_bucket,  # type: ignore[arg-type]
+        folder_name_override=folder_name_override,
+        force=force,
+    )
+    if not bucket_exists or item is None:
+        reason = "folder not found" if not bucket_exists else "all uploaded"
+        logger.info("No pending 2D %s animated Reel in Drive (%s).", eff_bucket, reason)
+        if notify_telegram and settings.has_telegram and not dry_run and not mock:
+            send_telegram_message(
+                settings,
+                f"ℹ️ [RealSarcastic] No pending 2D {eff_bucket} animated Reels in Drive ({reason}). Add new folders under 2d story content/!",
+            )
+        if fallback_to_quote:
+            logger.info("Falling back to daily hindiquotes Quote Reel.")
+            return run_realsarcastic_drive_publish(
+                settings,
+                db,
+                slot_index=None,
+                dry_run=dry_run,
+                is_trial=is_trial,
+                mock=mock,
+                notify_telegram=notify_telegram,
+                force=False,
+            )
+        return {"status": "ALL_UPLOADED" if bucket_exists else "NO_DATE_FOLDER", "bucket": eff_bucket}
+
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    stem = re.sub(r"[^a-zA-Z0-9_-]", "_", item.folder_name) or eff_bucket
+    job_dir = settings.output_dir / f"rs_2d_{eff_bucket}_{stem}_{stamp}"
+    work_dir = job_dir / "_work"
+    dl_dir = work_dir / "dl"
+    work_dir.mkdir(parents=True, exist_ok=True)
+
+    src_video, info_text = download_2d_animation_reel(settings, item, dl_dir)
+    ffmpeg_exe = resolve_ffmpeg_exe(settings)
+    src_probe = _probe_video_streams(ffmpeg_exe, src_video)
+    dur_sec = max(2.0, float(src_probe["duration_sec"] or 30.0))
+
+    parsed = parse_2d_reel_info(info_text, fallback_title=item.folder_name)
+    hashtags = sanitize_hashtags(parsed.hashtags, pillar, language="hi")
+    caption_body = strip_editorial_metadata(parsed.caption_body)
+    tag_str = " ".join(f"#{t.lstrip('#')}" for t in hashtags)
+    full_caption = f"{caption_body}\n\n{tag_str}".strip()
+
+    # Preserve original 2D voiceover/SFX/BGM untouched; remux cleanly for IG faststart streaming
+    final_mp4 = job_dir / f"{stem}_ready.mp4"
+    can_copy = str(src_probe.get("video_codec") or "") == "h264" and str(src_probe.get("audio_codec") or "") == "aac"
+    if can_copy:
+        proc = subprocess.run(
+            [ffmpeg_exe, "-y", "-loglevel", "error", "-i", str(src_video), "-c", "copy", "-movflags", "+faststart", str(final_mp4)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0 or not final_mp4.exists():
+            shutil.copy2(src_video, final_mp4)
+    else:
+        proc = subprocess.run(
+            [
+                ffmpeg_exe, "-y", "-loglevel", "error", "-i", str(src_video),
+                "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2",
+                "-movflags", "+faststart", str(final_mp4),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0 or not final_mp4.exists():
+            raise RuntimeError(f"FFmpeg 2D Reel remux failed: {(proc.stderr or '')[-400:]}")
+
+    cover_png = job_dir / "cover.png"
+    _extract_video_cover_frame(ffmpeg_exe, final_mp4, cover_png)
+    mp4_info = verify_mp4(final_mp4, settings)
+    shutil.rmtree(work_dir, ignore_errors=True)
+
+    cand = QuoteCandidate(
+        pillar=pillar,
+        hook=parsed.quote[:100],
+        payoff="",
+        visual_prompt=f"Drive 2d_story/{item.bucket_folder_name}/{item.folder_name}",
+        audio_mood="original_2d_story",
+        mood=pillar,
+        caption=caption_body,
+        hashtags=hashtags,
+    )
+    audio_meta = AudioTrack(
+        audio_id=f"drive2d:{item.folder_id}",
+        source="synthetic",
+        title="Original 2D Story Voiceover",
+        duration_ms=int(round(dur_sec * 1000)),
+    )
+    reel_id = db.create_reel(
+        candidate=cand,
+        audio=audio_meta,
+        critic_score=9.4,
+        is_trial=is_trial,
+        status=("DRY_RUN" if dry_run else "RENDERED"),
+    )
+    db.update_reel(reel_id, video_path=str(final_mp4), cover_path=str(cover_png))
+
+    if dry_run:
+        return {
+            "status": "DRY_RUN",
+            "reel_id": reel_id,
+            "bucket": eff_bucket,
+            "folder_name": item.folder_name,
+            "video_file_name": item.video_file_name,
+            "title": parsed.quote,
+            "caption": caption_body,
+            "hashtags": hashtags,
+            "video_path": str(final_mp4),
+            "cover_path": str(cover_png),
+            "mp4_info": mp4_info,
+        }
+
+    media_id, container_id, published_as_trial, permalink = _upload_and_publish_reel(
+        settings,
+        db,
+        reel_id=reel_id,
+        video_path=final_mp4,
+        cover_path=cover_png,
+        full_caption=full_caption,
+        use_trial=is_trial,
+        audio_id=None,
+        audio_source="synthetic",
+        use_native_ig_audio=False,
+    )
+    db.record_drive_edit(
+        folder_id=item.folder_id,
+        folder_name=f"{item.bucket_folder_name}/{item.folder_name}",
+        category_name=f"2d_story:{eff_bucket}",
+        edit_style="realsarcastic_2d_drive",
+        destination=settings.account_key,
+        music_title="original_2d_audio",
+        video_path=str(final_mp4),
+    )
+
+    if notify_telegram and settings.has_telegram and not mock:
+        send_telegram_message(
+            settings,
+            f"✅ [PUBLISHED 2D Reel #{reel_id} | RealSarcastic · {bucket_label}]\n"
+            f"Folder: 2d story content/{item.bucket_folder_name}/{item.folder_name}\n"
+            f"Link: {permalink or f'Media ID {media_id}'}\n\n"
+            f"{full_caption}",
+        )
+
+    return {
+        "status": "PUBLISHED",
+        "reel_id": reel_id,
+        "bucket": eff_bucket,
+        "folder_id": item.folder_id,
+        "folder_name": item.folder_name,
+        "video_file_name": item.video_file_name,
+        "title": parsed.quote,
+        "ig_media_id": media_id,
+        "ig_container_id": container_id,
+        "is_trial": published_as_trial,
+        "permalink": permalink,
         "caption": caption_body,
         "hashtags": hashtags,
         "video_path": str(final_mp4),

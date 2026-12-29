@@ -392,6 +392,20 @@ def _build_parser() -> argparse.ArgumentParser:
     p_hdr.add_argument("--no-telegram", action="store_true", help="Disable upload notification message")
     p_hdr.add_argument("--force", action="store_true", help="Allow re-rendering/re-posting an already recorded Drive file ID")
 
+    p_2dr = sub.add_parser(
+        "auto-2d-drive-reel",
+        help="Autonomously upload the next unuploaded 2D animated Reel from Drive `2d story content/` (preserves original audio)",
+    )
+    p_2dr.add_argument("--account", choices=["hi", "en"], default="hi")
+    p_2dr.add_argument("--bucket", choices=["sarcastic", "emotional"], default="sarcastic")
+    p_2dr.add_argument("--folder", default="", help="Optional subfolder name override")
+    p_2dr.add_argument("--no-trial", action="store_true", help="Publish straight to Reels feed instead of Trial")
+    p_2dr.add_argument("--dry-run", action="store_true", help="Download/verify locally without publishing to Instagram")
+    p_2dr.add_argument("--mock", action="store_true")
+    p_2dr.add_argument("--no-telegram", action="store_true")
+    p_2dr.add_argument("--force", action="store_true", help="Allow re-posting an already uploaded 2D Reel folder")
+    p_2dr.add_argument("--fallback-quote", action="store_true", help="Fall back to a daily hindiquotes Quote Reel if bucket is empty")
+
     p_skill = sub.add_parser(
         "skill-edit",
         help="Run the modular Phase 1 editing skill engine (selective Gemini planner + executor + validator)",
@@ -891,6 +905,27 @@ def main(argv: Sequence[str] | None = None) -> int:
         if status in {"PUBLISHED", "DRY_RUN", "ALREADY_PUBLISHED", "NO_DATE_FOLDER"}:
             return 0
         return 1
+
+    if args.command == "auto-2d-drive-reel":
+        from insta_agent.realsarcastic_drive import run_realsarcastic_2d_drive_publish
+
+        acct_cfg = base_settings.for_account(args.account)
+        acct_db = Database(acct_cfg.db_path)
+        res = run_realsarcastic_2d_drive_publish(
+            acct_cfg,
+            acct_db,
+            bucket=str(args.bucket),
+            folder_name_override=str(args.folder or "").strip(),
+            dry_run=bool(args.dry_run),
+            is_trial=False if args.no_trial else acct_cfg.enable_trial_reels,
+            mock=bool(args.mock),
+            notify_telegram=not bool(args.no_telegram),
+            force=bool(args.force),
+            fallback_to_quote=bool(args.fallback_quote),
+        )
+        console.print(res)
+        status = str(res.get("status") or "")
+        return 0 if status in {"PUBLISHED", "DRY_RUN", "ALL_UPLOADED", "ALREADY_PUBLISHED", "NO_DATE_FOLDER"} else 1
 
     if args.command == "youtube-auth":
         from insta_agent.youtube import run_interactive_youtube_oauth

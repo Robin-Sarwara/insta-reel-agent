@@ -1842,3 +1842,155 @@ def download_biopic_project_assets(
         "images_dir": images_dir,
         "images_count": len(list(images_dir.iterdir())),
     }
+
+
+@dataclass(frozen=True)
+class Drive2DStoryItem:
+    bucket: str
+    bucket_folder_name: str
+    folder_id: str
+    folder_name: str
+    video_file_id: str
+    video_file_name: str
+    info_file_id: str = ""
+    info_file_name: str = ""
+    info_mime_type: str = ""
+
+
+def choose_next_2d_animation_reel(
+    settings: Settings,
+    db: object,
+    *,
+    bucket: Literal["sarcastic", "emotional"] = "sarcastic",
+    folder_name_override: str = "",
+    force: bool = False,
+) -> tuple[bool, Drive2DStoryItem | None]:
+    """Find the next unuploaded 2D animated Reel subfolder under `AI Reel Agent Content / 2d story content`."""
+    root_id = settings.drive_root_folder_id.strip() or DRIVE_ROOT_FOLDER_ID
+    if not root_id:
+        return False, None
+    root_children = list_drive_children(settings, root_id)
+    anim_root = next(
+        (
+            c
+            for c in root_children
+            if c.is_folder
+            and any(k in c.name.lower() for k in ("2d story", "2d anim", "2d_story", "2d_anim"))
+        ),
+        None,
+    )
+    if anim_root is None:
+        return False, None
+
+    bucket_keys = (
+        ("sarcastic", "funny", "relatable")
+        if bucket == "sarcastic"
+        else ("emotional", "moral", "nostalgia")
+    )
+    bucket_dirs = list_drive_children(settings, anim_root.id)
+    bucket_dir = next(
+        (
+            c
+            for c in bucket_dirs
+            if c.is_folder and any(k in c.name.lower() for k in bucket_keys)
+        ),
+        None,
+    )
+    if bucket_dir is None:
+        return False, None
+
+    edited_ids: set[str] = set()
+    if not force and hasattr(db, "get_edited_drive_folder_ids"):
+        edited_ids = set(db.get_edited_drive_folder_ids())  # type: ignore[attr-defined]
+
+    override_low = (folder_name_override or "").strip().lower()
+    subfolders = sorted(
+        [
+            f
+            for f in list_drive_children(settings, bucket_dir.id)
+            if f.is_folder and not any(k in f.name.lower() for k in ARCHIVE_FOLDER_KEYWORDS)
+        ],
+        key=lambda x: _natural_sort_key(x.name),
+    )
+    for sf in subfolders:
+        if override_low and sf.name.strip().lower() != override_low and override_low not in sf.name.strip().lower():
+            continue
+        if not force and sf.id in edited_ids:
+            continue
+        files = [c for c in list_drive_children(settings, sf.id) if not c.is_folder]
+        vid = next((f for f in files if _is_yt_video(f)), None)
+        if vid is None:
+            continue
+        if not force and vid.id in edited_ids:
+            continue
+        info = next(
+            (
+                f
+                for f in files
+                if any(k in f.name.lower() for k in ("reel_info", "upload", "caption", "info"))
+                and (_is_google_doc_mime(f.mime_type) or f.name.lower().endswith((".txt", ".md")))
+            ),
+            None,
+        )
+        if info is None:
+            info = next(
+                (f for f in files if _is_google_doc_mime(f.mime_type) or f.name.lower().endswith((".txt", ".md"))),
+                None,
+            )
+        return True, Drive2DStoryItem(
+            bucket=bucket,
+            bucket_folder_name=bucket_dir.name.strip(),
+            folder_id=sf.id,
+            folder_name=sf.name.strip(),
+            video_file_id=vid.id,
+            video_file_name=vid.name.strip(),
+            info_file_id=info.id if info else "",
+            info_file_name=info.name.strip() if info else "",
+            info_mime_type=info.mime_type if info else "",
+        )
+    return True, None
+
+
+def download_2d_animation_reel(
+    settings: Settings,
+    item: Drive2DStoryItem,
+    dest_dir: Path,
+) -> tuple[Path, str]:
+    """Download a 2D animated Reel MP4 and export/read its `reel_info` text file."""
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    vid_path = dest_dir / (item.video_file_name or "reel.mp4")
+    info_text = ""
+
+    def _run_dl(client: httpx.Client | None, headers: dict[str, str] | None) -> None:
+        nonlocal info_text
+        _download_drive_file_or_doc(
+            settings,
+            file_id=item.video_file_id,
+            mime_type="video/mp4",
+            out_path=vid_path,
+            client=client,
+            headers=headers,
+        )
+        if item.info_file_id:
+            info_out = dest_dir / "reel_info.txt"
+            _download_drive_file_or_doc(
+                settings,
+                file_id=item.info_file_id,
+                mime_type=item.info_mime_type,
+                out_path=info_out,
+                client=client,
+                headers=headers,
+                export_txt=True,
+            )
+            if info_out.exists():
+                info_text = info_out.read_text(encoding="utf-8-sig", errors="replace")
+
+    if settings.has_drive_api:
+        token = _get_drive_access_token(settings)
+        headers = {"Authorization": f"Bearer {token}"}
+        with httpx.Client(timeout=180.0, follow_redirects=True) as client:
+            _run_dl(client, headers)
+    else:
+        _run_dl(None, None)
+
+    return vid_path, info_text
