@@ -8,6 +8,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 HairStyle = Literal["spiky", "cap", "curly", "neat", "bun", "ponytail", "bald"]
+VoiceName = Literal["Puck", "Charon", "Orus", "Fenrir", "Aoede", "Kore", "Leda", "Zephyr"]
 Expression = Literal["happy", "laugh", "shocked", "sweating", "sad", "angry", "dizzy", "smug", "neutral"]
 Pose = Literal["wave", "both_hands_up", "shrug", "arms_crossed", "point_right", "point_left", "facepalm", "desk_sit", "idle"]
 PropKind = Literal[
@@ -55,6 +56,7 @@ BackgroundName = Literal[
     "classroom",
     "home_warm",
     "night_city",
+    "custom_svg",
 ]
 BgmMood = Literal["comedy_quirky", "corporate_upbeat", "nostalgia_warm", "dramatic_reveal"]
 TransitionIn = Literal["cut", "pop_zoom", "slide_left", "fade"]
@@ -73,7 +75,7 @@ def sanitize_custom_svg(raw_svg: str) -> str:
     cleaned = _SELF_CLOSING_BAD_RE.sub("", cleaned)
     cleaned = _EVENT_ATTR_RE.sub("", cleaned)
     cleaned = _JS_URI_RE.sub("", cleaned)
-    return cleaned.strip()[:8000]
+    return cleaned.strip()[:24000]
 
 
 class Story2DCharacter(BaseModel):
@@ -119,6 +121,17 @@ class Story2DSfxCue(BaseModel):
     volume_db: float = Field(default=-6.0, ge=-18.0, le=0.0)
 
 
+class SpeakerVoiceProfile(BaseModel):
+    speaker: str = Field(description="Character/speaker name, e.g. 'Customer' or 'Barber'")
+    voice_name: VoiceName = "Puck"
+
+
+class Story2DDialogueTurn(BaseModel):
+    speaker: str = Field(description="Exact speaker name matching `speaker_voices`")
+    text: str = Field(description="Spoken Hindi Devanagari or English line (optional <laugh>/<sigh>/<gasp>/<short pause>)")
+    voice_direction: str = Field(default="", description="Acting emotion & delivery style for this turn")
+
+
 class Story2DScene(BaseModel):
     scene_index: int = Field(ge=1)
     headline_line1: str = Field(description="Short punchy ALL-CAPS Hinglish/English top headline line 1 (max 5 words)")
@@ -129,7 +142,15 @@ class Story2DScene(BaseModel):
         default="",
         description="Concise acting & emotion direction for expressive TTS (e.g. 'Playful sarcastic Indian storyteller with energetic grin and crisp Reel pacing')",
     )
+    dialogue: list[Story2DDialogueTurn] = Field(
+        default_factory=list,
+        description="Optional 1-2 speaker dialogue turns for this scene; overrides narration_text when non-empty",
+    )
     background: BackgroundName = "pastel_cream"
+    background_svg: str = Field(
+        default="",
+        description="Optional bespoke flat-vector <svg viewBox='0 0 1080 1920'> scene background when custom setting fits better than standard presets",
+    )
     bg_color_a: str = ""
     bg_color_b: str = ""
     characters: list[Story2DCharacter] = Field(default_factory=list)
@@ -144,6 +165,10 @@ class Story2DReelPlan(BaseModel):
     language: Literal["hi", "en"] = "hi"
     bgm_mood: BgmMood = "comedy_quirky"
     voice_gender: Literal["male", "female"] = "male"
+    speaker_voices: list[SpeakerVoiceProfile] = Field(
+        default_factory=list,
+        description="Up to 2 distinct voice profiles for multi-speaker dialogue",
+    )
     caption: str = ""
     hashtags: list[str] = Field(default_factory=list)
     cover_text: str = ""

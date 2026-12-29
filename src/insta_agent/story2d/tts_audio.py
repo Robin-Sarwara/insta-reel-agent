@@ -17,7 +17,7 @@ import numpy as np
 from scipy.signal import butter, filtfilt
 
 from insta_agent.config import Settings, resolve_ffmpeg_exe
-from insta_agent.story2d.schemas import BgmMood, Story2DReelPlan
+from insta_agent.story2d.schemas import BgmMood, Story2DDialogueTurn, Story2DReelPlan
 
 logger = logging.getLogger(__name__)
 
@@ -317,22 +317,92 @@ def _write_pcm16_to_wav(path: Path, pcm_bytes: bytes, sample_rate: int = 24000) 
         wf.writeframes(pcm_bytes)
 
 
-def _gemini_tts_save(
-    text: str,
-    voice_name: str,
+def _estimate_speaker_timeline(turns: Sequence[Story2DDialogueTurn]) -> list[list]:
+    """Estimate normalized [start_frac, end_frac, speaker_name] windows for turn-aware lip-sync."""
+    clean = [t for t in (turns or []) if (t.text or "").strip() and (t.speaker or "").strip()]
+    if not clean:
+        return []
+    weights = [max(4, len(_strip_inline_vocal_tags(t.text))) for t in clean]
+    total = float(sum(weights))
+    out: list[list] = []
+    cur = 0.0
+    for idx, (t, w) in enumerate(zip(clean, weights)):
+        end = 1.0 if idx == len(clean) - 1 else round(cur + (w / total), 4)
+        out.append([round(cur, 4), end, t.speaker.strip()])
+        cur = end
+    return out
+
+
+def _build_gemini_multispeaker_payload(
+    turns: Sequence[Story2DDialogueTurn],
+    speaker_voice_map: dict[str, str] | None,
+    language: str,
+) -> dict:
+    default_dir = (
+        "Natural expressive Indian dialogue with lively emotion and crisp Reel comedic timing."
+        if language == "hi"
+        else "Natural expressive dialogue with vivid emotion and crisp Reel comedic timing."
+    )
+    vmap = {str(k).strip().lower(): str(v).strip() for k, v in (speaker_voice_map or {}).items()}
+    ordered_speakers: list[str] = []
+    parts: list[dict] = []
+    for t in turns:
+        spk = (t.speaker or "").strip()
+        txt = (t.text or "").strip()
+        if not spk or not txt:
+            continue
+        if spk not in ordered_speakers:
+            if len(ordered_speakers) >= 2:
+                # Gemini multi-speaker strictly requires exactly 2 speakers; fold extras into speaker #2
+                spk = ordered_speakers[1]
+            else:
+                ordered_speakers.append(spk)
+        parts.append(
+            {
+                "text": txt,
+                "speechMetadata": {
+                    "speaker": spk,
+                    "style": (t.voice_direction or "").strip() or default_dir,
+                },
+            }
+        )
+    fallback_voices = ("Puck", "Charon")
+    speaker_configs = [
+        {
+            "speaker": spk,
+            "voiceConfig": {
+                "prebuiltVoiceConfig": {
+                    "voiceName": vmap.get(spk.lower()) or fallback_voices[i % 2]
+                }
+            },
+        }
+        for i, spk in enumerate(ordered_speakers[:2])
+    ]
+    return {
+        "contents": [{"role": "user", "parts": parts}],
+        "generationConfig": {
+            "responseModalities": ["AUDIO"],
+            "speechConfig": {
+                "multiSpeakerVoiceConfig": {
+                    "speakerVoiceConfigs": speaker_configs
+                }
+            },
+        },
+    }
+
+
+def _gemini_tts_save_payload(
+    payload: dict,
     api_key: str,
     out_wav: Path,
     *,
-    voice_direction: str = "",
-    language: str = "hi",
     models: Sequence[str] = ("gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"),
 ) -> str:
-    """Synthesize expressive acting narration via Gemini TTS. Returns model name used or ''."""
+    """POST a single- or multi-speaker Gemini TTS payload and save WAV audio. Returns model name or ''."""
     import base64
 
-    payload = _build_gemini_tts_payload(text, voice_name, voice_direction, language)
     try:
-        with httpx.Client(timeout=45.0) as client:
+        with httpx.Client(timeout=60.0) as client:
             for model in models:
                 url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
                 resp = client.post(url, params={"key": api_key}, json=payload)
@@ -366,6 +436,21 @@ def _gemini_tts_save(
         return ""
 
 
+def _gemini_tts_save(
+    text: str,
+    voice_name: str,
+    api_key: str,
+    out_wav: Path,
+    *,
+    voice_direction: str = "",
+    language: str = "hi",
+    models: Sequence[str] = ("gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"),
+) -> str:
+    """Synthesize expressive acting narration via Gemini TTS. Returns model name used or ''."""
+    payload = _build_gemini_tts_payload(text, voice_name, voice_direction, language)
+    return _gemini_tts_save_payload(payload, api_key, out_wav, models=models)
+
+
 def synthesize_scene_voiceover(
     settings: Settings,
     text: str,
@@ -375,12 +460,16 @@ def synthesize_scene_voiceover(
     voice_gender: str = "male",
     voice_engine: str = "auto",
     voice_direction: str = "",
+    dialogue: Sequence[Story2DDialogueTurn] = (),
+    speaker_voice_map: dict[str, str] | None = None,
     fps: int = 30,
     mock: bool = False,
 ) -> tuple[np.ndarray, float, list[float]]:
-    """Synthesize one scene's narration to 44.1 kHz mono samples + exact duration + lip-sync envelope."""
+    """Synthesize one scene's narration (or 2-speaker dialogue) to 44.1 kHz mono + lip-sync envelope."""
     global _EDGE_TTS_UNAVAILABLE
-    clean_text = (text or "").strip()
+    turns = [t for t in (dialogue or []) if (t.text or "").strip()]
+    joined_turns_text = " ".join((t.text or "").strip() for t in turns).strip()
+    clean_text = joined_turns_text or (text or "").strip()
     out_wav.parent.mkdir(parents=True, exist_ok=True)
     if mock or not clean_text:
         dur = max(1.6, min(4.0, len(clean_text.split()) * 0.25 if clean_text else 2.0))
@@ -398,6 +487,7 @@ def synthesize_scene_voiceover(
     plain_text = _strip_inline_vocal_tags(clean_text) or clean_text
     lang_key = "hi" if language == "hi" else "en"
     gen_key = "female" if voice_gender == "female" else "male"
+    vmap_ci = {str(k).strip().lower(): str(v).strip() for k, v in (speaker_voice_map or {}).items()}
 
     used_engine = ""
     used_voice = ""
@@ -407,19 +497,35 @@ def synthesize_scene_voiceover(
             or os.getenv("GEMINI_API_KEY", "")
         ).strip()
         if gem_key:
-            gem_voice = GEMINI_TTS_VOICES[(lang_key, gen_key)]
-            used_model = _gemini_tts_save(
-                clean_text,
-                gem_voice,
-                gem_key,
-                raw_src_wav,
-                voice_direction=voice_direction,
-                language=lang_key,
-            )
-            if used_model:
-                used_engine = "gemini_tts"
-                used_voice = f"{used_model}:{gem_voice}"
-                src_audio_path = raw_src_wav
+            distinct_speakers = list(dict.fromkeys((t.speaker or "").strip() for t in turns if (t.speaker or "").strip()))
+            if len(turns) >= 2 and len(distinct_speakers) >= 2:
+                ms_payload = _build_gemini_multispeaker_payload(turns, speaker_voice_map, lang_key)
+                used_model = _gemini_tts_save_payload(ms_payload, gem_key, raw_src_wav)
+                if used_model:
+                    used_engine = "gemini_tts"
+                    used_voice = f"{used_model}:{distinct_speakers[0]}+{distinct_speakers[1]}"
+                    src_audio_path = raw_src_wav
+            if not used_engine:
+                default_voice = GEMINI_TTS_VOICES[(lang_key, gen_key)]
+                if turns:
+                    spk_key = (turns[0].speaker or "").strip().lower()
+                    gem_voice = vmap_ci.get(spk_key) or default_voice
+                    eff_dir = (turns[0].voice_direction or voice_direction or "").strip()
+                else:
+                    gem_voice = default_voice
+                    eff_dir = voice_direction
+                used_model = _gemini_tts_save(
+                    clean_text,
+                    gem_voice,
+                    gem_key,
+                    raw_src_wav,
+                    voice_direction=eff_dir,
+                    language=lang_key,
+                )
+                if used_model:
+                    used_engine = "gemini_tts"
+                    used_voice = f"{used_model}:{gem_voice}"
+                    src_audio_path = raw_src_wav
 
     if not used_engine and voice_engine in ("auto", "google_cloud"):
         gcp_key = (
@@ -730,6 +836,7 @@ def build_story2d_master_audio(
     tail_pad_sec = 0.55
 
     scene_clips: list[tuple[np.ndarray, float, list[float], float, float]] = []
+    speaker_voice_map = {sv.speaker: sv.voice_name for sv in (getattr(plan, "speaker_voices", None) or [])}
     cursor = lead_in_sec
     for sc in plan.scenes:
         wav_path = work_dir / f"scene_{sc.scene_index:02d}_vo.wav"
@@ -741,6 +848,8 @@ def build_story2d_master_audio(
             voice_gender=plan.voice_gender,
             voice_engine=voice_engine,
             voice_direction=getattr(sc, "voice_direction", ""),
+            dialogue=getattr(sc, "dialogue", []),
+            speaker_voice_map=speaker_voice_map,
             fps=fps,
             mock=mock,
         )
@@ -777,6 +886,7 @@ def build_story2d_master_audio(
         sc_dict["duration_sec"] = round(eff_end - start_s, 3)
         sc_dict["speech_duration_sec"] = round(dur, 3)
         sc_dict["audio_envelope"] = env
+        sc_dict["active_speaker_timeline"] = _estimate_speaker_timeline(getattr(sc, "dialogue", []))
         timed_scenes.append(sc_dict)
 
     # Smooth ducking envelope: -21 dB during speech, -14 dB in pauses

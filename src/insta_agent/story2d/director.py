@@ -209,9 +209,22 @@ def _build_mock_plan(
 
 def _sanitize_plan(plan: Story2DReelPlan) -> Story2DReelPlan:
     for sc in plan.scenes:
+        if sc.background_svg:
+            sc.background_svg = sanitize_custom_svg(sc.background_svg)
         for pr in sc.props:
             if pr.kind == "custom_svg" or pr.svg_markup:
                 pr.svg_markup = sanitize_custom_svg(pr.svg_markup)
+    dedup_voices = []
+    seen_speakers: set[str] = set()
+    for sv in plan.speaker_voices:
+        key = (sv.speaker or "").strip().lower()
+        if not key or key in seen_speakers:
+            continue
+        seen_speakers.add(key)
+        dedup_voices.append(sv)
+        if len(dedup_voices) >= 2:
+            break
+    plan.speaker_voices = dedup_voices
     clean_tags: list[str] = []
     seen: set[str] = set()
     for t in plan.hashtags:
@@ -233,6 +246,7 @@ def plan_story2d_from_script(
     language: str = "hi",
     voice_gender: str = "male",
     bgm_mood: str = "auto",
+    art_mode: str = "pro",
     mock: bool = False,
 ) -> Story2DReelPlan:
     """Convert any raw story/comedy/relatable script into a structured 2D animated Reel plan."""
@@ -290,7 +304,7 @@ STRICT ART DIRECTION & LAYOUT RULES:
    - `speech_bubble`: character dialogue line (`title` = short line, `tail_dir` = left/right).
    - `starburst`: punchline slam like `"DHADAAM!"`, `"SCI-FI!"`, `"BOOM!"` (`shake_screen: true` on big impacts!).
    - `street_stall`: momos/chai/tapri street cart ending (`title` = "SHARMA MOMOS").
-   - `excuse_cards`: 2 split cards (`items` = ["EXCUSE #2|LEAVE|REJECTED!|#EF4444", "EXCUSE #3|SEEN!|GHOSTED!|#2563EB"]).
+   - `excuse_cards`: 2 split cards (`items` = ["EXCUSE #2|LEAVE|REJECTED!|#EF4444", "EXCUSE #3|SEEN!|GHOSTED!|#2563EB"]). MUST use 4 pipe-separated parts `"TOP|MID|BOT|#HEX"` or 2 parts `"TOP|MID"` — NEVER put a `#HEX` color in the 2nd slot!
    - `custom_svg`: simple flat-vector `<svg viewBox="0 0 400 300">...</svg>` ONLY if no built-in prop fits (no scripts/events).
 6. **CHARACTER ACTING & EXPRESSIONS:**
    - Give characters distinct outfits, hair styles (`spiky`, `cap`, `curly`, `neat`, `bun`, `ponytail`), optional `has_glasses`/`has_tie`/`has_id_badge`.
@@ -302,10 +316,21 @@ STRICT ART DIRECTION & LAYOUT RULES:
 8. Also populate `caption` (Roman Hindi/English relatable caption), `hashtags` (5 niche tags without `#`), `cover_text` (short 3-word cover text), and `pinned_comment`.
 9. **EXPRESSIVE VOICE ACTING (`voice_direction` & inline cues):**
    - For EVERY scene, write a vivid, scene-specific English `voice_direction` matching the exact emotion (e.g., cheeky sarcastic opener, hyped-up rapid chat energy, dramatic suspense + deadpan punchline, exasperated imitation of lame excuses, warm amused chuckle outro).
-   - Sparingly place supported inline vocal tags inside `narration_text` ONLY where they heighten comedy or emotion: `<laugh>`, `<sigh>`, `<gasp>`, `<short pause>` (at most 1 tag per scene; never overuse).
+   - Sparingly place supported inline vocal tags inside `narration_text` or `dialogue[].text` ONLY where they heighten comedy or emotion: `<laugh>`, `<sigh>`, `<gasp>`, `<short pause>` (at most 1 tag per turn; never overuse).
+10. **PRO CUSTOM-SVG BACKGROUNDS & BESPOKE OBJECTS (`art_mode="{art_mode}"`):**
+   - When the story happens in a unique setting not covered by standard presets (e.g., barber salon, gym, wedding hall, Indian train, doctor clinic, kitchen, hostel room), set `background="custom_svg"` and author a crisp, colorful, flat-vector `background_svg` (`<svg viewBox="0 0 1080 1920" width="1080" height="1920">...`) with bold `5px` `#151515` comic outlines, a clean floor horizon at `y=1480..1540`, and an uncluttered top band (`y=0..330`) so the headline stays super readable. NO scripts, NO event handlers, NO `<foreignObject>`.
+   - For unique foreground objects (e.g., giant scissors, electric trimmer, barber mirror, hair pile, dumbbell, cricket bat, scooter), use `kind="custom_svg"` with bold flat-vector `<svg viewBox="0 0 560 420" width="560" height="420">` (`5px` `#151515` strokes, vibrant fills, centered cleanly, NO scripts/events).
+11. **2-SPEAKER CHARACTER DIALOGUE (`speaker_voices` & `dialogue`):**
+   - Whenever the script involves two characters talking (e.g., Customer vs Barber, Mummy vs Beta, Boss vs Employee, Trainer vs Me), define **EXACTLY 2 `speaker_voices`** on the plan with contrasting voices (e.g., `Puck` for young/anxious/narrator, `Charon` or `Orus` for deep/boisterous male, `Aoede` or `Kore` for female).
+   - Populate `scene.dialogue` with 1–2 crisp back-and-forth turns per scene (each with `speaker`, Devanagari Hindi/English `text`, and vivid `voice_direction`), match `character.name` on screen to those exact speaker names so the right character lip-syncs, and still fill `scene.narration_text` as a concise fallback line.
 """
     client = genai.Client(api_key=settings.gemini_api_key)
-    for model_name in dict.fromkeys([settings.gemini_text_model, "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash"]):
+    model_order = (
+        ["gemini-3.8-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash"]
+        if art_mode == "pro"
+        else [settings.gemini_text_model, "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash"]
+    )
+    for model_name in dict.fromkeys(model_order):
         if not model_name:
             continue
         try:

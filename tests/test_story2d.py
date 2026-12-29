@@ -8,9 +8,11 @@ import numpy as np
 
 from insta_agent.config import Settings
 from insta_agent.story2d import run_story2d_pipeline
-from insta_agent.story2d.schemas import sanitize_custom_svg
+from insta_agent.story2d.schemas import Story2DDialogueTurn, sanitize_custom_svg
 from insta_agent.story2d.tts_audio import (
+    _build_gemini_multispeaker_payload,
     _build_gemini_tts_payload,
+    _estimate_speaker_timeline,
     _split_tts_chunks,
     _strip_inline_vocal_tags,
     synthesize_story_bgm,
@@ -86,6 +88,38 @@ def test_strip_inline_vocal_tags_and_gemini_prompt() -> None:
     assert "DIRECTOR'S NOTES" not in part["text"]
     assert part["speechMetadata"]["style"] == "Cheeky Indian stand-up comic"
     assert payload["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"] == "Puck"
+
+
+def test_sanitize_custom_svg_preserves_large_bg_and_strips_scripts() -> None:
+    rects = "".join(f'<rect x="{i}" y="0" width="10" height="10" fill="#123456"/>' for i in range(250))
+    large_svg = f'<svg viewBox="0 0 1080 1920" onload="alert(1)"><script>x()</script>{rects}</svg>'
+    assert len(large_svg) > 8000
+    cleaned = sanitize_custom_svg(large_svg)
+    assert "<script" not in cleaned.lower()
+    assert "onload=" not in cleaned.lower()
+    assert cleaned.endswith("</svg>")
+    assert len(cleaned) > 8000
+
+
+def test_multispeaker_payload_and_speaker_timeline() -> None:
+    turns = [
+        Story2DDialogueTurn(speaker="Customer", text="भैया बस थोड़ा सा ट्रिम करना!", voice_direction="Nervous pleading"),
+        Story2DDialogueTurn(speaker="Barber", text="टेंशन मत लो, विराट कोहली बना दूँगा! <laugh>", voice_direction="Loud confident laugh"),
+    ]
+    payload = _build_gemini_multispeaker_payload(turns, {"Customer": "Puck", "Barber": "Charon"}, "hi")
+    parts = payload["contents"][0]["parts"]
+    assert len(parts) == 2
+    assert parts[0]["speechMetadata"] == {"speaker": "Customer", "style": "Nervous pleading"}
+    assert parts[1]["speechMetadata"] == {"speaker": "Barber", "style": "Loud confident laugh"}
+    cfgs = payload["generationConfig"]["speechConfig"]["multiSpeakerVoiceConfig"]["speakerVoiceConfigs"]
+    assert len(cfgs) == 2
+    assert cfgs[0]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"] == "Puck"
+    assert cfgs[1]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"] == "Charon"
+
+    tl = _estimate_speaker_timeline(turns)
+    assert len(tl) == 2
+    assert tl[0][0] == 0.0 and tl[-1][1] == 1.0
+    assert tl[0][2] == "Customer" and tl[1][2] == "Barber"
 
 
 def test_story2d_offline_end_to_end_render(tmp_path: Path) -> None:

@@ -493,6 +493,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_s2d.add_argument("--language", choices=["hi", "en"], default="hi")
     p_s2d.add_argument("--voice-gender", choices=["male", "female"], default="male")
     p_s2d.add_argument("--voice-engine", choices=["auto", "gemini_tts", "google_cloud", "edge", "gtts"], default="auto")
+    p_s2d.add_argument("--art-mode", choices=["pro", "standard"], default="pro", help="pro uses gemini-3.8-flash for bespoke custom SVGs")
     p_s2d.add_argument(
         "--bgm",
         choices=["auto", "comedy_quirky", "corporate_upbeat", "nostalgia_warm", "dramatic_reveal"],
@@ -944,6 +945,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             voice_gender=str(args.voice_gender),
             voice_engine=str(args.voice_engine),
             bgm_mood=str(args.bgm),
+            art_mode=str(args.art_mode),
             fps=int(args.fps),
             output_dir=Path(args.output_dir) if args.output_dir else None,
             publish=bool(args.publish),

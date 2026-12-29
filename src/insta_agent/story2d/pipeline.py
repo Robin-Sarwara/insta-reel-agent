@@ -52,6 +52,7 @@ def run_story2d_pipeline(
     voice_gender: str = "male",
     voice_engine: str = "auto",
     bgm_mood: str = "auto",
+    art_mode: str = "pro",
     fps: int = 30,
     output_dir: Path | None = None,
     publish: bool = False,
@@ -66,6 +67,7 @@ def run_story2d_pipeline(
         language=language,
         voice_gender=voice_gender,
         bgm_mood=bgm_mood,
+        art_mode=art_mode,
         mock=mock,
     )
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
