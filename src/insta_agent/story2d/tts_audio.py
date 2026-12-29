@@ -215,30 +215,46 @@ def _gtts_http_save(text: str, language: str, out_mp3: Path) -> bool:
 
 
 def _gcp_tts_save(text: str, voice_name: str, api_key: str, out_mp3: Path) -> bool:
+    import base64
+
     lang_code = "-".join(voice_name.split("-")[:2]) or "hi-IN"
-    payload = {
-        "input": {"text": text},
-        "voice": {"languageCode": lang_code, "name": voice_name},
-        "audioConfig": {"audioEncoding": "MP3", "speakingRate": 1.06},
-    }
+    attempts = [
+        {"audioEncoding": "MP3", "speakingRate": 1.06},
+        {"audioEncoding": "MP3"},
+    ]
     try:
         with httpx.Client(timeout=30.0) as client:
-            resp = client.post(
-                f"https://texttospeech.googleapis.com/v1/text:synthesize?key={api_key}",
-                json=payload,
-            )
-            if resp.status_code != 200:
-                logger.warning("GCP TTS failed (%s): %s", resp.status_code, resp.text[:200])
+            for idx, audio_cfg in enumerate(attempts):
+                payload = {
+                    "input": {"text": text},
+                    "voice": {"languageCode": lang_code, "name": voice_name},
+                    "audioConfig": audio_cfg,
+                }
+                resp = client.post(
+                    "https://texttospeech.googleapis.com/v1/text:synthesize",
+                    params={"key": api_key},
+                    json=payload,
+                )
+                if resp.status_code == 200:
+                    audio_b64 = (resp.json() or {}).get("audioContent") or ""
+                    if not audio_b64:
+                        logger.warning("GCP TTS returned empty audioContent for voice %s", voice_name)
+                        return False
+                    out_mp3.write_bytes(base64.b64decode(audio_b64))
+                    return True
+                err_msg = (resp.text or "").replace(api_key, "***")[:240]
+                if resp.status_code == 400 and idx == 0:
+                    logger.info(
+                        "GCP TTS returned 400 with speakingRate for %s; retrying without speakingRate: %s",
+                        voice_name,
+                        err_msg,
+                    )
+                    continue
+                logger.warning("GCP TTS failed (%s) for %s: %s", resp.status_code, voice_name, err_msg)
                 return False
-            import base64
-
-            audio_b64 = (resp.json() or {}).get("audioContent") or ""
-            if not audio_b64:
-                return False
-            out_mp3.write_bytes(base64.b64decode(audio_b64))
-            return True
+        return False
     except Exception as exc:
-        logger.warning("GCP TTS error: %s", exc)
+        logger.warning("GCP TTS error (%s): %s", type(exc).__name__, str(exc).replace(api_key, "***")[:200])
         return False
 
 
@@ -272,10 +288,17 @@ def synthesize_scene_voiceover(
     gen_key = "female" if voice_gender == "female" else "male"
 
     used_engine = ""
+    used_voice = ""
     if voice_engine in ("auto", "google_cloud"):
-        gcp_key = os.getenv("GOOGLE_CLOUD_TTS_API_KEY", "").strip()
-        if gcp_key and _gcp_tts_save(clean_text, GCP_VOICES[(lang_key, gen_key)], gcp_key, raw_mp3):
-            used_engine = "google_cloud"
+        gcp_key = (
+            getattr(settings, "google_cloud_tts_api_key", "")
+            or os.getenv("GOOGLE_CLOUD_TTS_API_KEY", "")
+        ).strip()
+        if gcp_key:
+            gcp_voice = GCP_VOICES[(lang_key, gen_key)]
+            if _gcp_tts_save(clean_text, gcp_voice, gcp_key, raw_mp3):
+                used_engine = "google_cloud"
+                used_voice = gcp_voice
 
     if not used_engine and voice_engine in ("auto", "edge") and not _EDGE_TTS_UNAVAILABLE:
         voice = EDGE_VOICES[(lang_key, gen_key)]
@@ -284,6 +307,7 @@ def synthesize_scene_voiceover(
             asyncio.run(_edge_tts_save(clean_text, voice, rate, raw_mp3))
             if raw_mp3.exists() and raw_mp3.stat().st_size > 200:
                 used_engine = "edge"
+                used_voice = voice
             else:
                 _EDGE_TTS_UNAVAILABLE = True
                 logger.warning("edge-tts returned empty audio for %s; falling back to gtts.", voice)
@@ -294,9 +318,12 @@ def synthesize_scene_voiceover(
     if not used_engine:
         if _gtts_http_save(clean_text, lang_key, raw_mp3):
             used_engine = "gtts"
+            used_voice = f"gtts-{lang_key}"
 
     if not used_engine:
         raise RuntimeError("All TTS backends failed (google_cloud, edge, gtts)")
+
+    logger.info("Scene VO synthesized via %s (%s)", used_engine, used_voice)
 
     if used_engine == "gtts" and gen_key == "male":
         audio_filter = "aresample=44100,asetrate=44100*0.91,aresample=44100,atempo=1.18"

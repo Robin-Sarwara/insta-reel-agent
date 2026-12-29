@@ -237,6 +237,7 @@ class Settings(BaseSettings):
     enable_google_search_quotes: bool = False
     imagen_model: str = "imagen-4.0-fast-generate-001"
     gemini_image_fallback_model: str = "gemini-3.1-flash-image"
+    google_cloud_tts_api_key: str = ""
 
     # Visual provider: cloudflare_flux | pixabay_video | coverr_video | gemini_image | imagen | pexels_video | mix
     visual_provider: Literal[
