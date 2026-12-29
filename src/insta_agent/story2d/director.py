@@ -207,24 +207,33 @@ def _build_mock_plan(
     )
 
 
-def _sanitize_plan(plan: Story2DReelPlan) -> Story2DReelPlan:
+def _sanitize_plan(plan: Story2DReelPlan, *, narration_mode: str = "narrator") -> Story2DReelPlan:
     for sc in plan.scenes:
         if sc.background_svg:
             sc.background_svg = sanitize_custom_svg(sc.background_svg)
         for pr in sc.props:
             if pr.kind == "custom_svg" or pr.svg_markup:
                 pr.svg_markup = sanitize_custom_svg(pr.svg_markup)
-    dedup_voices = []
-    seen_speakers: set[str] = set()
-    for sv in plan.speaker_voices:
-        key = (sv.speaker or "").strip().lower()
-        if not key or key in seen_speakers:
-            continue
-        seen_speakers.add(key)
-        dedup_voices.append(sv)
-        if len(dedup_voices) >= 2:
-            break
-    plan.speaker_voices = dedup_voices
+        if narration_mode != "dialogue":
+            if sc.dialogue and not (sc.narration_text or "").strip():
+                sc.narration_text = " ".join(
+                    (t.text or "").strip() for t in sc.dialogue if (t.text or "").strip()
+                ).strip()
+            sc.dialogue = []
+    if narration_mode != "dialogue":
+        plan.speaker_voices = []
+    else:
+        dedup_voices = []
+        seen_speakers: set[str] = set()
+        for sv in plan.speaker_voices:
+            key = (sv.speaker or "").strip().lower()
+            if not key or key in seen_speakers:
+                continue
+            seen_speakers.add(key)
+            dedup_voices.append(sv)
+            if len(dedup_voices) >= 2:
+                break
+        plan.speaker_voices = dedup_voices
     clean_tags: list[str] = []
     seen: set[str] = set()
     for t in plan.hashtags:
@@ -247,6 +256,7 @@ def plan_story2d_from_script(
     voice_gender: str = "male",
     bgm_mood: str = "auto",
     art_mode: str = "pro",
+    narration_mode: str = "narrator",
     mock: bool = False,
 ) -> Story2DReelPlan:
     """Convert any raw story/comedy/relatable script into a structured 2D animated Reel plan."""
@@ -262,7 +272,8 @@ def plan_story2d_from_script(
                 language=language,
                 voice_gender=voice_gender,
                 bgm_mood=bgm_mood,
-            )
+            ),
+            narration_mode=narration_mode,
         )
 
     lang_rule = (
@@ -275,10 +286,19 @@ def plan_story2d_from_script(
         if bgm_mood != "auto"
         else "Choose the best `bgm_mood` from: comedy_quirky, corporate_upbeat, nostalgia_warm, dramatic_reveal."
     )
+    voice_mode_rule = (
+        "11. **SINGLE NARRATOR STORYTELLING ONLY (`narration_mode='narrator'`):**\n"
+        "   - Leave `speaker_voices` as `[]` and every scene's `dialogue` as `[]`.\n"
+        "   - Write ALL spoken lines into `scene.narration_text` as ONE charismatic Indian storyteller narrating the entire story (including quoting characters inside the storytelling line with playful energy, vivid per-scene `voice_direction`, and occasional `<laugh>`, `<sigh>`, `<gasp>`, or `<short pause>`)."
+        if narration_mode != "dialogue"
+        else "11. **2-SPEAKER CHARACTER DIALOGUE (`speaker_voices` & `dialogue`):**\n"
+        "   - Whenever the script involves two characters talking (e.g., Customer vs Barber, Mummy vs Beta, Boss vs Employee, Trainer vs Me), define **EXACTLY 2 `speaker_voices`** on the plan with contrasting voices (e.g., `Puck` for young/anxious/narrator, `Charon` or `Orus` for deep/boisterous male, `Aoede` or `Kore` for female).\n"
+        "   - Populate `scene.dialogue` with 1–2 crisp back-and-forth turns per scene (each with `speaker`, Devanagari Hindi/English `text`, and vivid `voice_direction`), match `character.name` on screen to those exact speaker names so the right character lip-syncs, and still fill `scene.narration_text` as a concise fallback line."
+    )
 
     prompt = f"""
 You are a viral 2D flat-vector cartoon Reel director (like @realsarcastic3151 animated story Reels in 1080x1920 vertical format).
-Convert the user's script below into a hilarious, punchy, visually varied **5 to 7 scene** animated 2D Reel plan!
+Convert the user's script below into a hilarious, punchy, visually varied **6 to 7 scene** animated 2D Reel plan!
 
 USER SCRIPT:
 \"\"\"
@@ -286,12 +306,12 @@ USER SCRIPT:
 \"\"\"
 
 STRICT ART DIRECTION & LAYOUT RULES:
-1. Keep the user's exact jokes, beats, and punchlines — break them into 5–7 crisp scenes (4–8 seconds of narration each).
+1. Keep the user's exact jokes, beats, and punchlines — break them into **6 to 7 punchy, visually dynamic scenes (3.5–6 seconds of narration each)** so visuals, backgrounds, character poses, and animated props change rapidly with every single beat of the narration!
 2. {lang_rule}
 3. {bgm_rule} Set `handle` to '{handle}' and `voice_gender` to '{voice_gender}'.
 4. **NO OVERLAPPING ELEMENTS** on the 1080x1920 canvas:
    - Top headline occupies 5%–20% height (max 5 words per line, ALL-CAPS, include 1–3 words in `highlight_words`).
-   - Props sit in the MIDDLE zone (`y_pct` between 32 and 50). Usually 1 hero prop + optional starburst (`delay_frac: 0.55..0.72`).
+   - Props sit in the MIDDLE zone (`y_pct` between 32 and 52). Encourage **2 staggered props per scene** where helpful (e.g., main visual prop at `delay_frac: 0.06`, reaction `speech_bubble` at `delay_frac: 0.38`, or punchline `starburst` at `delay_frac: 0.65`) positioned cleanly without overlapping each other or characters so the 2D animation evolves with the narration!
    - Characters sit in the LOWER zone (`y_pct` between 72 and 80, `x_pct`: single=50 or 28; pair=32 & 68; phone flanked=22 & 78).
 5. **MATCH PROP TYPES TO STORY BEATS** (vary across scenes — never repeat the same background or prop consecutively!):
    - `whatsapp_phone`: group chats / messaging (`title`, `items` = 3-4 short chat lines, `counter_start`/`counter_end` for unread badge).
@@ -320,9 +340,7 @@ STRICT ART DIRECTION & LAYOUT RULES:
 10. **PRO CUSTOM-SVG BACKGROUNDS & BESPOKE OBJECTS (`art_mode="{art_mode}"`):**
    - When the story happens in a unique setting not covered by standard presets (e.g., barber salon, gym, wedding hall, Indian train, doctor clinic, kitchen, hostel room), set `background="custom_svg"` and author a crisp, colorful, flat-vector `background_svg` (`<svg viewBox="0 0 1080 1920" width="1080" height="1920">...`) with bold `5px` `#151515` comic outlines, a clean floor horizon at `y=1480..1540`, and an uncluttered top band (`y=0..330`) so the headline stays super readable. NO scripts, NO event handlers, NO `<foreignObject>`.
    - For unique foreground objects (e.g., giant scissors, electric trimmer, barber mirror, hair pile, dumbbell, cricket bat, scooter), use `kind="custom_svg"` with bold flat-vector `<svg viewBox="0 0 560 420" width="560" height="420">` (`5px` `#151515` strokes, vibrant fills, centered cleanly, NO scripts/events).
-11. **2-SPEAKER CHARACTER DIALOGUE (`speaker_voices` & `dialogue`):**
-   - Whenever the script involves two characters talking (e.g., Customer vs Barber, Mummy vs Beta, Boss vs Employee, Trainer vs Me), define **EXACTLY 2 `speaker_voices`** on the plan with contrasting voices (e.g., `Puck` for young/anxious/narrator, `Charon` or `Orus` for deep/boisterous male, `Aoede` or `Kore` for female).
-   - Populate `scene.dialogue` with 1–2 crisp back-and-forth turns per scene (each with `speaker`, Devanagari Hindi/English `text`, and vivid `voice_direction`), match `character.name` on screen to those exact speaker names so the right character lip-syncs, and still fill `scene.narration_text` as a concise fallback line.
+{voice_mode_rule}
 """
     client = genai.Client(api_key=settings.gemini_api_key)
     model_order = (
@@ -346,7 +364,7 @@ STRICT ART DIRECTION & LAYOUT RULES:
             plan = Story2DReelPlan.model_validate_json(res.text)
             plan.handle = handle
             plan.language = "hi" if language == "hi" else "en"
-            return _sanitize_plan(plan)
+            return _sanitize_plan(plan, narration_mode=narration_mode)
         except Exception as exc:
             logger.warning("Story2D director failed on %s: %s", model_name, exc)
 
@@ -358,5 +376,6 @@ STRICT ART DIRECTION & LAYOUT RULES:
             language=language,
             voice_gender=voice_gender,
             bgm_mood=bgm_mood,
-        )
+        ),
+        narration_mode=narration_mode,
     )

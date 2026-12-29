@@ -8,7 +8,14 @@ import numpy as np
 
 from insta_agent.config import Settings
 from insta_agent.story2d import run_story2d_pipeline
-from insta_agent.story2d.schemas import Story2DDialogueTurn, sanitize_custom_svg
+from insta_agent.story2d.director import _sanitize_plan
+from insta_agent.story2d.schemas import (
+    SpeakerVoiceProfile,
+    Story2DDialogueTurn,
+    Story2DReelPlan,
+    Story2DScene,
+    sanitize_custom_svg,
+)
 from insta_agent.story2d.tts_audio import (
     _build_gemini_multispeaker_payload,
     _build_gemini_tts_payload,
@@ -120,6 +127,32 @@ def test_multispeaker_payload_and_speaker_timeline() -> None:
     assert len(tl) == 2
     assert tl[0][0] == 0.0 and tl[-1][1] == 1.0
     assert tl[0][2] == "Customer" and tl[1][2] == "Barber"
+
+
+def test_sanitize_plan_enforces_single_narrator_mode() -> None:
+    plan = Story2DReelPlan(
+        title="Barber Test",
+        speaker_voices=[
+            SpeakerVoiceProfile(speaker="Customer", voice_name="Puck"),
+            SpeakerVoiceProfile(speaker="Barber", voice_name="Charon"),
+        ],
+        scenes=[
+            Story2DScene(
+                scene_index=1,
+                headline_line1="TEST",
+                narration_text="",
+                dialogue=[
+                    Story2DDialogueTurn(speaker="Customer", text="भैया थोड़ा ट्रिम करना!"),
+                    Story2DDialogueTurn(speaker="Barber", text="टेंशन मत लो!"),
+                ],
+            )
+        ],
+    )
+    cleaned = _sanitize_plan(plan, narration_mode="narrator")
+    assert cleaned.speaker_voices == []
+    assert cleaned.scenes[0].dialogue == []
+    assert "भैया थोड़ा ट्रिम करना!" in cleaned.scenes[0].narration_text
+    assert "टेंशन मत लो!" in cleaned.scenes[0].narration_text
 
 
 def test_story2d_offline_end_to_end_render(tmp_path: Path) -> None:

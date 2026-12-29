@@ -547,8 +547,16 @@ function renderPropHTML(pr, tLocal, dur) {
       ${pills}
     </div>`;
   } else if (pr.kind === "ticket_card") {
+    const tUpper = String(pr.title || "").toUpperCase();
+    const badgeText = (pr.items && pr.items[0])
+      ? pr.items[0]
+      : (/(FLIGHT|DELHI|GOA|MUMBAI|TRAIN|TICKET|AIR|PASS)/.test(tUpper)
+          ? "✈ BOARDING PASS"
+          : (/(BILL|SALON|EMI|RENT|SALARY|RS|₹|TOTAL|PRICE|COST)/.test(tUpper)
+              ? "🧾 BILL / RECEIPT"
+              : "📌 NOTICE"));
     inner = `<div class="comic-card" style="width:650px;padding:30px 40px;text-align:center;border-top:18px solid ${esc(pr.accent_color || '#EF4444')};">
-      <div style="font-size:24px;color:#64748B;font-weight:900;letter-spacing:2px;margin-bottom:6px;">✈ BOARDING PASS</div>
+      <div style="font-size:24px;color:#64748B;font-weight:900;letter-spacing:2px;margin-bottom:6px;">${esc(badgeText)}</div>
       <div style="font-size:42px;color:#111;font-weight:900;letter-spacing:0.6px;">${esc(pr.title || "TICKET")}</div>
       <div style="border-top:4px dashed #CBD5E1;margin:18px 0;"></div>
       <div style="font-size:48px;color:#DC2626;font-weight:900;">${esc(pr.subtitle || "")}</div>
@@ -654,7 +662,9 @@ function renderPropHTML(pr, tLocal, dur) {
       <circle cx="375" cy="292" r="24" fill="#fff" stroke="#151515" stroke-width="5"/>
     </svg>`;
   } else if (pr.kind === "custom_svg" && pr.svg_markup) {
-    inner = `<div class="custom-svg-box">${pr.svg_markup}</div>`;
+    const fy = Math.sin(tLocal * 3.4) * 8;
+    const rot = Math.sin(tLocal * 2.5) * 2.4;
+    inner = `<div class="custom-svg-box" style="transform:translateY(${fy.toFixed(1)}px) rotate(${rot.toFixed(2)}deg);">${pr.svg_markup}</div>`;
   }
 
   return `<div class="prop-wrap" style="left:${cx}px;top:${cy}px;transform:translate(-50%,-50%) scale(${sc.toFixed(3)});">${inner}</div>`;
