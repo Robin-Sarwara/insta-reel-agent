@@ -1,5 +1,5 @@
 /**
- * Free Cloudflare Worker Cron Trigger + On-Demand Telegram Webhook for Autonomous Instagram Reels.
+ * Free Cloudflare Worker Cron Trigger + Interactive Telegram Command Hub for Autonomous Reels & YouTube.
  * Uses 2 Cloudflare cron triggers (`7,17,37,47 * * * *` and `41 17 * * SUN`) to dispatch exact IST times:
  *   RealSarcastic (`auto_reels.yml`, 4x daily + Sun Insights):
  *     - 02:47 UTC -> 08:17 IST (slot_morning   -> reel-1)
@@ -17,8 +17,19 @@
  *     - 09:07 UTC -> 14:37 IST (Biopic #1 — 1080p Long-Form)
  *     - 13:17 UTC -> 18:47 IST (Alternates starting 2026-12-29: Documentary on doc days, Short #2 on non-doc days!)
  *     - 15:47 UTC -> 21:17 IST (Biopic #2 — 1080p Long-Form)
- * Also listens on POST /telegram-webhook for owner commands (`create reel`, `reel`, `/reel`, `/dryrun`, `youtube`, `biopic`, `documentary`).
+ * Also listens on POST /telegram-webhook for interactive menus (`hi`, `hello`, `/menu`, `/start`),
+ * account-specific uploads/edits/timings/status, direct commands, and edit rating callbacks.
  */
+
+const IST_OFFSET_MS = 330 * 60 * 1000;
+const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+const WORKFLOW_CATALOG = [
+  { file: "auto_reels.yml", label: "😏 RealSarcastic", key: "realsarcastic" },
+  { file: "machines_reels.yml", label: "🏎️ Apex Editss", key: "apex" },
+  { file: "youtube_upload.yml", label: "📺 Untold Real YT", key: "youtube" },
+  { file: "stories_reels.yml", label: "👻 Katha Noir", key: "katha" },
+];
 
 function isAlternatingDay(utcDateStr, startDateStr) {
   const cur = Date.parse(`${utcDateStr}T00:00:00Z`);
@@ -57,6 +68,437 @@ function constantTimeEqual(a, b) {
   return diff === 0;
 }
 
+function formatUtcToIst12h(utcHour, utcMinute) {
+  const totalMin = (utcHour * 60 + utcMinute + 330) % 1440;
+  const h24 = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
+  const period = h24 >= 12 ? "PM" : "AM";
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${h12}:${String(m).padStart(2, "0")} ${period} IST`;
+}
+
+function formatCountdown(ms) {
+  const totalMin = Math.max(1, Math.round(ms / 60000));
+  const days = Math.floor(totalMin / 1440);
+  const hrs = Math.floor((totalMin % 1440) / 60);
+  const mins = totalMin % 60;
+  if (days > 0) return `in ${days}d ${hrs}h`;
+  if (hrs > 0) return `in ${hrs}h ${mins}m`;
+  return `in ${mins}m`;
+}
+
+function formatRelativeAgo(isoStr, nowMs = Date.now()) {
+  if (!isoStr) return "";
+  const t = Date.parse(isoStr);
+  if (Number.isNaN(t)) return "";
+  const mins = Math.max(0, Math.round((nowMs - t) / 60000));
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ${mins % 60}m ago`;
+  const days = Math.floor(hrs / 24);
+  return `${days}d ago`;
+}
+
+function scheduleEntryMatchesDate(entry, utcDateStr, utcDay) {
+  if (entry.day !== null && entry.day !== utcDay) return false;
+  if (entry.skipDate && entry.skipDate === utcDateStr) return false;
+  if (entry.docDayStart && typeof entry.onlyOnDocDay === "boolean") {
+    const isDocDay = isAlternatingDay(utcDateStr, entry.docDayStart);
+    if (entry.onlyOnDocDay !== isDocDay) return false;
+  }
+  return true;
+}
+
+function computeNextSlotSummary(entries, nowDate = new Date()) {
+  const nowMs = nowDate.getTime();
+  const istNow = new Date(nowMs + IST_OFFSET_MS);
+  const todayIstKey = istNow.toISOString().slice(0, 10);
+  const tomorrowIstKey = new Date(nowMs + IST_OFFSET_MS + 86400000).toISOString().slice(0, 10);
+
+  let best = null;
+  for (let dayOffset = 0; dayOffset <= 7; dayOffset++) {
+    const dayRef = new Date(Date.UTC(nowDate.getUTCFullYear(), nowDate.getUTCMonth(), nowDate.getUTCDate() + dayOffset));
+    const utcDateStr = dayRef.toISOString().slice(0, 10);
+    const utcDay = dayRef.getUTCDay();
+    for (const entry of entries) {
+      if (!scheduleEntryMatchesDate(entry, utcDateStr, utcDay)) continue;
+      const fireMs = Date.UTC(dayRef.getUTCFullYear(), dayRef.getUTCMonth(), dayRef.getUTCDate(), entry.hour, entry.minute, 0);
+      if (fireMs <= nowMs) continue;
+      if (!best || fireMs < best.fireMs) {
+        best = { entry, fireMs };
+      }
+    }
+    if (best && dayOffset >= 1) break;
+  }
+
+  if (!best) return "None scheduled";
+  const istFire = new Date(best.fireMs + IST_OFFSET_MS);
+  const fireIstKey = istFire.toISOString().slice(0, 10);
+  const dayTag =
+    fireIstKey === todayIstKey
+      ? "Today"
+      : fireIstKey === tomorrowIstKey
+      ? "Tomorrow"
+      : DAY_NAMES[istFire.getUTCDay()];
+  const shortLabel = best.entry.label.replace(/^\S+\s+\d{2}:\d{2}\s+IST\s+|^\d{2}:\d{2}\s+IST\s+/, "");
+  return `${dayTag} ${formatUtcToIst12h(best.entry.hour, best.entry.minute)} (${formatCountdown(best.fireMs - nowMs)})\n   ↳ ${shortLabel}`;
+}
+
+function buildTimingsView(accountKey = "all", nowDate = new Date()) {
+  const utcToday = nowDate.toISOString().slice(0, 10);
+  const isDocToday = isAlternatingDay(utcToday, "2026-12-29");
+  const isDocTomorrow = isAlternatingDay(
+    new Date(Date.UTC(nowDate.getUTCFullYear(), nowDate.getUTCMonth(), nowDate.getUTCDate() + 1))
+      .toISOString()
+      .slice(0, 10),
+    "2026-12-29"
+  );
+
+  const navRow = [
+    { text: "⬅️ Other Accounts", callback_data: "menu:timings" },
+    { text: "🏠 Main Menu", callback_data: "menu:home" },
+  ];
+
+  if (accountKey === "realsarcastic") {
+    const entries = UTC_SCHEDULE_TABLE.filter((s) => s.workflow === "auto_reels.yml");
+    const nextStr = computeNextSlotSummary(entries, nowDate);
+    return {
+      text:
+        "⏰ RealSarcastic Timings (IST)\n" +
+        "━━━━━━━━━━━━━━━━━━━━\n" +
+        `• Slot 1 (reel-1): ${formatUtcToIst12h(2, 47)}\n` +
+        `• Slot 2 (reel-2): ${formatUtcToIst12h(7, 7)}\n` +
+        `• Slot 3 (reel-3): ${formatUtcToIst12h(11, 37)}\n` +
+        `• Slot 4 (reel-4): ${formatUtcToIst12h(15, 7)}\n` +
+        `• Weekly Insights: Sun ${formatUtcToIst12h(17, 41)}\n\n` +
+        `⏭️ Next Post: ${nextStr}`,
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: "📤 Upload RealSarcastic Reel Now", callback_data: "acct:upload:realsarcastic" }],
+          navRow,
+        ],
+      },
+    };
+  }
+
+  if (accountKey === "apex") {
+    const entries = UTC_SCHEDULE_TABLE.filter((s) => s.workflow === "machines_reels.yml");
+    const nextStr = computeNextSlotSummary(entries, nowDate);
+    return {
+      text:
+        "⏰ Apex Editss Timings (IST)\n" +
+        "━━━━━━━━━━━━━━━━━━━━\n" +
+        `• 🚗 Cars #1: ${formatUtcToIst12h(4, 17)}\n` +
+        `• 🏍️ Bikes #1: ${formatUtcToIst12h(8, 17)}\n` +
+        `• 🚗 Cars #2: ${formatUtcToIst12h(12, 47)}\n` +
+        `• 🏍️ Bikes #2: ${formatUtcToIst12h(16, 17)}\n\n` +
+        `⏭️ Next Post: ${nextStr}`,
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: "📤 Publish Apex Reel Now", callback_data: "acct:upload:apex" }],
+          navRow,
+        ],
+      },
+    };
+  }
+
+  if (accountKey === "youtube") {
+    const entries = UTC_SCHEDULE_TABLE.filter((s) => s.workflow === "youtube_upload.yml");
+    const nextStr = computeNextSlotSummary(entries, nowDate);
+    const todayAlt = isDocToday ? "🏔️ Documentary Day" : "⚡ Short #2 Day";
+    const tmrwAlt = isDocTomorrow ? "🏔️ Documentary Day" : "⚡ Short #2 Day";
+    return {
+      text:
+        "⏰ Untold Real YouTube Timings (IST)\n" +
+        "━━━━━━━━━━━━━━━━━━━━\n" +
+        `• ⚡ Short #1: ${formatUtcToIst12h(5, 37)} (daily)\n` +
+        `• 🎬 Biopic #1: ${formatUtcToIst12h(9, 7)} (daily)\n` +
+        `• 🔁 Slot 3: ${formatUtcToIst12h(13, 17)} (alternates)\n` +
+        `   Today: ${todayAlt} · Tomorrow: ${tmrwAlt}\n` +
+        `• 🎬 Biopic #2: ${formatUtcToIst12h(15, 47)} (daily)\n\n` +
+        `⏭️ Next Upload: ${nextStr}`,
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: "📺 Open YouTube Actions", callback_data: "menu:youtube" }],
+          navRow,
+        ],
+      },
+    };
+  }
+
+  if (accountKey === "katha") {
+    return {
+      text:
+        "⏰ Katha Noir Timings (IST)\n" +
+        "━━━━━━━━━━━━━━━━━━━━\n" +
+        "• Status: ⏸️ Daily schedule PAUSED\n" +
+        "• Previous slot: 9:00 PM IST (Comic Stories)\n\n" +
+        "You can still publish today's Comic Story Reel manually anytime below.",
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: "👻 Katha Noir Upload Options", callback_data: "acct:upload:katha" }],
+          navRow,
+        ],
+      },
+    };
+  }
+
+  // Overview across all channels
+  const rsNext = computeNextSlotSummary(UTC_SCHEDULE_TABLE.filter((s) => s.workflow === "auto_reels.yml"), nowDate);
+  const apNext = computeNextSlotSummary(UTC_SCHEDULE_TABLE.filter((s) => s.workflow === "machines_reels.yml"), nowDate);
+  const ytNext = computeNextSlotSummary(UTC_SCHEDULE_TABLE.filter((s) => s.workflow === "youtube_upload.yml"), nowDate);
+  const overallNext = computeNextSlotSummary(UTC_SCHEDULE_TABLE, nowDate);
+  return {
+    text:
+      "⏰ All Accounts Schedule Overview (IST)\n" +
+      "━━━━━━━━━━━━━━━━━━━━\n" +
+      `🚀 NEXT OVERALL:\n   ${overallNext}\n\n` +
+      `😏 RealSarcastic (4/day): 8:17 AM · 12:37 PM · 5:07 PM · 8:37 PM\n` +
+      `   Next: ${rsNext.split("\n")[0]}\n\n` +
+      `🏎️ Apex Editss (4/day): 9:47 AM · 1:47 PM · 6:17 PM · 9:47 PM\n` +
+      `   Next: ${apNext.split("\n")[0]}\n\n` +
+      `📺 Untold Real YT (4/day): 11:07 AM · 2:37 PM · 6:47 PM · 9:17 PM\n` +
+      `   Today 6:47 PM: ${isDocToday ? "🏔️ Documentary" : "⚡ Short #2"}\n` +
+      `   Next: ${ytNext.split("\n")[0]}\n\n` +
+      `👻 Katha Noir: ⏸️ Paused (manual upload available)`,
+    reply_markup: {
+      inline_keyboard: [
+        [
+          { text: "😏 RealSarcastic", callback_data: "time:realsarcastic" },
+          { text: "🏎️ Apex Editss", callback_data: "time:apex" },
+        ],
+        [
+          { text: "📺 Untold Real YT", callback_data: "time:youtube" },
+          { text: "👻 Katha Noir", callback_data: "time:katha" },
+        ],
+        [{ text: "🏠 Main Menu", callback_data: "menu:home" }],
+      ],
+    },
+  };
+}
+
+function buildMenuView(viewKey, nowDate = new Date()) {
+  if (viewKey === "menu:upload") {
+    return {
+      text:
+        "📤 Upload / Publish a Reel\n\n" +
+        "Which account do you want to upload to?",
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: "😏 RealSarcastic (Hindi Quotes)", callback_data: "acct:upload:realsarcastic" }],
+          [{ text: "🏎️ Apex Editss (Cars & Bikes)", callback_data: "acct:upload:apex" }],
+          [{ text: "👻 Katha Noir (Comic Stories)", callback_data: "acct:upload:katha" }],
+          [{ text: "📺 Untold Real (YouTube)", callback_data: "menu:youtube" }],
+          [{ text: "⬆️ Upload My Own Video File to IG", callback_data: "trigger:on_demand_upload:hi" }],
+          [{ text: "⬅️ Back to Menu", callback_data: "menu:home" }],
+        ],
+      },
+    };
+  }
+
+  if (viewKey === "acct:upload:realsarcastic") {
+    return {
+      text:
+        "😏 RealSarcastic — Choose Action\n\n" +
+        "Pick a daily Drive slot to publish, create a fresh quote Reel, or upload your own video file:",
+      reply_markup: {
+        inline_keyboard: [
+          [
+            { text: "⚡ Slot 1 (reel-1)", callback_data: "run:auto_reels:slot_morning:hi" },
+            { text: "⚡ Slot 2 (reel-2)", callback_data: "run:auto_reels:slot_afternoon:hi" },
+          ],
+          [
+            { text: "⚡ Slot 3 (reel-3)", callback_data: "run:auto_reels:slot_evening:hi" },
+            { text: "⚡ Slot 4 (reel-4)", callback_data: "run:auto_reels:slot_night:hi" },
+          ],
+          [{ text: "🎬 Create Custom Quote Reel", callback_data: "menu:create_rs" }],
+          [{ text: "⬆️ Upload My Own Video File", callback_data: "trigger:on_demand_upload:hi" }],
+          [
+            { text: "⬅️ Accounts", callback_data: "menu:upload" },
+            { text: "🏠 Main Menu", callback_data: "menu:home" },
+          ],
+        ],
+      },
+    };
+  }
+
+  if (viewKey === "acct:upload:apex") {
+    return {
+      text:
+        "🏎️ Apex Editss — Cars & Bikes\n\n" +
+        "Pick a category to auto-edit from Drive and publish (or preview as dry-run):",
+      reply_markup: {
+        inline_keyboard: [
+          [
+            { text: "🚗 Publish Car Edit", callback_data: "run:machines:Cars:false" },
+            { text: "🏍️ Publish Bike Edit", callback_data: "run:machines:Bikes:false" },
+          ],
+          [
+            { text: "🧪 Dry-Run Car", callback_data: "run:machines:Cars:true" },
+            { text: "🧪 Dry-Run Bike", callback_data: "run:machines:Bikes:true" },
+          ],
+          [
+            { text: "⬅️ Accounts", callback_data: "menu:upload" },
+            { text: "🏠 Main Menu", callback_data: "menu:home" },
+          ],
+        ],
+      },
+    };
+  }
+
+  if (viewKey === "acct:upload:katha") {
+    return {
+      text:
+        "👻 Katha Noir — Comic Stories\n\n" +
+        "Auto-schedule is currently paused. You can publish or preview today's story Reel manually:",
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: "👻 Publish Today's Story Reel", callback_data: "run:stories:false" }],
+          [{ text: "🧪 Dry-Run Story (Preview Only)", callback_data: "run:stories:true" }],
+          [
+            { text: "⬅️ Accounts", callback_data: "menu:upload" },
+            { text: "🏠 Main Menu", callback_data: "menu:home" },
+          ],
+        ],
+      },
+    };
+  }
+
+  if (viewKey === "menu:create") {
+    return {
+      text:
+        "🎬 Create a Reel\n\n" +
+        "Pick an account and delivery mode:",
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: "😏 RealSarcastic — Direct IG Upload", callback_data: "trigger:on_demand_publish:hi" }],
+          [{ text: "😏 RealSarcastic — Telegram Chat Only", callback_data: "trigger:on_demand_dry_run:hi" }],
+          [
+            { text: "🚗 Apex Auto-Edit Car", callback_data: "run:machines:Cars:false" },
+            { text: "🏍️ Apex Auto-Edit Bike", callback_data: "run:machines:Bikes:false" },
+          ],
+          [{ text: "👻 Katha Noir — Today's Story", callback_data: "run:stories:false" }],
+          [{ text: "⬅️ Back to Menu", callback_data: "menu:home" }],
+        ],
+      },
+    };
+  }
+
+  if (viewKey === "menu:create_rs") {
+    return {
+      text:
+        "🎬 Create a RealSarcastic Quote Reel\n\n" +
+        "Choose how you want this Reel delivered:\n" +
+        "• 📤 Direct Upload to Instagram — picks music & publishes\n" +
+        "• 💬 Telegram Chat Only — no music unless you ask",
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: "📤 Direct Upload to Instagram", callback_data: "trigger:on_demand_publish:hi" }],
+          [{ text: "💬 Send in Telegram Chat Only", callback_data: "trigger:on_demand_dry_run:hi" }],
+          [
+            { text: "⬅️ RealSarcastic", callback_data: "acct:upload:realsarcastic" },
+            { text: "🏠 Main Menu", callback_data: "menu:home" },
+          ],
+        ],
+      },
+    };
+  }
+
+  if (viewKey === "menu:edit") {
+    return {
+      text:
+        "✂️ Edit a Reel / Video\n\n" +
+        "Send your own clips/photos to the AI Video Editor, or trigger an automatic Drive edit for Apex Editss:",
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: "🎥 AI Video / Reel Editor (My Clips)", callback_data: "trigger:on_demand_editor:hi" }],
+          [
+            { text: "🚗 Auto-Edit Car (Apex)", callback_data: "run:machines:Cars:false" },
+            { text: "🏍️ Auto-Edit Bike (Apex)", callback_data: "run:machines:Bikes:false" },
+          ],
+          [
+            { text: "🧪 Preview Car Edit", callback_data: "run:machines:Cars:true" },
+            { text: "🧪 Preview Bike Edit", callback_data: "run:machines:Bikes:true" },
+          ],
+          [{ text: "⬅️ Back to Menu", callback_data: "menu:home" }],
+        ],
+      },
+    };
+  }
+
+  if (viewKey === "menu:youtube") {
+    const utcToday = nowDate.toISOString().slice(0, 10);
+    const isDocToday = isAlternatingDay(utcToday, "2026-12-29");
+    return {
+      text:
+        "📺 Untold Real — YouTube Studio\n\n" +
+        `Today's 6:47 PM IST slot: ${isDocToday ? "🏔️ Documentary Day" : "⚡ Short #2 Day"}\n` +
+        "Pick an upload to trigger right now:",
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: "⚡ Upload Next Short (Real Stories)", callback_data: "run:youtube:short" }],
+          [{ text: "🎬 Build & Upload Next Biopic", callback_data: "run:youtube:biopic" }],
+          [{ text: "🏔️ Build & Upload Next Documentary", callback_data: "run:youtube:documentary" }],
+          [
+            { text: "⏰ YouTube Timings", callback_data: "time:youtube" },
+            { text: "🏠 Main Menu", callback_data: "menu:home" },
+          ],
+        ],
+      },
+    };
+  }
+
+  if (viewKey === "menu:timings") {
+    return {
+      text:
+        "⏰ Check Posting Timings (IST)\n\n" +
+        "Pick an account (or view all accounts together):",
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: "📋 All Accounts Overview", callback_data: "time:all" }],
+          [
+            { text: "😏 RealSarcastic", callback_data: "time:realsarcastic" },
+            { text: "🏎️ Apex Editss", callback_data: "time:apex" },
+          ],
+          [
+            { text: "📺 Untold Real YT", callback_data: "time:youtube" },
+            { text: "👻 Katha Noir", callback_data: "time:katha" },
+          ],
+          [{ text: "⬅️ Back to Menu", callback_data: "menu:home" }],
+        ],
+      },
+    };
+  }
+
+  // Default: menu:home
+  return {
+    text:
+      "👋 Hey! Welcome to your Reel & YouTube Hub\n\n" +
+      "Tap an option below — you can also type shortcuts like upload, edit, timing, youtube, status, or cancel anytime:",
+    reply_markup: {
+      inline_keyboard: [
+        [
+          { text: "📤 Upload Reel", callback_data: "menu:upload" },
+          { text: "🎬 Create Reel", callback_data: "menu:create" },
+        ],
+        [
+          { text: "✂️ Edit a Reel", callback_data: "menu:edit" },
+          { text: "📺 YouTube", callback_data: "menu:youtube" },
+        ],
+        [
+          { text: "⏰ Check Timings", callback_data: "menu:timings" },
+          { text: "📊 Live Status", callback_data: "menu:status" },
+        ],
+        [
+          { text: "📈 Insights", callback_data: "run:auto_reels:insights:hi" },
+          { text: "🛑 Stop Active Run", callback_data: "menu:cancel" },
+        ],
+      ],
+    },
+  };
+}
+
 async function dispatchNamedWorkflow(env, workflowFile, inputs) {
   const repo = env.GH_REPO || "Robin-Sarwara/insta-reel-agent";
   const resp = await fetch(
@@ -87,11 +529,11 @@ async function dispatchWorkflow(env, action, account) {
   return dispatchNamedWorkflow(env, "auto_reels.yml", { action, account });
 }
 
-async function getActiveWorkflowRun(env) {
+async function getWorkflowRunStatus(env, workflowFile) {
   const repo = env.GH_REPO || "Robin-Sarwara/insta-reel-agent";
   try {
     const resp = await fetch(
-      `https://api.github.com/repos/${repo}/actions/workflows/auto_reels.yml/runs?per_page=5`,
+      `https://api.github.com/repos/${repo}/actions/workflows/${workflowFile}/runs?per_page=5`,
       {
         headers: {
           Authorization: `Bearer ${env.GH_TOKEN}`,
@@ -111,6 +553,44 @@ async function getActiveWorkflowRun(env) {
   } catch {
     return { activeRun: null, latestRun: null };
   }
+}
+
+async function getActiveWorkflowRun(env) {
+  return getWorkflowRunStatus(env, "auto_reels.yml");
+}
+
+async function getAllWorkflowStatuses(env) {
+  return Promise.all(
+    WORKFLOW_CATALOG.map(async (wf) => ({
+      ...wf,
+      ...(await getWorkflowRunStatus(env, wf.file)),
+    }))
+  );
+}
+
+function formatStatusDashboard(statuses) {
+  const nowMs = Date.now();
+  const lines = ["📊 Live Status Dashboard", "━━━━━━━━━━━━━━━━━━━━"];
+  for (const item of statuses) {
+    const run = item.activeRun || item.latestRun;
+    if (!run) {
+      lines.push(`• ${item.label}: No recent runs`);
+      continue;
+    }
+    const ago = formatRelativeAgo(run.updated_at || run.created_at, nowMs);
+    if (item.activeRun) {
+      lines.push(`• ${item.label}: 🟡 ${run.status} (${ago})`);
+      if (run.html_url) lines.push(`  ${run.html_url}`);
+    } else if (run.conclusion === "success") {
+      lines.push(`• ${item.label}: ✅ Success (${ago})`);
+    } else if (run.conclusion === "cancelled") {
+      lines.push(`• ${item.label}: ⚪ Cancelled (${ago})`);
+    } else {
+      lines.push(`• ${item.label}: ❌ ${run.conclusion || run.status} (${ago})`);
+      if (run.html_url) lines.push(`  ${run.html_url}`);
+    }
+  }
+  return lines.join("\n");
 }
 
 async function cancelWorkflowRun(env, runId) {
@@ -147,6 +627,46 @@ async function sendTelegramReply(env, chatId, text, replyMarkup = null) {
   });
 }
 
+async function editTelegramMessage(env, chatId, messageId, text, replyMarkup = null) {
+  if (!env.TELEGRAM_BOT_TOKEN || !chatId) return;
+  if (!messageId) {
+    await sendTelegramReply(env, chatId, text, replyMarkup);
+    return;
+  }
+  const payload = {
+    chat_id: chatId,
+    message_id: messageId,
+    text: String(text || "").slice(0, 4000),
+    disable_web_page_preview: true,
+  };
+  if (replyMarkup) {
+    payload.reply_markup = replyMarkup;
+  }
+  try {
+    const resp = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/editMessageText`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!resp.ok) {
+      const errBody = await resp.text().catch(() => "");
+      if (!errBody.toLowerCase().includes("message is not modified")) {
+        await sendTelegramReply(env, chatId, text, replyMarkup);
+      }
+    }
+  } catch {
+    await sendTelegramReply(env, chatId, text, replyMarkup);
+  }
+}
+
+async function showMenu(env, chatId, messageId, view) {
+  if (messageId) {
+    await editTelegramMessage(env, chatId, messageId, view.text, view.reply_markup);
+  } else {
+    await sendTelegramReply(env, chatId, view.text, view.reply_markup);
+  }
+}
+
 async function answerCallbackQuery(env, cbId, text = "") {
   if (!env.TELEGRAM_BOT_TOKEN || !cbId) return;
   await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/answerCallbackQuery`, {
@@ -178,12 +698,56 @@ function parseTelegramTrigger(rawText) {
     .trim()
     .toLowerCase()
     .replace(/@[a-z0-9_]+$/i, "")
-    .replace(/\s+/g, " ");
+    .replace(/[!?.]+$/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
   if (!cleaned) return null;
 
-  if (["/start", "/help", "help", "menu"].includes(cleaned)) {
+  const greetingTriggers = new Set([
+    "hi",
+    "hii",
+    "hiii",
+    "hey",
+    "heyy",
+    "hello",
+    "hola",
+    "yo",
+    "namaste",
+    "/start",
+    "start",
+    "/menu",
+    "menu",
+    "/help",
+    "help",
+    "options",
+    "commands",
+    "good morning",
+    "good afternoon",
+    "good evening",
+  ]);
+  if (greetingTriggers.has(cleaned)) {
     return { kind: "menu", account: null };
   }
+
+  const timingTriggers = new Set([
+    "timing",
+    "timings",
+    "/timing",
+    "/timings",
+    "schedule",
+    "schedules",
+    "/schedule",
+    "/schedules",
+    "next reel",
+    "next video",
+    "time",
+    "post time",
+    "posting time",
+  ]);
+  if (timingTriggers.has(cleaned)) {
+    return { kind: "timings", account: null };
+  }
+
   if (["/status", "status"].includes(cleaned)) {
     return { kind: "status", account: null };
   }
@@ -219,7 +783,9 @@ function parseTelegramTrigger(rawText) {
     "ai studio",
   ]);
   if (editTriggers.has(base)) {
-    return { kind: "trigger", action: "on_demand_editor", account };
+    return account
+      ? { kind: "trigger", action: "on_demand_editor", account }
+      : { kind: "menu_edit", account: null };
   }
 
   const uploadTriggers = new Set([
@@ -235,7 +801,9 @@ function parseTelegramTrigger(rawText) {
     "upload insta",
   ]);
   if (uploadTriggers.has(base)) {
-    return { kind: "trigger", action: "on_demand_upload", account };
+    return account
+      ? { kind: "trigger", action: "on_demand_upload", account }
+      : { kind: "menu_upload", account: null };
   }
 
   const ytDocTriggers = new Set(["/documentary", "documentary", "/doc", "doc", "upload documentary", "youtube documentary", "yt doc"]);
@@ -250,7 +818,7 @@ function parseTelegramTrigger(rawText) {
 
   const ytTriggers = new Set(["/youtube", "youtube", "yt", "/yt", "upload youtube", "youtube upload"]);
   if (ytTriggers.has(base)) {
-    return { kind: "youtube_upload" };
+    return { kind: "menu_youtube" };
   }
 
   const publishTriggers = new Set([
@@ -265,7 +833,9 @@ function parseTelegramTrigger(rawText) {
     "/create",
   ]);
   if (publishTriggers.has(base)) {
-    return { kind: "ask_delivery", account };
+    return account
+      ? { kind: "ask_delivery", account }
+      : { kind: "menu_create", account: null };
   }
 
   return null;
@@ -289,7 +859,8 @@ async function handleTriggerAction(env, chatId, action, requestedAccount) {
     await sendTelegramReply(
       env,
       chatId,
-      `⏳ A Reel Agent run is already ${activeRun.status}! Please wait for its Telegram picker buttons or let it finish first.${runUrl}`
+      `⏳ A Reel Agent run is already ${activeRun.status}! Please wait for its Telegram picker buttons or let it finish first.${runUrl}`,
+      { inline_keyboard: [[{ text: "🏠 Main Menu", callback_data: "menu:home" }]] }
     );
     return;
   }
@@ -306,6 +877,33 @@ async function handleTriggerAction(env, chatId, action, requestedAccount) {
     chatId,
     `🚀 AI Reel Agent triggered (${modeLabel} · ${account.toUpperCase()})!\n${waitHint}`
   );
+}
+
+async function handleNamedDispatch(env, chatId, messageId, workflowFile, inputs, label, etaHint) {
+  const { activeRun } = await getWorkflowRunStatus(env, workflowFile);
+  if (activeRun) {
+    const runUrl = activeRun.html_url ? `\n${activeRun.html_url}` : "";
+    await showMenu(env, chatId, messageId, {
+      text: `⏳ ${label} is already ${activeRun.status}! Please wait for it to finish or tap Stop Active Run.${runUrl}`,
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: "📊 Live Status", callback_data: "menu:status" }, { text: "🛑 Stop", callback_data: "menu:cancel" }],
+          [{ text: "🏠 Main Menu", callback_data: "menu:home" }],
+        ],
+      },
+    });
+    return;
+  }
+
+  await dispatchNamedWorkflow(env, workflowFile, inputs);
+  await showMenu(env, chatId, messageId, {
+    text: `🚀 Triggered: ${label}\n${etaHint}`,
+    reply_markup: {
+      inline_keyboard: [
+        [{ text: "📊 Live Status", callback_data: "menu:status" }, { text: "🏠 Main Menu", callback_data: "menu:home" }],
+      ],
+    },
+  });
 }
 
 async function handleAskDelivery(env, chatId, requestedAccount) {
@@ -338,22 +936,47 @@ async function handleAskDelivery(env, chatId, requestedAccount) {
 }
 
 async function handleCancelAction(env, chatId) {
-  const { activeRun } = await getActiveWorkflowRun(env);
-  if (!activeRun) {
-    await sendTelegramReply(env, chatId, "ℹ️ No AI Reel Agent run is currently running.");
+  const statuses = await getAllWorkflowStatuses(env);
+  const activeItems = statuses.filter((s) => s.activeRun);
+  if (!activeItems.length) {
+    await sendTelegramReply(env, chatId, "ℹ️ No agent runs are currently running.", {
+      inline_keyboard: [[{ text: "🏠 Main Menu", callback_data: "menu:home" }]],
+    });
     return;
   }
-  const cancelled = await cancelWorkflowRun(env, activeRun.id);
-  if (cancelled) {
-    const label = activeRun.run_number || activeRun.id;
-    await sendTelegramReply(env, chatId, `🛑 Cancelled active AI Reel Agent run (#${label}).`);
-    return;
+  const cancelledLabels = [];
+  const failedLabels = [];
+  for (const item of activeItems) {
+    const ok = await cancelWorkflowRun(env, item.activeRun.id);
+    if (ok) {
+      cancelledLabels.push(`${item.label} (#${item.activeRun.run_number || item.activeRun.id})`);
+    } else {
+      failedLabels.push(item.label);
+    }
   }
-  await sendTelegramReply(
-    env,
-    chatId,
-    "⚠️ Could not cancel the workflow via GitHub API (check GH_TOKEN Actions write permission), or tap ❌ Cancel on the active Telegram buttons."
-  );
+  const parts = [];
+  if (cancelledLabels.length) parts.push(`🛑 Cancelled:\n• ${cancelledLabels.join("\n• ")}`);
+  if (failedLabels.length) parts.push(`⚠️ Could not cancel: ${failedLabels.join(", ")} (check GH_TOKEN permissions)`);
+  await sendTelegramReply(env, chatId, parts.join("\n\n"), {
+    inline_keyboard: [[{ text: "📊 Live Status", callback_data: "menu:status" }, { text: "🏠 Main Menu", callback_data: "menu:home" }]],
+  });
+}
+
+async function showStatusDashboard(env, chatId, messageId) {
+  const statuses = await getAllWorkflowStatuses(env);
+  const text = formatStatusDashboard(statuses);
+  await showMenu(env, chatId, messageId, {
+    text,
+    reply_markup: {
+      inline_keyboard: [
+        [
+          { text: "🔄 Refresh", callback_data: "menu:status" },
+          { text: "🛑 Stop Active", callback_data: "menu:cancel" },
+        ],
+        [{ text: "🏠 Main Menu", callback_data: "menu:home" }],
+      ],
+    },
+  });
 }
 
 export default {
@@ -413,6 +1036,126 @@ export default {
       if (cb) {
         const cbData = String(cb.data || "");
         const cbMessageId = cb.message ? cb.message.message_id : null;
+
+        // In-place menu navigation
+        if (
+          [
+            "menu:home",
+            "menu:upload",
+            "menu:create",
+            "menu:create_rs",
+            "menu:edit",
+            "menu:youtube",
+            "menu:timings",
+            "acct:upload:realsarcastic",
+            "acct:upload:apex",
+            "acct:upload:katha",
+          ].includes(cbData)
+        ) {
+          await answerCallbackQuery(env, cb.id, "");
+          await showMenu(env, chatId, cbMessageId, buildMenuView(cbData, new Date()));
+          return Response.json({ ok: true });
+        }
+
+        // Account-specific timings with live countdowns
+        if (cbData.startsWith("time:")) {
+          const acctKey = cbData.slice("time:".length) || "all";
+          await answerCallbackQuery(env, cb.id, "");
+          await showMenu(env, chatId, cbMessageId, buildTimingsView(acctKey, new Date()));
+          return Response.json({ ok: true });
+        }
+
+        // Live multi-workflow status dashboard
+        if (cbData === "menu:status" || cbData === "trigger:status") {
+          await answerCallbackQuery(env, cb.id, "Checking status...");
+          await showStatusDashboard(env, chatId, cbMessageId);
+          return Response.json({ ok: true });
+        }
+
+        // Cancel all active workflows
+        if (cbData === "menu:cancel" || cbData === "trigger:cancel") {
+          await answerCallbackQuery(env, cb.id, "Stopping active runs...");
+          await handleCancelAction(env, chatId);
+          return Response.json({ ok: true });
+        }
+
+        // Direct account workflow dispatch buttons
+        if (cbData.startsWith("run:auto_reels:")) {
+          const [, , action, acct] = cbData.split(":");
+          const labelMap = {
+            slot_morning: "RealSarcastic Slot 1 (reel-1)",
+            slot_afternoon: "RealSarcastic Slot 2 (reel-2)",
+            slot_evening: "RealSarcastic Slot 3 (reel-3)",
+            slot_night: "RealSarcastic Slot 4 (reel-4)",
+            insights: "RealSarcastic Weekly Insights",
+          };
+          const label = labelMap[action] || `RealSarcastic (${action})`;
+          await answerCallbackQuery(env, cb.id, `Starting ${label}...`);
+          await handleNamedDispatch(
+            env,
+            chatId,
+            cbMessageId,
+            "auto_reels.yml",
+            { action, account: acct || "hi" },
+            label,
+            action === "insights"
+              ? "Fetching latest IG insights and sending summary (~30–60s)."
+              : "Downloading Drive Reel, matching Hindi BG music, and publishing (~1–2 min)."
+          );
+          return Response.json({ ok: true });
+        }
+
+        if (cbData.startsWith("run:machines:")) {
+          const [, , category, dryFlag] = cbData.split(":");
+          const isDry = dryFlag === "true";
+          const label = `Apex Editss ${category}${isDry ? " (Dry-Run)" : ""}`;
+          await answerCallbackQuery(env, cb.id, `Starting ${label}...`);
+          await handleNamedDispatch(
+            env,
+            chatId,
+            cbMessageId,
+            "machines_reels.yml",
+            { category, dry_run: isDry },
+            label,
+            isDry
+              ? "Picking fresh Drive clips and rendering a preview (~2–4 min)."
+              : "Picking fresh Drive clips, applying Smart Vision edits, and publishing (~2–4 min)."
+          );
+          return Response.json({ ok: true });
+        }
+
+        if (cbData.startsWith("run:stories:")) {
+          const [, , dryFlag] = cbData.split(":");
+          const isDry = dryFlag === "true";
+          const label = `Katha Noir Story Reel${isDry ? " (Dry-Run)" : ""}`;
+          await answerCallbackQuery(env, cb.id, `Starting ${label}...`);
+          await handleNamedDispatch(
+            env,
+            chatId,
+            cbMessageId,
+            "stories_reels.yml",
+            { dry_run: isDry },
+            label,
+            isDry
+              ? "Preparing today's Comic Story Reel preview (~1–2 min)."
+              : "Fetching today's Comic Story Reel from Drive and publishing to @katha.noir79 (~1–2 min)."
+          );
+          return Response.json({ ok: true });
+        }
+
+        if (cbData.startsWith("run:youtube:")) {
+          const [, , mode] = cbData.split(":");
+          const infoMap = {
+            short: ["Untold Real YouTube Short", "Checking Real Stories in Drive and uploading with SEO tags (~1–2 min)."],
+            biopic: ["Untold Real YouTube Biopic", "Checking youtube content/biopics/ in Drive, rendering 1080p, and publishing (~6–10 min)."],
+            documentary: ["Untold Real YouTube Documentary", "Checking youtube content/documentry/ in Drive, rendering 1080p, and publishing (~12–20 min)."],
+          };
+          const [label, hint] = infoMap[mode] || [`Untold Real (${mode})`, "Starting YouTube workflow..."];
+          await answerCallbackQuery(env, cb.id, `Starting ${label}...`);
+          await handleNamedDispatch(env, chatId, cbMessageId, "youtube_upload.yml", { mode }, label, hint);
+          return Response.json({ ok: true });
+        }
+
         if (cbData === "trigger:dismiss") {
           await answerCallbackQuery(env, cb.id, "Cancelled!");
           await clearInlineKeyboard(env, chatId, cbMessageId);
@@ -485,17 +1228,6 @@ export default {
           }
         } else if (cbData === "trigger:noop") {
           await answerCallbackQuery(env, cb.id, "Already saved!");
-        } else if (cbData === "trigger:status") {
-          await answerCallbackQuery(env, cb.id, "Checking status...");
-          const { activeRun, latestRun } = await getActiveWorkflowRun(env);
-          const refRun = activeRun || latestRun;
-          const summary = refRun
-            ? `📊 Latest Reel Agent run: ${refRun.status}${refRun.conclusion ? ` (${refRun.conclusion})` : ""}\n${refRun.html_url || ""}`.trim()
-            : "📊 No recent Reel Agent runs found.";
-          await sendTelegramReply(env, chatId, summary);
-        } else if (cbData === "trigger:cancel") {
-          await answerCallbackQuery(env, cb.id, "Stopping Reel Agent...");
-          await handleCancelAction(env, chatId);
         }
         return Response.json({ ok: true });
       }
@@ -527,21 +1259,32 @@ export default {
       }
 
       if (parsed.kind === "menu") {
-        await sendTelegramReply(
-          env,
-          chatId,
-          "🎬 Insta Reel Agent On-Demand Trigger\n\nSend any of these anytime (scheduled 4x/day runs upload straight to Instagram):\n• create reel or reel or /reel — Ask Direct IG Upload vs Telegram Chat Only\n• dry run or /dryrun — Create for Telegram Chat Only (silent unless you ask for music)\n• edit or edit reel or /edit — Open AI Video/Reel Editor (upload media + voice/text)\n• upload or upload reel or /upload — Send a finished Reel to auto-write caption/tags & publish to IG\n• cancel or /cancel — Stop any running Reel session\n• /status — Check running workflow status\n\nOr tap a quick button below:",
-          {
-            inline_keyboard: [
-              [{ text: "📤 Direct Upload to Instagram", callback_data: "trigger:on_demand_publish" }],
-              [{ text: "💬 Send in Telegram Chat Only", callback_data: "trigger:on_demand_dry_run" }],
-              [{ text: "✂️ AI Video / Reel Editor", callback_data: "trigger:on_demand_editor" }],
-              [{ text: "⬆️ Upload My Reel to Instagram", callback_data: "trigger:on_demand_upload" }],
-              [{ text: "🛑 Cancel Running Reel", callback_data: "trigger:cancel" }],
-              [{ text: "📊 Check Status", callback_data: "trigger:status" }],
-            ],
-          }
-        );
+        await showMenu(env, chatId, null, buildMenuView("menu:home", new Date()));
+        return Response.json({ ok: true });
+      }
+
+      if (parsed.kind === "menu_upload") {
+        await showMenu(env, chatId, null, buildMenuView("menu:upload", new Date()));
+        return Response.json({ ok: true });
+      }
+
+      if (parsed.kind === "menu_create") {
+        await showMenu(env, chatId, null, buildMenuView("menu:create", new Date()));
+        return Response.json({ ok: true });
+      }
+
+      if (parsed.kind === "menu_edit") {
+        await showMenu(env, chatId, null, buildMenuView("menu:edit", new Date()));
+        return Response.json({ ok: true });
+      }
+
+      if (parsed.kind === "menu_youtube") {
+        await showMenu(env, chatId, null, buildMenuView("menu:youtube", new Date()));
+        return Response.json({ ok: true });
+      }
+
+      if (parsed.kind === "timings") {
+        await showMenu(env, chatId, null, buildMenuView("menu:timings", new Date()));
         return Response.json({ ok: true });
       }
 
@@ -551,41 +1294,32 @@ export default {
       }
 
       if (parsed.kind === "status") {
-        const { activeRun, latestRun } = await getActiveWorkflowRun(env);
-        const refRun = activeRun || latestRun;
-        const summary = refRun
-          ? `📊 Latest Reel Agent run: ${refRun.status}${refRun.conclusion ? ` (${refRun.conclusion})` : ""}\n${refRun.html_url || ""}`.trim()
-          : "📊 No recent Reel Agent runs found.";
-        await sendTelegramReply(env, chatId, summary);
-        return Response.json({ ok: true });
-      }
-
-      if (parsed.kind === "youtube_upload") {
-        await dispatchNamedWorkflow(env, "youtube_upload.yml", { mode: "short" });
-        await sendTelegramReply(
-          env,
-          chatId,
-          "▶️ Triggered YouTube Shorts Publisher! Checking Real Stories in Drive and uploading the next Short with SEO tags (~1–2 min)."
-        );
+        await showStatusDashboard(env, chatId, null);
         return Response.json({ ok: true });
       }
 
       if (parsed.kind === "youtube_documentary") {
-        await dispatchNamedWorkflow(env, "youtube_upload.yml", { mode: "documentary" });
-        await sendTelegramReply(
+        await handleNamedDispatch(
           env,
           chatId,
-          "🏔️ Triggered YouTube Long-Form Documentary Assembler! Checking youtube content/documentry/ in Drive, rendering 1080p, and publishing (~12–20 min)."
+          null,
+          "youtube_upload.yml",
+          { mode: "documentary" },
+          "Untold Real YouTube Documentary",
+          "Checking youtube content/documentry/ in Drive, rendering 1080p, and publishing (~12–20 min)."
         );
         return Response.json({ ok: true });
       }
 
       if (parsed.kind === "youtube_biopic") {
-        await dispatchNamedWorkflow(env, "youtube_upload.yml", { mode: "biopic" });
-        await sendTelegramReply(
+        await handleNamedDispatch(
           env,
           chatId,
-          "🎬 Triggered YouTube Long-Form Biopic Assembler! Checking youtube content/biopics/ in Drive, rendering 1080p, and publishing (~6–10 min)."
+          null,
+          "youtube_upload.yml",
+          { mode: "biopic" },
+          "Untold Real YouTube Biopic",
+          "Checking youtube content/biopics/ in Drive, rendering 1080p, and publishing (~6–10 min)."
         );
         return Response.json({ ok: true });
       }
@@ -636,4 +1370,13 @@ export default {
       console.log(`Dispatched ${repo} ${job.workflow} (${job.label}) inputs=${JSON.stringify(inputs)}`);
     }
   },
+};
+
+export {
+  parseTelegramTrigger,
+  formatUtcToIst12h,
+  computeNextSlotSummary,
+  buildTimingsView,
+  buildMenuView,
+  formatStatusDashboard,
 };
