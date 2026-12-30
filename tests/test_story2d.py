@@ -252,3 +252,184 @@ def test_story2d_offline_end_to_end_render(tmp_path: Path) -> None:
     assert probe["has_video"] and probe["has_audio"]
     assert probe["width"] == 1080 and probe["height"] == 1920
     assert float(probe["duration_sec"]) >= 1.5
+
+
+def test_new_backgrounds_motion_visual_elements_and_svg_limit() -> None:
+    from insta_agent.story2d.schemas import Story2DCharacter, Story2DProp
+
+    new_bgs = [
+        "barber_shop",
+        "bedroom",
+        "kitchen",
+        "cafe_shop",
+        "gym",
+        "street_market",
+        "hospital_clinic",
+        "train_station",
+    ]
+    motions = ["float", "bounce", "shake", "swing", "slide_right", "slide_left", "pulse", "static"]
+    for i, bg in enumerate(new_bgs):
+        sc = Story2DScene(
+            scene_index=i + 1,
+            headline_line1="DETAIL TEST",
+            narration_text="Testing detailed room background and prop motion.",
+            visual_elements=[bg, "custom object"],
+            background=bg,  # type: ignore[arg-type]
+            characters=[Story2DCharacter(name="Hero", pose="arms_crossed", has_mustache=True)],
+            props=[
+                Story2DProp(
+                    kind="custom_svg",
+                    motion=motions[i % len(motions)],  # type: ignore[arg-type]
+                    svg_markup='<svg viewBox="0 0 560 420"><circle cx="280" cy="210" r="80" fill="#FFE047" stroke="#151515" stroke-width="6"/></svg>',
+                )
+            ],
+        )
+        assert sc.background == bg
+        assert sc.visual_elements == [bg, "custom object"]
+        assert sc.props[0].motion == motions[i % len(motions)]
+
+    # Verify sanitize_custom_svg preserves up to 45k chars and caps huge SVGs cleanly
+    chunk = '<rect x="1" y="1" width="10" height="10" fill="#123456"/>'
+    big_ok = f'<svg viewBox="0 0 1080 1920">{chunk * 550}</svg>'
+    assert 25000 < len(big_ok) < 45000
+    assert len(sanitize_custom_svg(big_ok)) == len(big_ok)
+    huge = f'<svg viewBox="0 0 1080 1920">{chunk * 1000}</svg>'
+    assert len(huge) > 45000
+    assert len(sanitize_custom_svg(huge)) == 45000
+
+
+def test_director_prompt_enforces_literal_visual_detail() -> None:
+    director_src = (
+        Path(__file__).resolve().parent.parent / "src" / "insta_agent" / "story2d" / "director.py"
+    ).read_text(encoding="utf-8")
+    for token in (
+        "visual_elements",
+        "barber_shop",
+        "home_warm",
+        "kitchen",
+        "bedroom",
+        "cafe_shop",
+        "gym",
+        "street_market",
+        "hospital_clinic",
+        "train_station",
+        "560",
+        "420",
+        "max_output_tokens=24576",
+        "arms_crossed",
+        "facepalm",
+        "desk_sit",
+        "has_mustache",
+        "NEVER LAZY BLANK WALLS",
+    ):
+        assert token in director_src, f"Missing prompt/director rule token: {token}"
+
+
+def test_stage_template_renders_all_detailed_bgs_poses_and_motions_no_js_errors(tmp_path: Path) -> None:
+    from playwright.sync_api import sync_playwright
+
+    from insta_agent.story2d.renderer import _pick_browser_launch_kwargs, build_stage_html
+
+    bgs = [
+        "home_warm",
+        "barber_shop",
+        "bedroom",
+        "kitchen",
+        "cafe_shop",
+        "gym",
+        "street_market",
+        "hospital_clinic",
+        "train_station",
+        "office_navy",
+        "classroom",
+        "night_city",
+        "sunset_street",
+        "sky_blue",
+    ]
+    poses = [
+        "wave",
+        "both_hands_up",
+        "shrug",
+        "arms_crossed",
+        "point_right",
+        "point_left",
+        "facepalm",
+        "desk_sit",
+        "idle",
+    ]
+    motions = ["float", "bounce", "shake", "swing", "slide_right", "slide_left", "pulse", "static"]
+
+    timed_scenes = []
+    for idx, bg in enumerate(bgs):
+        timed_scenes.append(
+            {
+                "scene_index": idx + 1,
+                "start_sec": float(idx * 2),
+                "end_sec": float((idx + 1) * 2),
+                "headline_line1": f"SCENE {idx + 1}",
+                "headline_line2": bg.upper().replace("_", " "),
+                "highlight_words": [f"{idx + 1}"],
+                "background": bg,
+                "background_svg": "",
+                "audio_envelope": [0.5] * 30,
+                "transition_in": "cut",
+                "characters": [
+                    {
+                        "name": "Hero",
+                        "x_pct": 50,
+                        "y_pct": 75,
+                        "scale": 1.0,
+                        "hair_style": "spiky",
+                        "shirt_color": "#FF7A1A",
+                        "pants_color": "#475569",
+                        "skin_color": "#F5C6A5",
+                        "cap_color": "#EF4444",
+                        "has_glasses": idx % 2 == 0,
+                        "has_tie": idx % 3 == 0,
+                        "has_id_badge": False,
+                        "has_mustache": True,
+                        "expression": "happy",
+                        "pose": poses[idx % len(poses)],
+                        "fade_out_at_frac": 0.0,
+                        "speak": True,
+                    }
+                ],
+                "props": [
+                    {
+                        "kind": "custom_svg",
+                        "x_pct": 50,
+                        "y_pct": 44,
+                        "scale": 1.0,
+                        "delay_frac": 0.0,
+                        "motion": motions[idx % len(motions)],
+                        "svg_markup": '<svg viewBox="0 0 560 420"><rect x="180" y="130" width="200" height="160" rx="22" fill="#FFE047" stroke="#151515" stroke-width="6"/></svg>',
+                    }
+                ],
+            }
+        )
+
+    html_path = build_stage_html(
+        handle="@realsarcastic3151",
+        title="Detailed Stage Test",
+        fps=15,
+        total_duration_sec=float(len(bgs) * 2),
+        timed_scenes=timed_scenes,
+        out_html_path=tmp_path / "stage_all.html",
+    )
+
+    errors: list[str] = []
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(**_pick_browser_launch_kwargs())
+        page = browser.new_page(viewport={"width": 1080, "height": 1920})
+        page.on("pageerror", lambda err: errors.append(str(err)))
+        page.goto(html_path.resolve().as_uri(), wait_until="load")
+        for idx, bg in enumerate(bgs):
+            page.evaluate("t => window.renderAt(t)", idx * 2.0 + 1.0)
+            svg_len = page.evaluate("() => (document.getElementById('bg-layer').innerHTML || '').length")
+            assert svg_len > 500, f"Background {bg} rendered unexpectedly short SVG ({svg_len} chars)"
+            has_mustache_path = page.evaluate("() => document.getElementById('chars-layer').innerHTML.includes('M 74 126 Q 88 117')")
+            assert has_mustache_path, f"Mustache missing in scene {bg}"
+            bg_transform = page.evaluate("() => document.getElementById('bg-layer').style.transform")
+            assert "scale(" in bg_transform, f"Living camera zoom missing in scene {bg}"
+        browser.close()
+    assert errors == [], f"Playwright JS errors in stage_template.html: {errors}"

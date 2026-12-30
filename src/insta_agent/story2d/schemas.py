@@ -44,6 +44,7 @@ SfxName = Literal[
     "record_scratch",
     "clock_tick",
 ]
+PropMotion = Literal["float", "bounce", "shake", "swing", "slide_right", "slide_left", "pulse", "static"]
 BackgroundName = Literal[
     "beach",
     "dark_bulb",
@@ -56,6 +57,14 @@ BackgroundName = Literal[
     "classroom",
     "home_warm",
     "night_city",
+    "barber_shop",
+    "bedroom",
+    "kitchen",
+    "cafe_shop",
+    "gym",
+    "street_market",
+    "hospital_clinic",
+    "train_station",
     "custom_svg",
 ]
 BgmMood = Literal["comedy_quirky", "corporate_upbeat", "nostalgia_warm", "dramatic_reveal"]
@@ -75,7 +84,7 @@ def sanitize_custom_svg(raw_svg: str) -> str:
     cleaned = _SELF_CLOSING_BAD_RE.sub("", cleaned)
     cleaned = _EVENT_ATTR_RE.sub("", cleaned)
     cleaned = _JS_URI_RE.sub("", cleaned)
-    return cleaned.strip()[:24000]
+    return cleaned.strip()[:45000]
 
 
 class Story2DCharacter(BaseModel):
@@ -111,6 +120,7 @@ class Story2DProp(BaseModel):
     counter_start: int = 0
     counter_end: int = 0
     shake_screen: bool = False
+    motion: PropMotion = "float"
     tail_dir: Literal["left", "right", "bottom"] = "left"
     svg_markup: str = ""
 
@@ -145,6 +155,10 @@ class Story2DScene(BaseModel):
     dialogue: list[Story2DDialogueTurn] = Field(
         default_factory=list,
         description="Optional 1-2 speaker dialogue turns for this scene; overrides narration_text when non-empty",
+    )
+    visual_elements: list[str] = Field(
+        default_factory=list,
+        description="Explicit checklist of the exact physical setting + EVERY object/prop mentioned in this scene's narration that MUST be visibly drawn on screen",
     )
     background: BackgroundName = "pastel_cream"
     background_svg: str = Field(
