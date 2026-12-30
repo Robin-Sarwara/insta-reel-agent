@@ -433,3 +433,96 @@ def test_stage_template_renders_all_detailed_bgs_poses_and_motions_no_js_errors(
             assert "scale(" in bg_transform, f"Living camera zoom missing in scene {bg}"
         browser.close()
     assert errors == [], f"Playwright JS errors in stage_template.html: {errors}"
+
+
+def test_qc_layout_fixes_alarm_phone_clamp_orbit_and_prompt(tmp_path: Path) -> None:
+    from playwright.sync_api import sync_playwright
+
+    from insta_agent.story2d.renderer import _pick_browser_launch_kwargs, build_stage_html
+
+    director_src = (
+        Path(__file__).resolve().parent.parent / "src" / "insta_agent" / "story2d" / "director.py"
+    ).read_text(encoding="utf-8")
+    for token in (
+        "WIDE CENTERPIECE PROPS",
+        "x_pct: 50",
+        "font-size <= 24",
+        "NEVER repeat the same `background` preset twice",
+    ):
+        assert token in director_src, f"Missing prompt polish token: {token}"
+
+    timed_scenes = [
+        {
+            "scene_index": 1,
+            "start_sec": 0.0,
+            "end_sec": 3.0,
+            "headline_line1": "ALARM TEST",
+            "background": "bedroom",
+            "audio_envelope": [0.4] * 30,
+            "characters": [],
+            "props": [
+                {"kind": "alarm_clock", "x_pct": 50, "y_pct": 42, "scale": 1.0, "delay_frac": 0.0, "title": "05:30 AM", "subtitle": "SNOOZE X 10"},
+            ],
+        },
+        {
+            "scene_index": 2,
+            "start_sec": 3.0,
+            "end_sec": 6.0,
+            "headline_line1": "PHONE CLAMP",
+            "background": "office_navy",
+            "audio_envelope": [0.4] * 30,
+            "characters": [],
+            "props": [
+                {"kind": "whatsapp_phone", "x_pct": 88, "y_pct": 44, "scale": 1.0, "delay_frac": 0.0, "title": "Bhai", "items": ["Hi"]},
+            ],
+        },
+        {
+            "scene_index": 3,
+            "start_sec": 6.0,
+            "end_sec": 9.0,
+            "headline_line1": "ORBIT HALO",
+            "background": "night_city",
+            "audio_envelope": [0.4] * 30,
+            "characters": [],
+            "props": [
+                {"kind": "orbit_cycle", "x_pct": 50, "y_pct": 44, "scale": 1.0, "delay_frac": 0.0, "items": ["A|1|#EF4444", "B|2|#10B981", "C|3|#F59E0B"]},
+            ],
+        },
+    ]
+    html_path = build_stage_html(
+        handle="@realsarcastic3151",
+        title="QC Polish Test",
+        fps=15,
+        total_duration_sec=9.0,
+        timed_scenes=timed_scenes,
+        out_html_path=tmp_path / "qc_polish.html",
+    )
+
+    errors: list[str] = []
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(**_pick_browser_launch_kwargs())
+        page = browser.new_page(viewport={"width": 1080, "height": 1920})
+        page.on("pageerror", lambda err: errors.append(str(err)))
+        page.goto(html_path.resolve().as_uri(), wait_until="load")
+
+        # 1. Alarm clock deduplicates AM and prevents wrapping
+        page.evaluate("t => window.renderAt(t)", 1.0)
+        alarm_html = page.evaluate("() => document.getElementById('props-layer').innerHTML")
+        assert ">05:30<" in alarm_html
+        assert ">AM<" in alarm_html
+        assert "05:30 AM" not in alarm_html
+        assert "white-space:nowrap" in alarm_html
+
+        # 2. WhatsApp phone clamped inside 1080px frame (left <= 711px at scale 1.0)
+        page.evaluate("t => window.renderAt(t)", 4.0)
+        phone_left = page.evaluate("() => parseFloat(document.querySelector('.prop-wrap').style.left)")
+        assert phone_left <= 715.0, f"whatsapp_phone not clamped safely: left={phone_left}"
+
+        # 3. Orbit cycle renders translucent dark backing ellipse
+        page.evaluate("t => window.renderAt(t)", 7.0)
+        orbit_html = page.evaluate("() => document.getElementById('props-layer').innerHTML")
+        assert "rgba(15,23,42,0.52)" in orbit_html
+        assert "#93C5FD" in orbit_html
+
+        browser.close()
+    assert errors == [], f"Playwright JS errors in qc_polish test: {errors}"

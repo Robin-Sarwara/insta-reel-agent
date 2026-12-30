@@ -1106,14 +1106,53 @@ function getPropMotionTransform(motion, tLocal, elapsed) {
   return `translateY(${fy.toFixed(1)}px) rotate(${rot.toFixed(2)}deg)`;
 }
 
-function renderPropHTML(pr, tLocal, dur) {
+function clampPropCenter(kind, rawCx, effScale) {
+  const s = Math.max(0.2, effScale || 1.0);
+  let leftHalf = 220 * s;
+  let rightHalf = 220 * s;
+  if (kind === "whatsapp_phone") {
+    leftHalf = 285 * s;
+    rightHalf = 345 * s;
+  } else if (kind === "ticket_card" || kind === "laptop_counter" || kind === "street_stall" || kind === "orbit_cycle") {
+    leftHalf = 335 * s;
+    rightHalf = 335 * s;
+  } else if (kind === "comparison_cards" || kind === "excuse_cards") {
+    leftHalf = 440 * s;
+    rightHalf = 440 * s;
+  } else if (kind === "thought_bubbles") {
+    leftHalf = 370 * s;
+    rightHalf = 370 * s;
+  } else if (kind === "custom_svg") {
+    leftHalf = 280 * s;
+    rightHalf = 280 * s;
+  } else if (kind === "speech_bubble") {
+    leftHalf = 235 * s;
+    rightHalf = 235 * s;
+  } else if (kind === "alarm_clock") {
+    leftHalf = 180 * s;
+    rightHalf = 180 * s;
+  } else if (kind === "starburst") {
+    leftHalf = 135 * s;
+    rightHalf = 135 * s;
+  }
+  const minX = leftHalf + 24;
+  const maxX = 1080 - rightHalf - 24;
+  if (minX > maxX) return 540;
+  return Math.max(minX, Math.min(maxX, rawCx));
+}
+
+function renderPropHTML(pr, tLocal, dur, propsCount = 1) {
   const dStart = (pr.delay_frac || 0) * dur;
   const elapsed = tLocal - dStart;
   if (elapsed < 0) return "";
   const pop = easeOutBack(clamp01(elapsed / 0.32));
-  const cx = (pr.x_pct / 100) * 1080;
+  let baseScale = pr.scale || 1.0;
+  if (pr.kind === "whatsapp_phone" && propsCount > 1 && Math.abs((pr.x_pct || 50) - 50) >= 8) {
+    baseScale *= 0.78;
+  }
+  const cx = clampPropCenter(pr.kind, (pr.x_pct / 100) * 1080, baseScale);
   const cy = (pr.y_pct / 100) * 1920;
-  const sc = (pr.scale || 1.0) * Math.max(0.01, pop);
+  const sc = baseScale * Math.max(0.01, pop);
 
   let inner = "";
   if (pr.kind === "starburst") {
@@ -1224,7 +1263,8 @@ function renderPropHTML(pr, tLocal, dur) {
     }).join("");
     inner = `<div style="position:relative;width:620px;height:480px;">
       <svg viewBox="0 0 620 480" width="620" height="480" style="position:absolute;inset:0;">
-        <ellipse cx="310" cy="240" rx="265" ry="205" fill="none" stroke="#1E3A8A" stroke-width="7" stroke-dasharray="18 14"/>
+        <ellipse cx="310" cy="240" rx="295" ry="230" fill="rgba(15,23,42,0.52)"/>
+        <ellipse cx="310" cy="240" rx="265" ry="205" fill="none" stroke="#93C5FD" stroke-width="7" stroke-dasharray="18 14"/>
       </svg>${boxes}
     </div>`;
   } else if (pr.kind === "thought_bubbles") {
@@ -1238,15 +1278,22 @@ function renderPropHTML(pr, tLocal, dur) {
     inner = `<div style="position:relative;width:720px;height:380px;">${clouds}</div>`;
   } else if (pr.kind === "alarm_clock") {
     const jitter = Math.sin(tLocal * 38) * 9;
-    inner = `<div style="position:relative;width:290px;height:320px;transform:rotate(${jitter}deg);">
-      <div style="font-size:48px;color:#FFE047;-webkit-text-stroke:3px #111;text-align:center;font-weight:900;margin-bottom:8px;">${esc(pr.subtitle || "UTH!!")}</div>
+    const rawClock = String(pr.title || "6:30").trim();
+    const cm = rawClock.match(/^(.*?)\s*(AM|PM)$/i);
+    const clockTime = cm ? cm[1].trim() : rawClock;
+    const clockMeridiem = cm ? cm[2].toUpperCase() : "AM";
+    const clockFont = clockTime.length > 5 ? 24 : 32;
+    const subTxt = String(pr.subtitle || "UTH!!");
+    const subFont = subTxt.length > 9 ? 32 : subTxt.length > 6 ? 38 : 46;
+    inner = `<div style="position:relative;width:360px;height:330px;transform:rotate(${jitter}deg);text-align:center;">
+      <div style="font-size:${subFont}px;color:#FFE047;-webkit-text-stroke:3px #111;font-weight:900;margin-bottom:8px;white-space:nowrap;">${esc(subTxt)}</div>
       <svg viewBox="0 0 260 240" width="260" height="240" style="display:block;margin:0 auto;">
         <circle cx="52" cy="48" r="34" fill="#EF4444" stroke="#151515" stroke-width="8"/>
         <circle cx="208" cy="48" r="34" fill="#EF4444" stroke="#151515" stroke-width="8"/>
         <circle cx="130" cy="132" r="92" fill="#EF4444" stroke="#151515" stroke-width="9"/>
         <circle cx="130" cy="132" r="70" fill="#FFFFFF" stroke="#151515" stroke-width="6"/>
-        <text x="130" y="128" text-anchor="middle" font-size="30" font-weight="900" fill="#DC2626">${esc(pr.title || "6:30")}</text>
-        <text x="130" y="158" text-anchor="middle" font-size="22" font-weight="900" fill="#DC2626">AM</text>
+        <text x="130" y="128" text-anchor="middle" font-size="${clockFont}" font-weight="900" fill="#DC2626">${esc(clockTime)}</text>
+        <text x="130" y="162" text-anchor="middle" font-size="22" font-weight="900" fill="#DC2626">${esc(clockMeridiem)}</text>
       </svg>
     </div>`;
   } else if (pr.kind === "street_stall") {
@@ -1319,7 +1366,8 @@ window.renderAt = function(tSec) {
 
   // Props + optional screen shake on impact starbursts
   let shakeX = 0, shakeY = 0;
-  const propsHTML = (sc.props || []).map(pr => {
+  const propsArr = sc.props || [];
+  const propsHTML = propsArr.map(pr => {
     if (pr.shake_screen) {
       const dt = tLocal - (pr.delay_frac || 0) * dur;
       if (dt >= 0 && dt < 0.48) {
@@ -1328,7 +1376,7 @@ window.renderAt = function(tSec) {
         shakeY += Math.cos(dt * 112) * amp * 0.7;
       }
     }
-    return renderPropHTML(pr, tLocal, dur);
+    return renderPropHTML(pr, tLocal, dur, propsArr.length);
   }).join("");
   propsLayer.innerHTML = propsHTML;
 
