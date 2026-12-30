@@ -7,12 +7,8 @@ name: Autonomous Instagram Reels (24x7)
 #   - 15:07 UTC -> 20:37 IST (slot_night     -> 2D Emotional/Moral #2)
 # Zero overlap with `machines_reels.yml` (09:47/21:47 IST) or `stories_reels.yml` (07:17/15:17/23:17 IST).
 # On-demand Telegram `reel` command still triggers interactive questions via workflow_dispatch.
+# (Native GitHub `schedule:` removed so ONLY Cloudflare Worker fires — exact minute, zero night-time duplicates!)
 on:
-  schedule:
-    - cron: '47 2 * * *'
-    - cron: '17 7 * * *'
-    - cron: '37 11 * * *'
-    - cron: '17 15 * * *'
   workflow_dispatch:
     inputs:
       action:
@@ -123,16 +119,6 @@ jobs:
         run: |
           ACCOUNT="${{ inputs.account || 'hi' }}"
           ACTION="${{ inputs.action || '' }}"
-          if [ "${{ github.event_name }}" = "schedule" ]; then
-            ACCOUNT="hi"
-            case "${{ github.event.schedule }}" in
-              '47 2 * * *')  ACTION="slot_morning" ;;
-              '17 7 * * *')  ACTION="slot_afternoon" ;;
-              '37 11 * * *') ACTION="slot_evening" ;;
-              '17 15 * * *') ACTION="slot_night" ;;
-              *)             ACTION="slot_morning" ;;
-            esac
-          fi
           if [ -z "$ACTION" ]; then
             ACTION="slot_morning"
           fi
