@@ -1,11 +1,12 @@
 /**
  * Free Cloudflare Worker Cron Trigger + Interactive Telegram Command Hub for Autonomous Reels & YouTube.
  * Uses 2 Cloudflare cron triggers (`7,17,37,47 * * * *` and `41 17 * * SUN`) to dispatch exact IST times:
- *   RealSarcastic (`auto_reels.yml`, 4x daily: 2 Funny/Sarcastic 2D + 2 Emotional/Moral 2D + Sun Insights):
- *     - 02:47 UTC -> 08:17 IST (slot_morning   -> 2D Funny/Sarcastic #1)
- *     - 07:07 UTC -> 12:37 IST (slot_afternoon -> 2D Emotional/Moral #1)
- *     - 11:37 UTC -> 17:07 IST (slot_evening   -> 2D Funny/Sarcastic #2)
- *     - 15:07 UTC -> 20:37 IST (slot_night     -> 2D Emotional/Moral #2)
+ *   RealSarcastic (`auto_reels.yml`, 5x daily: 3 Funny/Sarcastic 2D + 2 Emotional/Moral 2D + Sun Insights):
+ *     - 02:47 UTC -> 08:17 IST (slot_morning    -> 2D Funny/Sarcastic #1)
+ *     - 07:07 UTC -> 12:37 IST (slot_afternoon  -> 2D Emotional/Moral #1)
+ *     - 11:37 UTC -> 17:07 IST (slot_evening    -> 2D Funny/Sarcastic #2)
+ *     - 15:07 UTC -> 20:37 IST (slot_night      -> 2D Emotional/Moral #2)
+ *     - 17:07 UTC -> 22:37 IST (slot_late_night -> 2D Funny/Sarcastic #3)
  *     - 17:41 UTC SUN -> Sun 23:11 IST (insights)
  *   Apex Editss (`machines_reels.yml`, 4x daily: 2 Cars + 2 Bikes):
  *     - 04:17 UTC -> 09:47 IST (Cars #1)
@@ -77,11 +78,12 @@ function isAlternatingDay(utcDateStr, startDateStr) {
 }
 
 const UTC_SCHEDULE_TABLE = [
-  // RealSarcastic — 4 Reels/day (2 Funny/Sarcastic 2D + 2 Emotional/Moral 2D, no Quote Reels) + Sun Insights
+  // RealSarcastic — 5 Reels/day (3 Funny/Sarcastic 2D + 2 Emotional/Moral 2D, no Quote Reels) + Sun Insights
   { hour: 2, minute: 47, day: null, workflow: "auto_reels.yml", label: "08:17 IST RealSarcastic 2D Funny/Sarcastic #1", inputs: { action: "slot_morning", account: "hi" } },
   { hour: 7, minute: 7, day: null, workflow: "auto_reels.yml", label: "12:37 IST RealSarcastic 2D Emotional/Moral #1", inputs: { action: "slot_afternoon", account: "hi" } },
   { hour: 11, minute: 37, day: null, workflow: "auto_reels.yml", label: "17:07 IST RealSarcastic 2D Funny/Sarcastic #2", inputs: { action: "slot_evening", account: "hi" } },
   { hour: 15, minute: 7, day: null, workflow: "auto_reels.yml", label: "20:37 IST RealSarcastic 2D Emotional/Moral #2", inputs: { action: "slot_night", account: "hi" } },
+  { hour: 17, minute: 7, day: null, workflow: "auto_reels.yml", label: "22:37 IST RealSarcastic 2D Funny/Sarcastic #3", inputs: { action: "slot_late_night", account: "hi" } },
   { hour: 17, minute: 41, day: 0, workflow: "auto_reels.yml", label: "Sun 23:11 IST RealSarcastic insights", inputs: { action: "insights", account: "hi" } },
   // Apex Editss — 4 Reels/day (2 Cars + 2 Bikes alternating)
   { hour: 4, minute: 17, day: null, workflow: "machines_reels.yml", label: "09:47 IST Apex Editss Cars #1", inputs: { category: "Cars" } },
@@ -208,6 +210,7 @@ function buildTimingsView(accountKey = "all", nowDate = new Date()) {
         `• Slot 2 (💔 2D Emotional/Moral #1): ${formatUtcToIst12h(7, 7)}\n` +
         `• Slot 3 (😏 2D Funny/Sarcastic #2): ${formatUtcToIst12h(11, 37)}\n` +
         `• Slot 4 (💔 2D Emotional/Moral #2): ${formatUtcToIst12h(15, 7)}\n` +
+        `• Slot 5 (😏 2D Funny/Sarcastic #3): ${formatUtcToIst12h(17, 7)}\n` +
         `• Weekly Insights: Sun ${formatUtcToIst12h(17, 41)}\n\n` +
         `⏭️ Next Post: ${nextStr}`,
       reply_markup: {
@@ -291,7 +294,7 @@ function buildTimingsView(accountKey = "all", nowDate = new Date()) {
       "⏰ All Accounts Schedule Overview (IST)\n" +
       "━━━━━━━━━━━━━━━━━━━━\n" +
       `🚀 NEXT OVERALL:\n   ${overallNext}\n\n` +
-      `😏 RealSarcastic (4/day): 8:17 AM · 12:37 PM · 5:07 PM · 8:37 PM\n` +
+      `😏 RealSarcastic (5/day): 8:17 AM · 12:37 PM · 5:07 PM · 8:37 PM · 10:37 PM\n` +
       `   Next: ${rsNext.split("\n")[0]}\n\n` +
       `🏎️ Apex Editss (4/day): 9:47 AM · 1:47 PM · 6:17 PM · 9:47 PM\n` +
       `   Next: ${apNext.split("\n")[0]}\n\n` +
@@ -338,7 +341,7 @@ function buildMenuView(viewKey, nowDate = new Date()) {
     return {
       text:
         "😏 RealSarcastic — Choose Action\n\n" +
-        "Pick a daily 2D Animated Drive slot to publish (2 Funny/Sarcastic + 2 Emotional/Moral), generate a new 2D Story Reel, or upload your own video file:",
+        "Pick a daily 2D Animated Drive slot to publish (3 Funny/Sarcastic + 2 Emotional/Moral), generate a new 2D Story Reel, or upload your own video file:",
       reply_markup: {
         inline_keyboard: [
           [
@@ -349,6 +352,7 @@ function buildMenuView(viewKey, nowDate = new Date()) {
             { text: "😏 2D Funny/Sarcastic #2", callback_data: "run:auto_reels:slot_evening:hi" },
             { text: "💔 2D Emotional/Moral #2", callback_data: "run:auto_reels:slot_night:hi" },
           ],
+          [{ text: "🌙 2D Funny/Sarcastic #3 (10:37 PM)", callback_data: "run:auto_reels:slot_late_night:hi" }],
           [{ text: "🎨 Create 2D Animated Story Reel", callback_data: "menu:story2d" }],
           [{ text: "⬆️ Upload My Own Video File", callback_data: "trigger:on_demand_upload:hi" }],
           [
@@ -1253,6 +1257,7 @@ export default {
             slot_afternoon: "RealSarcastic 2D Emotional/Moral #1",
             slot_evening: "RealSarcastic 2D Funny/Sarcastic #2",
             slot_night: "RealSarcastic 2D Emotional/Moral #2",
+            slot_late_night: "RealSarcastic 2D Funny/Sarcastic #3",
             insights: "RealSarcastic Weekly Insights",
           };
           const label = labelMap[action] || `RealSarcastic (${action})`;
