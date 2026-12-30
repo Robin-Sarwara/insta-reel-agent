@@ -864,6 +864,26 @@ def run_realsarcastic_2d_drive_publish(
         folder_name_override=folder_name_override,
         force=force,
     )
+    if (not bucket_exists or item is None) and (folder_name_override or "").strip():
+        alt_bucket = "emotional" if eff_bucket == "sarcastic" else "sarcastic"
+        logger.info(
+            "Pinned 2D folder '%s' not found in %s; checking %s bucket.",
+            folder_name_override,
+            eff_bucket,
+            alt_bucket,
+        )
+        alt_exists, alt_item = choose_next_2d_animation_reel(
+            settings,
+            db,
+            bucket=alt_bucket,  # type: ignore[arg-type]
+            folder_name_override=folder_name_override,
+            force=force,
+        )
+        if alt_exists and alt_item is not None:
+            bucket_exists, item = alt_exists, alt_item
+            eff_bucket = alt_bucket
+            bucket_label = "💔 Emotional / Moral" if eff_bucket == "emotional" else "😏 Sarcastic / Funny"
+            pillar = "emotional" if eff_bucket == "emotional" else "sarcasm"
     if not bucket_exists or item is None:
         reason = "folder not found" if not bucket_exists else "all uploaded"
         logger.info("No pending 2D %s animated Reel in Drive (%s).", eff_bucket, reason)

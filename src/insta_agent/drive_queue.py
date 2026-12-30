@@ -1904,6 +1904,7 @@ def choose_next_2d_animation_reel(
         edited_ids = set(db.get_edited_drive_folder_ids())  # type: ignore[attr-defined]
 
     override_low = (folder_name_override or "").strip().lower()
+    override_compact = re.sub(r"[\s_\-]+", "", override_low)
     subfolders = sorted(
         [
             f
@@ -1913,8 +1914,15 @@ def choose_next_2d_animation_reel(
         key=lambda x: _natural_sort_key(x.name),
     )
     for sf in subfolders:
-        if override_low and sf.name.strip().lower() != override_low and override_low not in sf.name.strip().lower():
-            continue
+        if override_low:
+            sf_low = sf.name.strip().lower()
+            sf_compact = re.sub(r"[\s_\-]+", "", sf_low)
+            if (
+                sf_low != override_low
+                and override_low not in sf_low
+                and (not override_compact or override_compact not in sf_compact)
+            ):
+                continue
         if not force and sf.id in edited_ids:
             continue
         files = [c for c in list_drive_children(settings, sf.id) if not c.is_folder]

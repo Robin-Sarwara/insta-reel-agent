@@ -81,7 +81,7 @@ const UTC_SCHEDULE_TABLE = [
   // RealSarcastic — 5 Reels/day (3 Funny/Sarcastic 2D + 2 Emotional/Moral 2D, no Quote Reels) + Sun Insights
   { hour: 2, minute: 47, day: null, workflow: "auto_reels.yml", label: "08:17 IST RealSarcastic 2D Funny/Sarcastic #1", inputs: { action: "slot_morning", account: "hi" } },
   { hour: 7, minute: 7, day: null, workflow: "auto_reels.yml", label: "12:37 IST RealSarcastic 2D Emotional/Moral #1", inputs: { action: "slot_afternoon", account: "hi" } },
-  { hour: 11, minute: 37, day: null, workflow: "auto_reels.yml", label: "17:07 IST RealSarcastic 2D Funny/Sarcastic #2", inputs: { action: "slot_evening", account: "hi" } },
+  { hour: 11, minute: 37, day: null, workflow: "auto_reels.yml", label: "17:07 IST RealSarcastic 2D Funny/Sarcastic #2", inputs: { action: "slot_evening", account: "hi" }, dateInputOverrides: { "2026-12-30": { folder: "New_Year_Ke_6_Types" } } },
   { hour: 15, minute: 7, day: null, workflow: "auto_reels.yml", label: "20:37 IST RealSarcastic 2D Emotional/Moral #2", inputs: { action: "slot_night", account: "hi" } },
   { hour: 17, minute: 7, day: null, workflow: "auto_reels.yml", label: "22:37 IST RealSarcastic 2D Funny/Sarcastic #3", inputs: { action: "slot_late_night", account: "hi" } },
   { hour: 17, minute: 41, day: 0, workflow: "auto_reels.yml", label: "Sun 23:11 IST RealSarcastic insights", inputs: { action: "insights", account: "hi" } },
@@ -202,6 +202,14 @@ function buildTimingsView(accountKey = "all", nowDate = new Date()) {
   if (accountKey === "realsarcastic") {
     const entries = UTC_SCHEDULE_TABLE.filter((s) => s.workflow === "auto_reels.yml");
     const nextStr = computeNextSlotSummary(entries, nowDate);
+    const pinnedLines = entries
+      .map((s) => {
+        const ov = s.dateInputOverrides && s.dateInputOverrides[utcToday];
+        if (!ov || !ov.folder) return "";
+        return `📌 Today ${formatUtcToIst12h(s.hour, s.minute)} pinned: ${ov.folder}`;
+      })
+      .filter(Boolean);
+    const pinnedNote = pinnedLines.length ? `\n${pinnedLines.join("\n")}\n` : "";
     return {
       text:
         "⏰ RealSarcastic Timings (IST)\n" +
@@ -211,8 +219,9 @@ function buildTimingsView(accountKey = "all", nowDate = new Date()) {
         `• Slot 3 (😏 2D Funny/Sarcastic #2): ${formatUtcToIst12h(11, 37)}\n` +
         `• Slot 4 (💔 2D Emotional/Moral #2): ${formatUtcToIst12h(15, 7)}\n` +
         `• Slot 5 (😏 2D Funny/Sarcastic #3): ${formatUtcToIst12h(17, 7)}\n` +
-        `• Weekly Insights: Sun ${formatUtcToIst12h(17, 41)}\n\n` +
-        `⏭️ Next Post: ${nextStr}`,
+        `• Weekly Insights: Sun ${formatUtcToIst12h(17, 41)}\n` +
+        pinnedNote +
+        `\n⏭️ Next Post: ${nextStr}`,
       reply_markup: {
         inline_keyboard: [
           [{ text: "📤 Upload RealSarcastic Reel Now", callback_data: "acct:upload:realsarcastic" }],
@@ -1125,6 +1134,7 @@ export default {
           label: s.label,
           workflow: s.workflow,
           inputs: s.inputs,
+          ...(s.dateInputOverrides ? { dateInputOverrides: s.dateInputOverrides } : {}),
         })),
         telegram_webhook: Boolean(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID),
       });
@@ -1647,9 +1657,10 @@ export default {
     }
     const defaultAccount = env.DEFAULT_ACCOUNT || "hi";
     for (const job of matches) {
+      const dateExtra = (job.dateInputOverrides && job.dateInputOverrides[utcDate]) || {};
       const inputs = job.workflow === "auto_reels.yml"
-        ? { ...job.inputs, account: job.inputs.account || defaultAccount }
-        : { ...job.inputs };
+        ? { ...job.inputs, ...dateExtra, account: dateExtra.account || job.inputs.account || defaultAccount }
+        : { ...job.inputs, ...dateExtra };
       const repo = await dispatchNamedWorkflow(env, job.workflow, inputs);
       console.log(`Dispatched ${repo} ${job.workflow} (${job.label}) inputs=${JSON.stringify(inputs)}`);
     }
