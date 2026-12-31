@@ -8,11 +8,12 @@
  *     - 15:07 UTC -> 20:37 IST (slot_night      -> 2D Emotional/Moral #2)
  *     - 17:07 UTC -> 22:37 IST (slot_late_night -> 2D Funny/Sarcastic #3)
  *     - 17:41 UTC SUN -> Sun 23:11 IST (insights)
- *   Apex Editss (`machines_reels.yml`, 4x daily: 2 Cars + 2 Bikes):
- *     - 04:17 UTC -> 09:47 IST (Cars #1)
- *     - 08:17 UTC -> 13:47 IST (Bikes #1)
- *     - 12:47 UTC -> 18:17 IST (Cars #2)
- *     - 16:17 UTC -> 21:47 IST (Bikes #2)
+ *   Education Reels (`education_reels.yml`, 5x daily round-robin across all categories; replaced Cars/Bikes):
+ *     - 04:17 UTC -> 09:47 IST (Education Reel #1)
+ *     - 08:17 UTC -> 13:47 IST (Education Reel #2)
+ *     - 10:47 UTC -> 16:17 IST (Education Reel #3)
+ *     - 14:17 UTC -> 19:47 IST (Education Reel #4)
+ *     - 16:37 UTC -> 22:07 IST (Education Reel #5)
  *   Untold Real YouTube (`youtube_upload.yml`, 4x daily within free 10k API quota):
  *     - 05:37 UTC -> 11:07 IST (Short #1 — Real Stories)
  *     - 09:07 UTC -> 14:37 IST (Biopic #1 — 1080p Long-Form)
@@ -27,7 +28,7 @@ const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 const WORKFLOW_CATALOG = [
   { file: "auto_reels.yml", label: "😏 RealSarcastic", key: "realsarcastic" },
-  { file: "machines_reels.yml", label: "🏎️ Apex Editss", key: "apex" },
+  { file: "education_reels.yml", label: "📚 Education Reels", key: "education" },
   { file: "youtube_upload.yml", label: "📺 Untold Real YT", key: "youtube" },
   { file: "stories_reels.yml", label: "👻 Katha Noir", key: "katha" },
   { file: "story2d_reel.yml", label: "🎨 2D Story Reel", key: "story2d" },
@@ -85,11 +86,12 @@ const UTC_SCHEDULE_TABLE = [
   { hour: 15, minute: 7, day: null, workflow: "auto_reels.yml", label: "20:37 IST RealSarcastic 2D Emotional/Moral #2", inputs: { action: "slot_night", account: "hi" } },
   { hour: 17, minute: 7, day: null, workflow: "auto_reels.yml", label: "22:37 IST RealSarcastic 2D Funny/Sarcastic #3", inputs: { action: "slot_late_night", account: "hi" } },
   { hour: 17, minute: 41, day: 0, workflow: "auto_reels.yml", label: "Sun 23:11 IST RealSarcastic insights", inputs: { action: "insights", account: "hi" } },
-  // Apex Editss — 4 Reels/day (2 Cars + 2 Bikes alternating)
-  { hour: 4, minute: 17, day: null, workflow: "machines_reels.yml", label: "09:47 IST Apex Editss Cars #1", inputs: { category: "Cars" } },
-  { hour: 8, minute: 17, day: null, workflow: "machines_reels.yml", label: "13:47 IST Apex Editss Bikes #1", inputs: { category: "Bikes" } },
-  { hour: 12, minute: 47, day: null, workflow: "machines_reels.yml", label: "18:17 IST Apex Editss Cars #2", inputs: { category: "Cars" } },
-  { hour: 16, minute: 17, day: null, workflow: "machines_reels.yml", label: "21:47 IST Apex Editss Bikes #2", inputs: { category: "Bikes" } },
+  // Education Reels — 5 Reels/day (strict round-robin across all categories; Cars/Bikes stopped)
+  { hour: 4, minute: 17, day: null, workflow: "education_reels.yml", label: "09:47 IST Education Reel #1", inputs: {} },
+  { hour: 8, minute: 17, day: null, workflow: "education_reels.yml", label: "13:47 IST Education Reel #2", inputs: {} },
+  { hour: 10, minute: 47, day: null, workflow: "education_reels.yml", label: "16:17 IST Education Reel #3", inputs: {} },
+  { hour: 14, minute: 17, day: null, workflow: "education_reels.yml", label: "19:47 IST Education Reel #4", inputs: {} },
+  { hour: 16, minute: 37, day: null, workflow: "education_reels.yml", label: "22:07 IST Education Reel #5", inputs: {} },
   // Untold Real (YouTube) — 4 Videos/day (Documentary replaces Short #2 every 2nd day starting 2026-12-29)
   { hour: 5, minute: 37, day: null, workflow: "youtube_upload.yml", label: "11:07 IST Untold Real Short #1", inputs: { mode: "short" } },
   { hour: 9, minute: 7, day: null, skipDate: "2026-12-28", workflow: "youtube_upload.yml", label: "14:37 IST Untold Real Biopic #1", inputs: { mode: "biopic" } },
@@ -231,21 +233,23 @@ function buildTimingsView(accountKey = "all", nowDate = new Date()) {
     };
   }
 
-  if (accountKey === "apex") {
-    const entries = UTC_SCHEDULE_TABLE.filter((s) => s.workflow === "machines_reels.yml");
+  if (accountKey === "education" || accountKey === "apex") {
+    const entries = UTC_SCHEDULE_TABLE.filter((s) => s.workflow === "education_reels.yml");
     const nextStr = computeNextSlotSummary(entries, nowDate);
     return {
       text:
-        "⏰ Apex Editss Timings (IST)\n" +
+        "⏰ Education Reels Timings (IST)\n" +
         "━━━━━━━━━━━━━━━━━━━━\n" +
-        `• 🚗 Cars #1: ${formatUtcToIst12h(4, 17)}\n` +
-        `• 🏍️ Bikes #1: ${formatUtcToIst12h(8, 17)}\n` +
-        `• 🚗 Cars #2: ${formatUtcToIst12h(12, 47)}\n` +
-        `• 🏍️ Bikes #2: ${formatUtcToIst12h(16, 17)}\n\n` +
+        `• Slot 1: ${formatUtcToIst12h(4, 17)} (next category)\n` +
+        `• Slot 2: ${formatUtcToIst12h(8, 17)} (next category)\n` +
+        `• Slot 3: ${formatUtcToIst12h(10, 47)} (next category)\n` +
+        `• Slot 4: ${formatUtcToIst12h(14, 17)} (next category)\n` +
+        `• Slot 5: ${formatUtcToIst12h(16, 37)} (next category)\n\n` +
+        `🔁 Rotates through ALL categories before repeating.\n` +
         `⏭️ Next Post: ${nextStr}`,
       reply_markup: {
         inline_keyboard: [
-          [{ text: "📤 Publish Apex Reel Now", callback_data: "acct:upload:apex" }],
+          [{ text: "📚 Publish Next Education Reel Now", callback_data: "acct:upload:education" }],
           navRow,
         ],
       },
@@ -295,7 +299,7 @@ function buildTimingsView(accountKey = "all", nowDate = new Date()) {
 
   // Overview across all channels
   const rsNext = computeNextSlotSummary(UTC_SCHEDULE_TABLE.filter((s) => s.workflow === "auto_reels.yml"), nowDate);
-  const apNext = computeNextSlotSummary(UTC_SCHEDULE_TABLE.filter((s) => s.workflow === "machines_reels.yml"), nowDate);
+  const eduNext = computeNextSlotSummary(UTC_SCHEDULE_TABLE.filter((s) => s.workflow === "education_reels.yml"), nowDate);
   const ytNext = computeNextSlotSummary(UTC_SCHEDULE_TABLE.filter((s) => s.workflow === "youtube_upload.yml"), nowDate);
   const overallNext = computeNextSlotSummary(UTC_SCHEDULE_TABLE, nowDate);
   return {
@@ -305,8 +309,8 @@ function buildTimingsView(accountKey = "all", nowDate = new Date()) {
       `🚀 NEXT OVERALL:\n   ${overallNext}\n\n` +
       `😏 RealSarcastic (5/day): 8:17 AM · 12:37 PM · 5:07 PM · 8:37 PM · 10:37 PM\n` +
       `   Next: ${rsNext.split("\n")[0]}\n\n` +
-      `🏎️ Apex Editss (4/day): 9:47 AM · 1:47 PM · 6:17 PM · 9:47 PM\n` +
-      `   Next: ${apNext.split("\n")[0]}\n\n` +
+      `📚 Education Reels (5/day): 9:47 AM · 1:47 PM · 4:17 PM · 7:47 PM · 10:07 PM\n` +
+      `   Next: ${eduNext.split("\n")[0]}\n\n` +
       `📺 Untold Real YT (4/day): 11:07 AM · 2:37 PM · 6:47 PM · 9:17 PM\n` +
       `   Today 6:47 PM: ${isDocToday ? "🏔️ Documentary" : "⚡ Short #2"}\n` +
       `   Next: ${ytNext.split("\n")[0]}\n\n` +
@@ -315,7 +319,7 @@ function buildTimingsView(accountKey = "all", nowDate = new Date()) {
       inline_keyboard: [
         [
           { text: "😏 RealSarcastic", callback_data: "time:realsarcastic" },
-          { text: "🏎️ Apex Editss", callback_data: "time:apex" },
+          { text: "📚 Education Reels", callback_data: "time:education" },
         ],
         [
           { text: "📺 Untold Real YT", callback_data: "time:youtube" },
@@ -336,7 +340,7 @@ function buildMenuView(viewKey, nowDate = new Date()) {
       reply_markup: {
         inline_keyboard: [
           [{ text: "😏 RealSarcastic (2D Sarcastic & Emotional)", callback_data: "acct:upload:realsarcastic" }],
-          [{ text: "🏎️ Apex Editss (Cars & Bikes)", callback_data: "acct:upload:apex" }],
+          [{ text: "📚 Education Reels (Round-Robin)", callback_data: "acct:upload:education" }],
           [{ text: "👻 Katha Noir (Comic Stories)", callback_data: "acct:upload:katha" }],
           [{ text: "📺 Untold Real (YouTube)", callback_data: "menu:youtube" }],
           [{ text: "⬆️ Upload My Own Video File to IG", callback_data: "trigger:on_demand_upload:hi" }],
@@ -373,21 +377,15 @@ function buildMenuView(viewKey, nowDate = new Date()) {
     };
   }
 
-  if (viewKey === "acct:upload:apex") {
+  if (viewKey === "acct:upload:education" || viewKey === "acct:upload:apex") {
     return {
       text:
-        "🏎️ Apex Editss — Cars & Bikes\n\n" +
-        "Pick a category to auto-edit from Drive and publish (or preview as dry-run):",
+        "📚 Education Reels — Round-Robin\n\n" +
+        "Picks the next uncovered category from Drive `education reels/` and preserves original narration + clean captions:",
       reply_markup: {
         inline_keyboard: [
-          [
-            { text: "🚗 Publish Car Edit", callback_data: "run:machines:Cars:false" },
-            { text: "🏍️ Publish Bike Edit", callback_data: "run:machines:Bikes:false" },
-          ],
-          [
-            { text: "🧪 Dry-Run Car", callback_data: "run:machines:Cars:true" },
-            { text: "🧪 Dry-Run Bike", callback_data: "run:machines:Bikes:true" },
-          ],
+          [{ text: "📚 Publish Next Education Reel", callback_data: "run:education:false" }],
+          [{ text: "🧪 Dry-Run (Verify Only)", callback_data: "run:education:true" }],
           [
             { text: "⬅️ Accounts", callback_data: "menu:upload" },
             { text: "🏠 Main Menu", callback_data: "menu:home" },
@@ -425,10 +423,7 @@ function buildMenuView(viewKey, nowDate = new Date()) {
           [{ text: "🎨 Create 2D Animated Story Reel", callback_data: "menu:story2d" }],
           [{ text: "😏 RealSarcastic — Direct IG Upload", callback_data: "trigger:on_demand_publish:hi" }],
           [{ text: "😏 RealSarcastic — Telegram Chat Only", callback_data: "trigger:on_demand_dry_run:hi" }],
-          [
-            { text: "🚗 Apex Auto-Edit Car", callback_data: "run:machines:Cars:false" },
-            { text: "🏍️ Apex Auto-Edit Bike", callback_data: "run:machines:Bikes:false" },
-          ],
+          [{ text: "📚 Education Reel (Next Category)", callback_data: "run:education:false" }],
           [{ text: "👻 Katha Noir — Today's Story", callback_data: "run:stories:false" }],
           [{ text: "⬅️ Back to Menu", callback_data: "menu:home" }],
         ],
@@ -534,18 +529,11 @@ function buildMenuView(viewKey, nowDate = new Date()) {
     return {
       text:
         "✂️ Edit a Reel / Video\n\n" +
-        "Send your own clips/photos to the AI Video Editor, or trigger an automatic Drive edit for Apex Editss:",
+        "Send your own clips/photos to the AI Video Editor (Cars/Bikes auto-edits are paused):",
       reply_markup: {
         inline_keyboard: [
           [{ text: "🎥 AI Video / Reel Editor (My Clips)", callback_data: "trigger:on_demand_editor:hi" }],
-          [
-            { text: "🚗 Auto-Edit Car (Apex)", callback_data: "run:machines:Cars:false" },
-            { text: "🏍️ Auto-Edit Bike (Apex)", callback_data: "run:machines:Bikes:false" },
-          ],
-          [
-            { text: "🧪 Preview Car Edit", callback_data: "run:machines:Cars:true" },
-            { text: "🧪 Preview Bike Edit", callback_data: "run:machines:Bikes:true" },
-          ],
+          [{ text: "📚 Publish Next Education Reel", callback_data: "run:education:false" }],
           [{ text: "⬅️ Back to Menu", callback_data: "menu:home" }],
         ],
       },
@@ -584,7 +572,7 @@ function buildMenuView(viewKey, nowDate = new Date()) {
           [{ text: "📋 All Accounts Overview", callback_data: "time:all" }],
           [
             { text: "😏 RealSarcastic", callback_data: "time:realsarcastic" },
-            { text: "🏎️ Apex Editss", callback_data: "time:apex" },
+            { text: "📚 Education Reels", callback_data: "time:education" },
           ],
           [
             { text: "📺 Untold Real YT", callback_data: "time:youtube" },
@@ -1193,6 +1181,7 @@ export default {
             "menu:youtube",
             "menu:timings",
             "acct:upload:realsarcastic",
+            "acct:upload:education",
             "acct:upload:apex",
             "acct:upload:katha",
           ].includes(cbData)
@@ -1282,6 +1271,25 @@ export default {
             action === "insights"
               ? "Fetching latest IG insights and sending summary (~30–60s)."
               : "Downloading next unuploaded 2D Animated Reel with its original voiceover + reel_info caption and publishing (~1–2 min)."
+          );
+          return Response.json({ ok: true });
+        }
+
+        if (cbData.startsWith("run:education:")) {
+          const [, , dryFlag] = cbData.split(":");
+          const isDry = dryFlag === "true";
+          const label = `Education Reel${isDry ? " (Dry-Run)" : ""}`;
+          await answerCallbackQuery(env, cb.id, `Starting ${label}...`);
+          await handleNamedDispatch(
+            env,
+            chatId,
+            cbMessageId,
+            "education_reels.yml",
+            { dry_run: isDry },
+            label,
+            isDry
+              ? "Picking next uncovered category from Drive and verifying locally (~1 min)."
+              : "Picking next uncovered category from Drive, keeping original narration, and publishing (~1–2 min)."
           );
           return Response.json({ ok: true });
         }

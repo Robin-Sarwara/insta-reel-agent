@@ -1,9 +1,9 @@
-name: "Apex Editss Auto Reels (4x Daily - 2 Cars + 2 Bikes)"
+name: "Apex Editss Auto Reels (PAUSED - Replaced by education_reels.yml)"
 
-# Publishes 4 beat-synced Reels per day to `apex.editss3151` (strictly 2 Cars + 2 Bikes alternating)
-# using the Smart Vision Auto-Router + Local Vector Skill & Recipe Index + 87-skill finishing chain.
+# PAUSED — Replaced by `education_reels.yml` (Cars/Bikes auto-triggers removed from Cloudflare Worker).
+# Kept only for manual/legacy reference; zero automated schedule triggers run this workflow.
 #
-# Exact IST schedule triggered via Cloudflare Worker `insta-reel-cron` (workflow_dispatch):
+# Previous schedule (disabled):
 #   - 04:17 UTC -> 09:47 IST (Cars #1)
 #   - 08:17 UTC -> 13:47 IST (Bikes #1)
 #   - 12:47 UTC -> 18:17 IST (Cars #2)

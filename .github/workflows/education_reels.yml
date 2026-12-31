@@ -1,0 +1,132 @@
+name: "Education Reels Auto Upload (5x Daily - Round-Robin Categories)"
+
+# Publishes 5 Education Reels per day from `AI Reel Agent Content / education reels/`
+# strictly rotating across all categories before repeating any category.
+# Uses the existing `machines` IG credentials (`MACHINES_IG_USER_ID` / `MACHINES_META_ACCESS_TOKEN`)
+# and persistent Cloudflare R2 SQLite tracker (`agent_machines.db`).
+#
+# Exact IST schedule triggered via Cloudflare Worker `insta-reel-cron` (workflow_dispatch):
+#   - 04:17 UTC -> 09:47 IST (Education Reel #1)
+#   - 08:17 UTC -> 13:47 IST (Education Reel #2)
+#   - 10:47 UTC -> 16:17 IST (Education Reel #3)
+#   - 14:17 UTC -> 19:47 IST (Education Reel #4)
+#   - 16:37 UTC -> 22:07 IST (Education Reel #5)
+# (Native GitHub `schedule:` omitted so ONLY Cloudflare Worker fires — exact minute, zero duplicates!)
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Download & verify locally only (do not publish to Instagram)'
+        required: false
+        default: false
+        type: boolean
+      category:
+        description: 'Optional category override (e.g. tech, science, myth_busters)'
+        required: false
+        default: ''
+        type: string
+      folder:
+        description: 'Optional reel subfolder override (e.g. Why_Nokia_Failed_Smartphone_War)'
+        required: false
+        default: ''
+        type: string
+      force:
+        description: 'Force re-upload even if folder was already uploaded'
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: insta-reel-agent-machines
+  cancel-in-progress: false
+
+jobs:
+  publish-education-reel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    env:
+      PYTHONIOENCODING: utf-8
+      META_AUTH_MODE: ${{ secrets.META_AUTH_MODE || 'facebook_login' }}
+      META_ACCESS_TOKEN: ${{ secrets.META_ACCESS_TOKEN }}
+      META_APP_ID: ${{ secrets.META_APP_ID }}
+      META_APP_SECRET: ${{ secrets.META_APP_SECRET }}
+      IG_USER_ID: ${{ secrets.IG_USER_ID }}
+      MACHINES_IG_USER_ID: ${{ secrets.MACHINES_IG_USER_ID }}
+      MACHINES_META_ACCESS_TOKEN: ${{ secrets.MACHINES_META_ACCESS_TOKEN }}
+      ENABLE_TRIAL_REELS: "false"
+      R2_ENDPOINT_URL: ${{ secrets.R2_ENDPOINT_URL }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME }}
+      R2_PUBLIC_BASE_URL: ${{ secrets.R2_PUBLIC_BASE_URL }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      REQUIRE_TELEGRAM_APPROVAL: "false"
+      TIMEZONE: Asia/Kolkata
+      DRIVE_ROOT_FOLDER_ID: ${{ secrets.DRIVE_ROOT_FOLDER_ID }}
+      GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON }}
+      GOOGLE_DRIVE_REFRESH_TOKEN: ${{ secrets.GOOGLE_DRIVE_REFRESH_TOKEN }}
+      GOOGLE_DRIVE_CLIENT_ID: ${{ secrets.GOOGLE_DRIVE_CLIENT_ID }}
+      GOOGLE_DRIVE_CLIENT_SECRET: ${{ secrets.GOOGLE_DRIVE_CLIENT_SECRET }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .
+
+      - name: Pull persistent SQLite DB (Education tracker) from Cloudflare R2
+        id: pull_state
+        run: |
+          python -m insta_agent sync-state --account machines --direction pull
+
+      - name: Check Meta token health
+        run: |
+          python -m insta_agent refresh-token --account machines --notify || true
+
+      - name: Pick next round-robin Education Reel from Drive & publish
+        env:
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_CATEGORY: ${{ inputs.category }}
+          INPUT_FOLDER: ${{ inputs.folder }}
+          INPUT_FORCE: ${{ inputs.force }}
+        run: |
+          ARGS=(--account machines --no-trial)
+          if [ "$INPUT_DRY_RUN" = "true" ]; then
+            ARGS+=(--dry-run)
+          fi
+          if [ -n "$INPUT_CATEGORY" ]; then
+            ARGS+=(--category "$INPUT_CATEGORY")
+          fi
+          if [ -n "$INPUT_FOLDER" ]; then
+            ARGS+=(--folder "$INPUT_FOLDER")
+          fi
+          if [ "$INPUT_FORCE" = "true" ]; then
+            ARGS+=(--force)
+          fi
+          python -m insta_agent auto-edu-drive-reel "${ARGS[@]}"
+
+      - name: Push updated SQLite DB (Education tracker) to Cloudflare R2
+        if: always() && steps.pull_state.outcome == 'success'
+        run: |
+          python -m insta_agent sync-state --account machines --direction push
+
+      - name: Send Telegram failure alert
+        if: failure()
+        run: |
+          if [ -n "$TELEGRAM_BOT_TOKEN" ] && [ -n "$TELEGRAM_CHAT_ID" ]; then
+            MSG="[FAILED] Education Reels Auto Upload run failed: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            curl -sS -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+              -d "chat_id=${TELEGRAM_CHAT_ID}" \
+              --data-urlencode "text=${MSG}" >/dev/null || true
+          fi

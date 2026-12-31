@@ -406,6 +406,19 @@ def _build_parser() -> argparse.ArgumentParser:
     p_2dr.add_argument("--force", action="store_true", help="Allow re-posting an already uploaded 2D Reel folder")
     p_2dr.add_argument("--fallback-quote", action="store_true", help="Fall back to a daily hindiquotes Quote Reel if bucket is empty")
 
+    p_edu = sub.add_parser(
+        "auto-edu-drive-reel",
+        help="Autonomously upload the next round-robin Education Reel from Drive `education reels/` (preserves original audio)",
+    )
+    p_edu.add_argument("--account", default="machines", help="Target DB/account destination (default: machines)")
+    p_edu.add_argument("--category", default="", help="Optional category folder override (e.g. tech, science)")
+    p_edu.add_argument("--folder", default="", help="Optional reel subfolder override")
+    p_edu.add_argument("--no-trial", action="store_true", help="Publish straight to Reels feed instead of Trial")
+    p_edu.add_argument("--dry-run", action="store_true", help="Download/verify locally without publishing to Instagram")
+    p_edu.add_argument("--mock", action="store_true")
+    p_edu.add_argument("--no-telegram", action="store_true")
+    p_edu.add_argument("--force", action="store_true", help="Allow re-posting an already uploaded Education Reel folder")
+
     p_skill = sub.add_parser(
         "skill-edit",
         help="Run the modular Phase 1 editing skill engine (selective Gemini planner + executor + validator)",
@@ -926,6 +939,26 @@ def main(argv: Sequence[str] | None = None) -> int:
         console.print(res)
         status = str(res.get("status") or "")
         return 0 if status in {"PUBLISHED", "DRY_RUN", "ALL_UPLOADED", "ALREADY_PUBLISHED", "NO_DATE_FOLDER"} else 1
+
+    if args.command == "auto-edu-drive-reel":
+        from insta_agent.education_drive import run_education_drive_publish
+
+        dest_key = str(args.account or "machines").strip().lower()
+        edu_db = Database(base_settings.destination_db_path(dest_key))
+        res = run_education_drive_publish(
+            base_settings,
+            edu_db,
+            category_override=str(args.category or "").strip(),
+            folder_override=str(args.folder or "").strip(),
+            dry_run=bool(args.dry_run),
+            is_trial=False if args.no_trial else base_settings.enable_trial_reels,
+            mock=bool(args.mock),
+            notify_telegram=not bool(args.no_telegram),
+            force=bool(args.force),
+        )
+        console.print(res)
+        status = str(res.get("status") or "")
+        return 0 if status in {"PUBLISHED", "DRY_RUN", "ALL_UPLOADED", "ALREADY_PUBLISHED", "NO_EDU_FOLDER"} else 1
 
     if args.command == "youtube-auth":
         from insta_agent.youtube import run_interactive_youtube_oauth

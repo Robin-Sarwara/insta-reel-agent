@@ -2002,3 +2002,242 @@ def download_2d_animation_reel(
         _run_dl(None, None)
 
     return vid_path, info_text
+
+
+# --- Education Reels Round-Robin Queue (`AI Reel Agent Content / education reels/`) ---
+
+SEEDED_UPLOADED_EDUCATION_REELS: tuple[dict[str, str], ...] = (
+    {
+        "folder_id": "1fOR6kJ6Shw73MHfxaf9ihUWszXWdRNTT",
+        "video_file_id": "17Xz8LplXgwCqL1EEryBAX1YLGsBeVjQO",
+        "category": "tech",
+        "folder_name": "tech/Science_Behind_Phone_Calls",
+    },
+)
+
+
+def ensure_seeded_education_uploads(db: object) -> int:
+    """Idempotently mark pre-uploaded Education Reels (e.g. Science_Behind_Phone_Calls) in DB."""
+    if not (hasattr(db, "get_edited_drive_folder_ids") and hasattr(db, "record_drive_edit")):
+        return 0
+    existing = set(db.get_edited_drive_folder_ids())  # type: ignore[attr-defined]
+    inserted = 0
+    for rec in SEEDED_UPLOADED_EDUCATION_REELS:
+        fid = rec["folder_id"].strip()
+        if fid in existing:
+            continue
+        db.record_drive_edit(  # type: ignore[attr-defined]
+            folder_id=fid,
+            folder_name=rec["folder_name"],
+            category_name=f"edu_reel:{rec['category']}",
+            edit_style="education_drive_reel",
+            destination="machines",
+            music_title="original_edu_audio",
+            video_path="pre_uploaded_manually",
+        )
+        existing.add(fid)
+        inserted += 1
+    return inserted
+
+
+@dataclass(frozen=True)
+class DriveEducationReelItem:
+    category_folder_id: str
+    category_folder_name: str
+    folder_id: str
+    folder_name: str
+    video_file_id: str
+    video_file_name: str
+    info_file_id: str
+    info_file_name: str
+    info_mime_type: str
+    total_categories: int
+    categories_covered_in_cycle: int
+    cycle_number: int
+
+
+def choose_next_education_reel(
+    settings: Settings,
+    db: object,
+    *,
+    category_override: str = "",
+    folder_override: str = "",
+    force: bool = False,
+) -> tuple[bool, DriveEducationReelItem | None, dict[str, object]]:
+    """Select the next unuploaded Education Reel strictly rotating through all categories before repeating."""
+    ensure_seeded_education_uploads(db)
+    root_id = settings.drive_root_folder_id.strip() or DRIVE_ROOT_FOLDER_ID
+    if not root_id:
+        return False, None, {}
+    root_children = list_drive_children(settings, root_id)
+    edu_root = next(
+        (
+            c
+            for c in root_children
+            if c.is_folder
+            and any(k in c.name.lower() for k in ("education reel", "education_reel", "educational"))
+        ),
+        None,
+    )
+    if edu_root is None:
+        return False, None, {}
+
+    categories = sorted(
+        [
+            c
+            for c in list_drive_children(settings, edu_root.id)
+            if c.is_folder and not any(k in c.name.lower() for k in ARCHIVE_FOLDER_KEYWORDS)
+        ],
+        key=lambda x: _natural_sort_key(x.name),
+    )
+    if not categories:
+        return True, None, {"total_categories": 0, "cycle_number": 1, "categories_covered_in_cycle": 0}
+
+    cat_stats: dict[str, tuple[int, str]] = {}
+    if hasattr(db, "get_drive_category_upload_stats"):
+        cat_stats = dict(db.get_drive_category_upload_stats(prefix="edu_reel:"))  # type: ignore[attr-defined]
+
+    edited_ids: set[str] = set()
+    if not force:
+        if hasattr(db, "get_edited_drive_folder_ids"):
+            edited_ids = set(db.get_edited_drive_folder_ids())  # type: ignore[attr-defined]
+        for rec in SEEDED_UPLOADED_EDUCATION_REELS:
+            edited_ids.add(rec["folder_id"])
+            edited_ids.add(rec["video_file_id"])
+
+    all_counts = [cat_stats.get(c.name.strip().lower(), (0, ""))[0] for c in categories]
+    min_count = min(all_counts) if all_counts else 0
+    cycle_number = min_count + 1
+    covered_in_cycle = sum(1 for cnt in all_counts if cnt > min_count)
+    stats_summary: dict[str, object] = {
+        "total_categories": len(categories),
+        "cycle_number": cycle_number,
+        "categories_covered_in_cycle": covered_in_cycle,
+        "category_counts": {c.name.strip(): cat_stats.get(c.name.strip().lower(), (0, ""))[0] for c in categories},
+    }
+
+    cat_ov_low = (category_override or "").strip().lower()
+    cat_ov_compact = re.sub(r"[\s_\-]+", "", cat_ov_low)
+    candidate_cats = []
+    for c in categories:
+        if cat_ov_low:
+            cl = c.name.strip().lower()
+            cc = re.sub(r"[\s_\-]+", "", cl)
+            if cl != cat_ov_low and cat_ov_low not in cl and (not cat_ov_compact or cat_ov_compact not in cc):
+                continue
+        candidate_cats.append(c)
+
+    # Strictly prefer lowest upload count, then oldest last_uploaded_at, then natural name order
+    candidate_cats.sort(
+        key=lambda c: (
+            cat_stats.get(c.name.strip().lower(), (0, ""))[0],
+            cat_stats.get(c.name.strip().lower(), (0, ""))[1],
+            _natural_sort_key(c.name),
+        )
+    )
+
+    folder_ov_low = (folder_override or "").strip().lower()
+    folder_ov_compact = re.sub(r"[\s_\-]+", "", folder_ov_low)
+
+    for cat in candidate_cats:
+        subfolders = sorted(
+            [
+                f
+                for f in list_drive_children(settings, cat.id)
+                if f.is_folder and not any(k in f.name.lower() for k in ARCHIVE_FOLDER_KEYWORDS)
+            ],
+            key=lambda x: _natural_sort_key(x.name),
+        )
+        for sf in subfolders:
+            if folder_ov_low:
+                sfl = sf.name.strip().lower()
+                sfc = re.sub(r"[\s_\-]+", "", sfl)
+                if sfl != folder_ov_low and folder_ov_low not in sfl and (not folder_ov_compact or folder_ov_compact not in sfc):
+                    continue
+            if not force and sf.id in edited_ids:
+                continue
+            files = [f for f in list_drive_children(settings, sf.id) if not f.is_folder]
+            vid = next((f for f in files if _is_yt_video(f)), None)
+            if vid is None:
+                continue
+            if not force and vid.id in edited_ids:
+                continue
+            info = next(
+                (
+                    f
+                    for f in files
+                    if any(k in f.name.lower() for k in ("reel_info", "upload", "caption", "info"))
+                    and (_is_google_doc_mime(f.mime_type) or f.name.lower().endswith((".txt", ".md")))
+                ),
+                None,
+            )
+            if info is None:
+                info = next(
+                    (f for f in files if _is_google_doc_mime(f.mime_type) or f.name.lower().endswith((".txt", ".md"))),
+                    None,
+                )
+            return (
+                True,
+                DriveEducationReelItem(
+                    category_folder_id=cat.id,
+                    category_folder_name=cat.name.strip(),
+                    folder_id=sf.id,
+                    folder_name=sf.name.strip(),
+                    video_file_id=vid.id,
+                    video_file_name=vid.name.strip(),
+                    info_file_id=info.id if info else "",
+                    info_file_name=info.name.strip() if info else "",
+                    info_mime_type=info.mime_type if info else "",
+                    total_categories=len(categories),
+                    categories_covered_in_cycle=covered_in_cycle,
+                    cycle_number=cycle_number,
+                ),
+                stats_summary,
+            )
+
+    return True, None, stats_summary
+
+
+def download_education_reel(
+    settings: Settings,
+    item: DriveEducationReelItem,
+    dest_dir: Path,
+) -> tuple[Path, str]:
+    """Download an Education Reel MP4 and export/read its `reel_info` text file."""
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    vid_path = dest_dir / (item.video_file_name or "edu_reel.mp4")
+    info_text = ""
+
+    def _run_dl(client: httpx.Client | None, headers: dict[str, str] | None) -> None:
+        nonlocal info_text
+        _download_drive_file_or_doc(
+            settings,
+            file_id=item.video_file_id,
+            mime_type="video/mp4",
+            out_path=vid_path,
+            client=client,
+            headers=headers,
+        )
+        if item.info_file_id:
+            info_out = dest_dir / "reel_info.txt"
+            _download_drive_file_or_doc(
+                settings,
+                file_id=item.info_file_id,
+                mime_type=item.info_mime_type,
+                out_path=info_out,
+                client=client,
+                headers=headers,
+                export_txt=True,
+            )
+            if info_out.exists():
+                info_text = info_out.read_text(encoding="utf-8-sig", errors="replace")
+
+    if settings.has_drive_api:
+        token = _get_drive_access_token(settings)
+        headers = {"Authorization": f"Bearer {token}"}
+        with httpx.Client(timeout=180.0, follow_redirects=True) as client:
+            _run_dl(client, headers)
+    else:
+        _run_dl(None, None)
+
+    return vid_path, info_text

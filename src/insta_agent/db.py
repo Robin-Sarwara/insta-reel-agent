@@ -1056,6 +1056,32 @@ class Database:
             ).fetchall()
         return [str(r["category_name"]).strip() for r in rows if str(r["category_name"]).strip()]
 
+    def get_drive_category_upload_stats(
+        self,
+        *,
+        prefix: str = "edu_reel:",
+        destination: str = "",
+    ) -> dict[str, tuple[int, str]]:
+        """Return `{stripped_lower_category: (upload_count, last_uploaded_at)}` for Drive history matching `prefix`."""
+        sql = (
+            "SELECT category_name, COUNT(*) AS cnt, MAX(created_at) AS last_at "
+            "FROM drive_edit_history WHERE category_name LIKE ?"
+        )
+        params: list[object] = [f"{prefix}%"]
+        if destination.strip():
+            sql += " AND destination = ?"
+            params.append(destination.strip())
+        sql += " GROUP BY category_name"
+        with self._connect() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+        out: dict[str, tuple[int, str]] = {}
+        for r in rows:
+            raw_cat = str(r["category_name"] or "")
+            key = raw_cat[len(prefix) :].strip().lower() if raw_cat.startswith(prefix) else raw_cat.strip().lower()
+            if key:
+                out[key] = (int(r["cnt"] or 0), str(r["last_at"] or ""))
+        return out
+
     # --- Full Smart Vision Edit Pattern & Combo History ---
 
     def record_edit_pattern(
