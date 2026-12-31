@@ -43,6 +43,11 @@ on:
         required: false
         default: ''
         type: string
+      force:
+        description: 'Force re-upload even if folder was already uploaded'
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   group: insta-reel-agent-${{ inputs.account || 'hi' }}
@@ -167,21 +172,25 @@ jobs:
           if [ -n "${{ inputs.folder }}" ]; then
             FOLDER_ARG=(--folder "${{ inputs.folder }}")
           fi
+          FORCE_ARG=()
+          if [ "${{ inputs.force }}" = "true" ]; then
+            FORCE_ARG=(--force)
+          fi
           case "${{ steps.resolve.outputs.action }}" in
             slot_morning)
-              REQUIRE_TELEGRAM_APPROVAL="false" python -m insta_agent auto-2d-drive-reel --account "$ACCOUNT" --bucket sarcastic --no-trial "${FOLDER_ARG[@]}"
+              REQUIRE_TELEGRAM_APPROVAL="false" python -m insta_agent auto-2d-drive-reel --account "$ACCOUNT" --bucket sarcastic --no-trial "${FOLDER_ARG[@]}" "${FORCE_ARG[@]}"
               ;;
             slot_afternoon)
-              REQUIRE_TELEGRAM_APPROVAL="false" python -m insta_agent auto-2d-drive-reel --account "$ACCOUNT" --bucket emotional --no-trial "${FOLDER_ARG[@]}"
+              REQUIRE_TELEGRAM_APPROVAL="false" python -m insta_agent auto-2d-drive-reel --account "$ACCOUNT" --bucket emotional --no-trial "${FOLDER_ARG[@]}" "${FORCE_ARG[@]}"
               ;;
             slot_evening)
-              REQUIRE_TELEGRAM_APPROVAL="false" python -m insta_agent auto-2d-drive-reel --account "$ACCOUNT" --bucket sarcastic --no-trial "${FOLDER_ARG[@]}"
+              REQUIRE_TELEGRAM_APPROVAL="false" python -m insta_agent auto-2d-drive-reel --account "$ACCOUNT" --bucket sarcastic --no-trial "${FOLDER_ARG[@]}" "${FORCE_ARG[@]}"
               ;;
             slot_night)
-              REQUIRE_TELEGRAM_APPROVAL="false" python -m insta_agent auto-2d-drive-reel --account "$ACCOUNT" --bucket emotional --no-trial "${FOLDER_ARG[@]}"
+              REQUIRE_TELEGRAM_APPROVAL="false" python -m insta_agent auto-2d-drive-reel --account "$ACCOUNT" --bucket emotional --no-trial "${FOLDER_ARG[@]}" "${FORCE_ARG[@]}"
               ;;
             slot_late_night)
-              REQUIRE_TELEGRAM_APPROVAL="false" python -m insta_agent auto-2d-drive-reel --account "$ACCOUNT" --bucket sarcastic --no-trial "${FOLDER_ARG[@]}"
+              REQUIRE_TELEGRAM_APPROVAL="false" python -m insta_agent auto-2d-drive-reel --account "$ACCOUNT" --bucket sarcastic --no-trial "${FOLDER_ARG[@]}" "${FORCE_ARG[@]}"
               ;;
             dry_run_morning)
               python -m insta_agent dry-run --account "$ACCOUNT"
