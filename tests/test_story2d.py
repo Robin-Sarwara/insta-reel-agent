@@ -229,6 +229,47 @@ def test_parse_2d_reel_info_formats_a_and_b_strip_metadata() -> None:
     assert p3.hashtags == ["MoralStory", "LifeLessons", "HindiReels", "InspirationalHindi", "DeepThoughts"]
 
 
+def test_parse_2d_reel_info_strips_scene_beats_and_parses_caption_copy() -> None:
+    from insta_agent.realsarcastic_drive import parse_2d_reel_info
+
+    bachpan_raw = (
+        "Bachpan Ki Aakhiri Shaam — Nostalgic 2D Animated Reel\n"
+        "Publishing Copy\n"
+        "Caption (Instagram / YouTube Shorts)\n"
+        '"Chal, kal milte hain"… kisi ko nahi pata tha ki woh hamari bachpan ki aakhiri shaam thi. 🥺❤️\n'
+        "Apne gully gang aur bachpan ke doston ko tag/share karo agar aaj phir se ek aur over khelne ka mann kar gaya! 🏏✨\n"
+        "Hashtags\n"
+        "#BachpanKiYaad #GullyCricket #90sKidsIndia #ChildhoodMemories #OldFriends #NostalgiaReels\n"
+        "Scene Beats\n"
+        '* Beat 1 — Golden 5 PM Gully: Three friends waving with a bat under overhead wires ("Chal, kal 5 baje milte hain!").\n'
+        "* Beat 5 — Outro Card: \"EK AUR OVER... EK AUR GAME!\"\n"
+    )
+    pb = parse_2d_reel_info(bachpan_raw, fallback_title="Bachpan_Ki_Aakhiri_Shaam")
+    assert "Chal, kal milte hain" in pb.caption_body
+    assert "ek aur over khelne" in pb.caption_body
+    for bad in ("Hashtags", "Scene Beats", "Beat 1", "Outro Card"):
+        assert bad not in pb.caption_body, f"Leaked {bad!r} into caption: {pb.caption_body!r}"
+    assert pb.hashtags == ["BachpanKiYaad", "GullyCricket", "90sKidsIndia", "ChildhoodMemories", "OldFriends"]
+
+    gully_raw = (
+        "Gully Cricket: 6 Namoone — Reel Info\n"
+        "Publishing Package\n"
+        "Video Title\n"
+        "Gully Cricket Mein Milne Wale 6 Alag Types Ke Log 😂🏏\n"
+        "Caption Copy\n"
+        'Gully cricket koi khel nahi, full-on war zone hai! 😂🏏 Tumhare gang mein "Bat Ka Malik" aur "Uncle Ball Chor" kaun hai? Comment mein tag karo aur gully gang ke saath share karo! 🔥\n'
+        "Spoken Outro Call to Action\n"
+        "Share with your gully cricket gang and comment your group's namoona!\n"
+        "Tags & Discovery\n"
+        "#GullyCricket #IndianCricketMemes #CricketComedy #DesiHumor #HinglishReels #2DAnimation\n"
+    )
+    pg = parse_2d_reel_info(gully_raw, fallback_title="Gully_Cricket_6_Types")
+    assert "Gully cricket koi khel nahi" in pg.caption_body
+    for bad in ("Reel Info", "Spoken Outro", "Tags & Discovery", "Share with your gully cricket gang"):
+        assert bad not in pg.caption_body, f"Leaked {bad!r} into caption: {pg.caption_body!r}"
+    assert pg.hashtags == ["GullyCricket", "IndianCricketMemes", "CricketComedy", "DesiHumor", "HinglishReels"]
+
+
 def test_story2d_offline_end_to_end_render(tmp_path: Path) -> None:
     settings = Settings(gemini_api_key="", output_dir=tmp_path / "out")
     out_dir = tmp_path / "demo_2d"

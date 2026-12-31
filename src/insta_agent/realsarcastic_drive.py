@@ -99,6 +99,14 @@ _NON_CAPTION_LINE_RE = re.compile(
     r"(?:music|audio|song|sound|bgm|video|file|format|duration|background|"
     r"motion(?:\s+background)?|quote|setup|punchline|hook|lines|script|"
     r"narration|voiceover|channel|date|language|notes?|note)\s*(?:\([^)]*\))?\s*:|"
+    r"(?:scene|story|video)\s+beats\b|"
+    r"(?:beat|scene)\s+breakdown\b|"
+    r"storyboard\b|"
+    r"featured\s+characters\b|"
+    r"beat\s+\d+\b|"
+    r"spoken\s+outro\b|"
+    r"tags\s*(?:&|and)\s*discovery\b|"
+    r"hashtags?\s*(?:\([^)]*\))?\s*$|"
     r"reel\s+\d+\b(?:\s*[\(\-–—:|]|$)"
     r")"
 )
@@ -759,34 +767,50 @@ def run_realsarcastic_drive_publish(
 
 
 _S2D_INFO_STOP_RE = re.compile(
-    r"(?i)^(?:"
+    r"(?i)^(?:#{1,6}\s*)?(?:\*{1,2})?(?:"
     r"_{3,}|-{3,}|\*{3,}|"
-    r"runtime\s*:|video\s+file\s*:|resolution\s*:|size\s*:|watermark\s*:|"
+    r"runtime\b|duration\b|video\s+file\b|video\s+asset\b|video\s+title\b|"
+    r"resolution\b|file\s+size\b|size\s*:|format\s*:|watermark\b|handle\s*:|"
     r"best\s+(?:ist\s+)?posting\s+time\b|posting\s+(?:time|notes?)\b|"
-    r"publishing\s+notes?\b|cover\s+text\b|pinned\s+comment\b|"
-    r"voiceover\s+script\b|script\b\s*[\(:]|handle\s*:|notes?\s*:"
+    r"publishing\s+(?:notes?|package)\b|distribution\s+notes?\b|"
+    r"production\s+metadata\b|technical\s+specs\b|asset\s*(?:&|and)\s*production\s+specs\b|"
+    r"version\s+notes?\b|featured\s+characters\b|"
+    r"scene\s+beats\b|story\s+beats\b|video\s+beats\b|"
+    r"(?:beat|scene|visual)\s+breakdown\b|storyboard\b|timeline\b|"
+    r"[-*•]\s*beat\s+\d+\b|beat\s+\d+\b|"
+    r"spoken\s+outro\b|outro\b|call\s+to\s+action\b|cta\s*(?:$|:)|"
+    r"cover\s+text\b|pinned\s+comment\b|"
+    r"voiceover\s+script\b|script\b\s*[\(:]|notes?\s*:"
     r")"
 )
+_S2D_HASHTAG_HEADER_RE = re.compile(
+    r"(?i)^(?:#{1,6}\s*)?(?:\*{1,2})?(?:recommended\s+|seo\s+|discovery\s+)?(?:hash)?tags?"
+    r"(?:\s*(?:&|and)\s*(?:discovery|hash)?tags?)?(?:\s*\([^)]*\))?(?:\*{1,2})?(?:\s*:\s*(.*)|\s*$)"
+)
 _S2D_CAP_HEADER_RE = re.compile(
-    r"(?i)^(?:#{1,6}\s*)?(?:\*{1,2})?(?:copy[- ]paste\s+)?(?:instagram\s+)?caption(?:\s*(?:&|and)\s*(?:hash)?tags?)?(?:\s*\([^)]*\))?(?:\*{1,2})?(?:\s*:\s*(.*)|\s*$)"
+    r"(?i)^(?:#{1,6}\s*)?(?:\*{1,2})?(?:copy[- ]paste\s+|suggested\s+|recommended\s+|final\s+)?"
+    r"(?:instagram\s+|reel\s+|post\s+|social\s+)?caption"
+    r"(?:\s+copy)?(?:\s*(?:&|and)\s*(?:hash)?tags?)?(?:\s*\([^)]*\))?(?:\*{1,2})?(?:\s*:\s*(.*)|\s*$)"
 )
 
 
 def parse_2d_reel_info(raw_text: str, fallback_title: str = "") -> ParsedReelCopy:
-    """Parse title, clean caption body, and hashtags from a 2D story `reel_info` doc (Formats A & B)."""
+    """Parse title, clean caption body, and hashtags from a 2D story `reel_info` doc."""
     lines = _clean_doc_text(raw_text).splitlines()
     title = (fallback_title or "2D Story Reel").replace("_", " ").strip()
     for ln in lines:
         st = ln.strip()
         if not st or _MD_DIVIDER_RE.match(st) or re.fullmatch(r"_+", st):
             continue
-        title = re.sub(r"(?i)^reel\s+info\s*[—–\-:]\s*", "", st).strip() or title
+        cleaned_t = re.sub(r"(?i)^reel\s+info\s*[—–\-:]\s*", "", st).strip()
+        cleaned_t = re.sub(r"(?i)\s*[—–\-:]\s*reel\s+info\s*$", "", cleaned_t).strip()
+        title = cleaned_t or title
         break
 
     cap_lines: list[str] = []
     tags: list[str] = []
     seen_tags: set[str] = set()
-    in_caption = False
+    cap_start_idx = -1
 
     def _add_tags_from(text_line: str) -> None:
         for tm in re.finditer(r"#([A-Za-z0-9_]+)", text_line):
@@ -796,12 +820,13 @@ def parse_2d_reel_info(raw_text: str, fallback_title: str = "") -> ParsedReelCop
                 seen_tags.add(low)
                 tags.append(tok)
 
-    for ln in lines:
+    # Phase 1: Capture clean caption prose only (stop immediately at any metadata/tags/beats heading)
+    for idx, ln in enumerate(lines):
         st = ln.strip()
-        if not in_caption:
+        if cap_start_idx < 0:
             m_hdr = _S2D_CAP_HEADER_RE.match(st)
             if m_hdr:
-                in_caption = True
+                cap_start_idx = idx
                 inline = (m_hdr.group(1) or "").strip()
                 if inline:
                     _add_tags_from(inline)
@@ -814,19 +839,47 @@ def parse_2d_reel_info(raw_text: str, fallback_title: str = "") -> ParsedReelCop
             if cap_lines and tags:
                 break
             continue
-        if _S2D_INFO_STOP_RE.match(st) or _MD_DIVIDER_RE.match(st) or re.fullmatch(r"_+", st):
+        if (
+            _S2D_HASHTAG_HEADER_RE.match(st)
+            or _S2D_INFO_STOP_RE.match(st)
+            or _MD_DIVIDER_RE.match(st)
+            or re.fullmatch(r"_+", st)
+        ):
             break
-        m_ht = _HASHTAG_LABEL_RE.match(st)
-        if m_ht:
-            _add_tags_from(m_ht.group(1))
-            continue
         if re.fullmatch(r"(?:#[A-Za-z0-9_]+\s*)+", st):
             _add_tags_from(st)
-            continue
+            break
         _add_tags_from(st)
         no_tail = re.sub(r"(?:\s+#[A-Za-z0-9_]+)+\s*$", "", st).strip()
         if no_tail:
             cap_lines.append(no_tail)
+
+    # Phase 2: Collect hashtags from any labeled/standalone hashtag section or pure-tag line
+    scan_from = max(0, cap_start_idx + 1) if cap_start_idx >= 0 else 0
+    in_tag_section = False
+    for ln in lines[scan_from:]:
+        if len(tags) >= 5:
+            break
+        st = ln.strip()
+        if not st:
+            if in_tag_section and tags:
+                in_tag_section = False
+            continue
+        m_ht_hdr = _S2D_HASHTAG_HEADER_RE.match(st)
+        if m_ht_hdr:
+            in_tag_section = True
+            inline_tags = (m_ht_hdr.group(1) or "").strip()
+            if inline_tags:
+                _add_tags_from(inline_tags)
+            continue
+        if re.fullmatch(r"(?:#[A-Za-z0-9_]+\s*)+", st):
+            _add_tags_from(st)
+            continue
+        if in_tag_section:
+            if "#" in st:
+                _add_tags_from(st)
+            elif _S2D_INFO_STOP_RE.match(st) or _MD_DIVIDER_RE.match(st):
+                in_tag_section = False
 
     caption_body = strip_editorial_metadata("\n".join(cap_lines).strip())
     if not caption_body:
