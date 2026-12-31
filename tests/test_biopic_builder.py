@@ -614,3 +614,98 @@ def test_render_biopic_resolves_replaced_beat_number_prefix(tmp_path: Path) -> N
     import pytest
     with pytest.raises(FileNotFoundError, match="099_Missing.jpg"):
         render_biopic_video(Settings(), spec_miss, images_dir=imgs, audio_path=wav_path, srt_path=None, out_mp4_path=tmp_path / "miss.mp4")
+
+
+def test_parse_upload_details_multiline_primary_title_and_bullet_settings() -> None:
+    from insta_agent.biopic_builder import parse_biopic_upload_details
+
+    chandrayaan_doc = """Chandrayaan-3 Mission 2023 - YouTube Upload Details
+Primary Title:
+How India Went From Rocket on a Bicycle to the Moon's South Pole | Chandrayaan-3 Hindi Documentary
+Ready-to-Paste YouTube Description
+23 अगस्त 2023 की शाम, ठीक 5:45 बजे।
+
+#Chandrayaan3 #ISRO #HindiDocumentary
+YouTube Tags (Comma-Separated)
+Chandrayaan 3, ISRO documentary Hindi, Vikram Lander, Pragyan Rover
+Pinned Comment
+Aap kahan the jab Vikram Lander utra?
+Upload Settings
+* Category: Education
+* Audience: No, it's not made for kids
+"""
+    meta = parse_biopic_upload_details(chandrayaan_doc, person_name="Chandrayaan-3 Mission 2023")
+    assert meta.title == "How India Went From Rocket on a Bicycle to the Moon's South Pole | Chandrayaan-3 Hindi Documentary"
+    assert meta.category_id == "27"
+    assert meta.made_for_kids is False
+    assert "Chandrayaan 3" in meta.tags and "Vikram Lander" in meta.tags
+    assert "Aap kahan the" in meta.pinned_comment
+
+
+def test_stitch_video_parts_lossless_copy_and_pipeline_preview(tmp_path: Path) -> None:
+    import subprocess
+    from unittest.mock import patch
+
+    from insta_agent.biopic_builder import run_biopic_pipeline, stitch_video_parts
+    from insta_agent.config import Settings, resolve_ffmpeg_exe
+    from insta_agent.db import Database
+    from insta_agent.drive_queue import BiopicProjectJob, DriveItem
+
+    ff = resolve_ffmpeg_exe(Settings())
+    parts_dir = tmp_path / "parts_src"
+    parts_dir.mkdir()
+    part_paths: list[Path] = []
+    for idx, color in enumerate(("red", "green", "blue"), start=1):
+        p = parts_dir / f"{idx:03d}_Part.mp4"
+        subprocess.run(
+            [
+                ff, "-y", "-loglevel", "error",
+                "-f", "lavfi", "-i", "testsrc=size=640x360:rate=24:duration=1",
+                "-f", "lavfi", "-i", f"sine=frequency={440 + idx * 110}:sample_rate=48000:duration=1",
+                "-shortest",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k", "-ac", "2",
+                str(p),
+            ],
+            check=True,
+        )
+        part_paths.append(p)
+
+    out_mp4 = tmp_path / "stitched.mp4"
+    info = stitch_video_parts(Settings(), part_paths, out_mp4)
+    assert out_mp4.exists()
+    assert info["stitch_mode"] == "lossless_copy"
+    assert info["parts_stitched"] == 3
+    assert info["has_audio"] is True
+    assert info["width"] == 640 and info["height"] == 360
+    assert 2.8 <= info["duration_sec"] <= 3.3
+
+    # Also verify run_biopic_pipeline accepts a parts-only kit (no audio_file_id / images)
+    settings = Settings(data_dir=tmp_path, output_dir=tmp_path / "out")
+    db = Database(tmp_path / "yt.db")
+    job = BiopicProjectJob(
+        person_name="Chandrayaan-3 Test",
+        folder_id="ch3_test",
+        category_folder="documentry",
+        parts=tuple(DriveItem(id=f"id_{i}", name=p.name, is_folder=False, mime_type="video/mp4") for i, p in enumerate(part_paths, 1)),
+    )
+    fake_assets = {
+        "guide_text": "",
+        "upload_text": "Primary Title:\nTest Doc Title\nUpload Settings\n* Category: Education\n",
+        "thumbnail_path": None,
+        "audio_path": None,
+        "srt_path": None,
+        "images_dir": tmp_path / "empty_imgs",
+        "images_count": 0,
+        "parts_dir": parts_dir,
+        "part_paths": part_paths,
+    }
+    with (
+        patch("insta_agent.biopic_builder.is_drive_available", return_value=(True, "")),
+        patch("insta_agent.biopic_builder.list_youtube_biopic_projects", return_value=[job]),
+        patch("insta_agent.biopic_builder.download_biopic_project_assets", return_value=fake_assets),
+    ):
+        res = run_biopic_pipeline(settings, db, category="documentary", publish=False)
+    assert res["status"] == "RENDERED_PREVIEW"
+    assert res["title"] == "Test Doc Title"
+    assert res["parts_stitched"] == 3
+    assert res["stitch_mode"] == "lossless_copy"

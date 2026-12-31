@@ -1580,6 +1580,7 @@ class BiopicProjectJob:
     srt_file_name: str = ""
     images: tuple[DriveItem, ...] = ()
     category_folder: str = "biopics"
+    parts: tuple[DriveItem, ...] = ()
 
 
 def list_youtube_biopic_projects(
@@ -1650,6 +1651,24 @@ def list_youtube_biopic_projects(
 
             audio_dir = next((c for c in children if c.is_folder and c.name.strip().lower() == "audio"), None)
             images_dir = next((c for c in children if c.is_folder and c.name.strip().lower() == "images"), None)
+            parts_dir = next(
+                (
+                    c
+                    for c in children
+                    if c.is_folder and c.name.strip().lower() in {"parts", "video_parts", "clips", "segments"}
+                ),
+                None,
+            )
+
+            parts_tuple: tuple[DriveItem, ...] = ()
+            if parts_dir is not None:
+                parts_pool = list_drive_children(settings, parts_dir.id)
+                parts_tuple = tuple(
+                    sorted(
+                        [c for c in parts_pool if not c.is_folder and _is_yt_video(c)],
+                        key=lambda x: _natural_sort_key(x.name),
+                    )
+                )
 
             audio_item: DriveItem | None = None
             srt_item: DriveItem | None = None
@@ -1687,6 +1706,7 @@ def list_youtube_biopic_projects(
                     srt_file_name=srt_item.name if srt_item else "",
                     images=imgs,
                     category_folder=cat_dir.name.strip(),
+                    parts=parts_tuple,
                 )
             )
     return projects
@@ -1735,18 +1755,23 @@ def download_biopic_project_assets(
     job: BiopicProjectJob,
     dest_dir: Path,
 ) -> dict[str, object]:
-    """Download a biopic's guide, upload details, thumbnail, audio, SRT, and all scene images (cached)."""
+    """Download a biopic/documentary kit (`parts/*.mp4` or legacy `images/+audio/`), cached locally."""
     dest_dir.mkdir(parents=True, exist_ok=True)
     audio_dir = dest_dir / "audio"
     images_dir = dest_dir / "images"
-    audio_dir.mkdir(parents=True, exist_ok=True)
-    images_dir.mkdir(parents=True, exist_ok=True)
+    parts_dir = dest_dir / "parts"
+    if job.parts:
+        parts_dir.mkdir(parents=True, exist_ok=True)
+    else:
+        audio_dir.mkdir(parents=True, exist_ok=True)
+        images_dir.mkdir(parents=True, exist_ok=True)
 
     guide_text = ""
     upload_text = ""
     thumb_path: Path | None = None
     audio_path: Path | None = None
     srt_path: Path | None = None
+    part_paths: list[Path] = []
 
     def _run_downloads(client: httpx.Client | None, headers: dict[str, str] | None) -> None:
         nonlocal guide_text, upload_text, thumb_path, audio_path, srt_path
@@ -1788,6 +1813,21 @@ def download_biopic_project_assets(
             )
             if t_out.exists() and t_out.stat().st_size > 1000:
                 thumb_path = t_out
+
+        if job.parts:
+            for part in job.parts:
+                p_out = parts_dir / part.name
+                if not (p_out.exists() and p_out.stat().st_size > 10_000):
+                    _download_drive_file_or_doc(
+                        settings,
+                        file_id=part.id,
+                        mime_type=part.mime_type or "video/mp4",
+                        out_path=p_out,
+                        client=client,
+                        headers=headers,
+                    )
+                part_paths.append(p_out)
+            return
 
         if job.audio_file_id:
             a_out = audio_dir / (job.audio_file_name or "master_audio.mp3")
@@ -1840,7 +1880,9 @@ def download_biopic_project_assets(
         "audio_path": audio_path,
         "srt_path": srt_path,
         "images_dir": images_dir,
-        "images_count": len(list(images_dir.iterdir())),
+        "images_count": len(list(images_dir.iterdir())) if images_dir.exists() else 0,
+        "parts_dir": parts_dir,
+        "part_paths": part_paths,
     }
 
 

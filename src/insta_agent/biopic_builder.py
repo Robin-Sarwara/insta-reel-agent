@@ -30,7 +30,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from insta_agent.config import Settings
+from insta_agent.config import Settings, resolve_ffmpeg_exe
 from insta_agent.db import Database
 from insta_agent.drive_queue import (
     download_biopic_project_assets,
@@ -401,7 +401,9 @@ def parse_biopic_upload_details(text: str, *, person_name: str = "") -> BiopicUp
     title = ""
     t_m = re.search(r"(?im)^\*\s*(?:Primary[^:]*|Option\s*1[^:]*):\s*(.+)$", clean)
     if not t_m:
-        t_m = re.search(r"(?im)^(?:title|primary\s+title)\s*:\s*(.+)$", clean)
+        t_m = re.search(r"(?im)^(?:title|primary\s+title)\s*:[ \t]*(.+)$", clean)
+    if not t_m:
+        t_m = re.search(r"(?im)^(?:title|primary\s+title)\s*:[ \t]*\n+[ \t]*([^\n]+)", clean)
     if t_m:
         title = t_m.group(1).strip()
     if not title:
@@ -439,9 +441,9 @@ def parse_biopic_upload_details(text: str, *, person_name: str = "") -> BiopicUp
         pinned = pc_m.group(1).strip().strip('"').strip()
 
     cat_id = "27"  # Education default for documentaries & biopics
-    c_m = re.search(r"(?im)^[ \t]*Category\s*:\s*([^|\n]+)", clean)
+    c_m = re.search(r"(?im)^[ \t]*(?:[*•\-][ \t]+)?Category\s*:\s*([^|\n]+)", clean)
     if not c_m:
-        c_m = re.search(r"(?im)^[ \t]*Category\s*\n[ \t]*([^\n]+)", clean)
+        c_m = re.search(r"(?im)^[ \t]*(?:[*•\-][ \t]+)?Category\s*\n[ \t]*([^\n]+)", clean)
     if c_m:
         cat_raw = c_m.group(1).split("(")[0].split("/")[0].strip()
         cat_id = _resolve_category_id(cat_raw, "27")
@@ -449,7 +451,10 @@ def parse_biopic_upload_details(text: str, *, person_name: str = "") -> BiopicUp
     made_for_kids = False
     k_m = re.search(r"(?im)Made\s+for\s+Kids\s*:\s*([^|\n]+)", clean)
     if not k_m:
-        k_m = re.search(r"(?im)^[ \t]*(?:Made\s+for\s+Kids|Audience(?:\s+Designation)?)\s*(?::|\n)[ \t]*([^\n]+)", clean)
+        k_m = re.search(
+            r"(?im)^[ \t]*(?:[*•\-][ \t]+)?(?:Made\s+for\s+Kids|Audience(?:\s+Designation)?)\s*(?::|\n)[ \t]*([^\n]+)",
+            clean,
+        )
     if k_m and k_m.group(1).strip().lower().startswith("yes"):
         made_for_kids = True
 
@@ -886,6 +891,100 @@ def _build_qc_contact_sheet(mp4_path: Path, out_jpg: Path, duration_sec: float) 
     return out_jpg
 
 
+def stitch_video_parts(
+    settings: Settings,
+    part_paths: list[Path],
+    out_mp4_path: Path,
+) -> dict[str, Any]:
+    """Concatenate ordered `parts/*.mp4` files losslessly via FFmpeg concat demuxer (re-encodes only if needed)."""
+    if not part_paths:
+        raise ValueError("No video parts provided to stitch.")
+    ordered = [Path(p) for p in part_paths]
+    for p in ordered:
+        if not p.exists() or p.stat().st_size < 10_000:
+            raise FileNotFoundError(f"Video part missing or too small: {p}")
+
+    out_mp4_path.parent.mkdir(parents=True, exist_ok=True)
+    filelist_path = out_mp4_path.parent / "filelist.txt"
+    lines: list[str] = []
+    for p in ordered:
+        escaped = p.resolve().as_posix().replace("'", "'\\''")
+        lines.append(f"file '{escaped}'")
+    filelist_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    ffmpeg_exe = resolve_ffmpeg_exe(settings)
+    stitch_mode = "lossless_copy"
+    copy_cmd = [
+        ffmpeg_exe,
+        "-y",
+        "-hide_banner",
+        "-loglevel", "warning",
+        "-f", "concat",
+        "-safe", "0",
+        "-i", str(filelist_path),
+        "-c", "copy",
+        "-movflags", "+faststart",
+        str(out_mp4_path),
+    ]
+    logger.info("Stitching %d video parts via lossless FFmpeg concat copy...", len(ordered))
+    proc = subprocess.run(copy_cmd, capture_output=True, text=True, check=False)
+    v_probe = probe_media_ffmpeg(out_mp4_path) if proc.returncode == 0 and out_mp4_path.exists() else {}
+    ok_copy = (
+        proc.returncode == 0
+        and bool(v_probe.get("has_video"))
+        and bool(v_probe.get("has_audio"))
+        and int(v_probe.get("width") or 0) > 0
+        and int(v_probe.get("height") or 0) > 0
+        and float(v_probe.get("duration_sec") or 0.0) > 0.0
+    )
+
+    if not ok_copy:
+        stitch_mode = "reencode_fallback"
+        logger.warning(
+            "Lossless concat copy failed/invalid (rc=%s, err=%s); falling back to H.264/AAC re-encode.",
+            proc.returncode,
+            (proc.stderr or "")[-400:],
+        )
+        reenc_cmd = [
+            ffmpeg_exe,
+            "-y",
+            "-hide_banner",
+            "-loglevel", "warning",
+            "-f", "concat",
+            "-safe", "0",
+            "-i", str(filelist_path),
+            "-c:v", "libx264",
+            "-preset", "fast",
+            "-crf", "19",
+            "-pix_fmt", "yuv420p",
+            "-c:a", "aac",
+            "-b:a", "192k",
+            "-ar", "48000",
+            "-ac", "2",
+            "-movflags", "+faststart",
+            str(out_mp4_path),
+        ]
+        proc2 = subprocess.run(reenc_cmd, capture_output=True, text=True, check=False)
+        if proc2.returncode != 0 or not out_mp4_path.exists():
+            raise RuntimeError(f"FFmpeg parts stitch failed ({proc2.returncode}): {(proc2.stderr or '')[-800:]}")
+        v_probe = probe_media_ffmpeg(out_mp4_path)
+
+    dur_sec = float(v_probe.get("duration_sec") or 0.0)
+    qc_sheet = _build_qc_contact_sheet(out_mp4_path, out_mp4_path.parent / "qc_preview.jpg", max(dur_sec, 1.0))
+    return {
+        "video_path": str(out_mp4_path),
+        "qc_sheet_path": str(qc_sheet) if qc_sheet else "",
+        "duration_sec": dur_sec,
+        "width": int(v_probe.get("width") or 0),
+        "height": int(v_probe.get("height") or 0),
+        "fps": float(v_probe.get("fps") or 0.0),
+        "has_audio": bool(v_probe.get("has_audio")),
+        "file_size_mb": round(out_mp4_path.stat().st_size / (1024 * 1024), 2),
+        "parts_stitched": len(ordered),
+        "stitch_mode": stitch_mode,
+    }
+
+
 def _slugify(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", (name or "biopic").strip().lower()).strip("_") or "biopic"
 
@@ -924,13 +1023,14 @@ def run_biopic_pipeline(
     else:
         ready_projects = []
         for p in projects:
-            if p.guide_file_id and p.audio_file_id and p.images:
+            if p.parts or (p.guide_file_id and p.audio_file_id and p.images):
                 ready_projects.append(p)
             else:
                 logger.warning(
-                    "Skipping incomplete %s kit '%s' (guide=%s audio=%s images=%d)",
+                    "Skipping incomplete %s kit '%s' (parts=%d guide=%s audio=%s images=%d)",
                     p.category_folder,
                     p.person_name,
+                    len(p.parts),
                     bool(p.guide_file_id),
                     bool(p.audio_file_id),
                     len(p.images),
@@ -943,22 +1043,26 @@ def run_biopic_pipeline(
     is_doc = "doc" in (job.category_folder or "").lower()
     work_dir = settings.output_dir / ("documentaries" if is_doc else "biopics") / slug
     assets = download_biopic_project_assets(settings, job, work_dir / "assets")
-    spec = parse_integration_guide(str(assets["guide_text"]))
-    if not spec.beats:
-        return {"status": "PARSE_FAILED", "error": f"No beats parsed from {job.guide_file_name}"}
-
     meta = parse_biopic_upload_details(str(assets["upload_text"]), person_name=job.person_name)
     suffix = "Documentary_Hindi_Final.mp4" if is_doc else "Biopic_Hindi_Final.mp4"
     safe_stem = re.sub(r"[^A-Za-z0-9]+", "_", job.person_name).strip("_") or "video"
     out_mp4 = work_dir / f"{safe_stem}_{suffix}"
-    render_info = render_biopic_video(
-        settings,
-        spec,
-        images_dir=assets["images_dir"],  # type: ignore[arg-type]
-        audio_path=assets["audio_path"],  # type: ignore[arg-type]
-        srt_path=assets["srt_path"],  # type: ignore[arg-type]
-        out_mp4_path=out_mp4,
-    )
+
+    part_paths = list(assets.get("part_paths") or [])
+    if part_paths:
+        render_info = stitch_video_parts(settings, part_paths, out_mp4)
+    else:
+        spec = parse_integration_guide(str(assets["guide_text"]))
+        if not spec.beats:
+            return {"status": "PARSE_FAILED", "error": f"No beats parsed from {job.guide_file_name}"}
+        render_info = render_biopic_video(
+            settings,
+            spec,
+            images_dir=assets["images_dir"],  # type: ignore[arg-type]
+            audio_path=assets["audio_path"],  # type: ignore[arg-type]
+            srt_path=assets["srt_path"],  # type: ignore[arg-type]
+            out_mp4_path=out_mp4,
+        )
 
     if not publish:
         return {
@@ -1006,9 +1110,15 @@ def run_biopic_pipeline(
         video_path=up.url,
     )
     if notify_telegram and settings.has_telegram:
+        kind_label = "Documentary" if is_doc else "Biopic"
+        stitch_line = (
+            f"\n• Stitched: {render_info['parts_stitched']} parts ({render_info.get('stitch_mode', 'lossless_copy')})"
+            if render_info.get("parts_stitched")
+            else ""
+        )
         send_telegram_message(
             settings,
-            f"✅ Published Biopic Video!\n• Title: {up.title}\n• Visibility: {up.privacy_status}\n• Link: {up.url}",
+            f"✅ Published {kind_label} Video!\n• Title: {up.title}\n• Visibility: {up.privacy_status}{stitch_line}\n• Link: {up.url}",
         )
     return {
         "status": "PUBLISHED",
