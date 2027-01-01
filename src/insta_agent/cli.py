@@ -419,6 +419,17 @@ def _build_parser() -> argparse.ArgumentParser:
     p_edu.add_argument("--no-telegram", action="store_true")
     p_edu.add_argument("--force", action="store_true", help="Allow re-posting an already uploaded Education Reel folder")
 
+    p_kbio = sub.add_parser(
+        "auto-katha-bio-reel",
+        help="Autonomously upload the next unuploaded Katha Noir biography from Drive `Real Stories/` (preserves original audio)",
+    )
+    p_kbio.add_argument("--folder", default="", help="Optional person folder override (e.g. Pankaj-Tripathi)")
+    p_kbio.add_argument("--no-trial", action="store_true", help="Publish straight to Reels feed instead of Trial")
+    p_kbio.add_argument("--dry-run", action="store_true", help="Download/verify locally without publishing to Instagram")
+    p_kbio.add_argument("--mock", action="store_true")
+    p_kbio.add_argument("--no-telegram", action="store_true")
+    p_kbio.add_argument("--force", action="store_true", help="Allow re-posting an already uploaded biography folder")
+
     p_skill = sub.add_parser(
         "skill-edit",
         help="Run the modular Phase 1 editing skill engine (selective Gemini planner + executor + validator)",
@@ -959,6 +970,24 @@ def main(argv: Sequence[str] | None = None) -> int:
         console.print(res)
         status = str(res.get("status") or "")
         return 0 if status in {"PUBLISHED", "DRY_RUN", "ALL_UPLOADED", "ALREADY_PUBLISHED", "NO_EDU_FOLDER"} else 1
+
+    if args.command == "auto-katha-bio-reel":
+        from insta_agent.katha_noir_bio import run_katha_noir_biography_publish
+
+        stories_db = Database(base_settings.destination_db_path("stories"))
+        res = run_katha_noir_biography_publish(
+            base_settings,
+            stories_db,
+            folder_override=str(args.folder or "").strip(),
+            dry_run=bool(args.dry_run),
+            is_trial=False if args.no_trial else base_settings.enable_trial_reels,
+            mock=bool(args.mock),
+            notify_telegram=not bool(args.no_telegram),
+            force=bool(args.force),
+        )
+        console.print(res)
+        status = str(res.get("status") or "")
+        return 0 if status in {"PUBLISHED", "DRY_RUN", "ALL_UPLOADED", "ALREADY_PUBLISHED", "NO_STORIES_FOLDER"} else 1
 
     if args.command == "youtube-auth":
         from insta_agent.youtube import run_interactive_youtube_oauth

@@ -14,6 +14,10 @@
  *     - 10:47 UTC -> 16:17 IST (Education Reel #3)
  *     - 14:17 UTC -> 19:47 IST (Education Reel #4)
  *     - 16:37 UTC -> 22:07 IST (Education Reel #5)
+ *   Katha Noir (`stories_reels.yml`, 3x daily biographies from Real Stories):
+ *     - 05:07 UTC -> 10:37 IST (Biography #1)
+ *     - 09:47 UTC -> 15:17 IST (Biography #2)
+ *     - 16:07 UTC -> 21:37 IST (Biography #3)
  *   Untold Real YouTube (`youtube_upload.yml`, 4x daily within free 10k API quota):
  *     - 05:37 UTC -> 11:07 IST (Short #1 — Real Stories)
  *     - 09:07 UTC -> 14:37 IST (Biopic #1 — 1080p Long-Form)
@@ -92,6 +96,10 @@ const UTC_SCHEDULE_TABLE = [
   { hour: 10, minute: 47, day: null, workflow: "education_reels.yml", label: "16:17 IST Education Reel #3", inputs: {}, dateInputOverrides: { "2027-01-01": { category: "tech", folder: "OpenAI_EIM1_Daughter_Agent" } } },
   { hour: 14, minute: 17, day: null, workflow: "education_reels.yml", label: "19:47 IST Education Reel #4", inputs: {}, dateInputOverrides: { "2027-01-01": { category: "news", folder: "Kashmir_Snow_Car_CO_Safety" } } },
   { hour: 16, minute: 37, day: null, workflow: "education_reels.yml", label: "22:07 IST Education Reel #5", inputs: {} },
+  // Katha Noir — 3 Biographies/day from Real Stories (skips already-uploaded & TEST folders)
+  { hour: 5, minute: 7, day: null, workflow: "stories_reels.yml", label: "10:37 IST Katha Noir Biography #1", inputs: {} },
+  { hour: 9, minute: 47, day: null, workflow: "stories_reels.yml", label: "15:17 IST Katha Noir Biography #2", inputs: {} },
+  { hour: 16, minute: 7, day: null, workflow: "stories_reels.yml", label: "21:37 IST Katha Noir Biography #3", inputs: {} },
   // Untold Real (YouTube) — 4 Videos/day (Documentary replaces Short #2 every 2nd day starting 2026-12-29)
   { hour: 5, minute: 37, day: null, workflow: "youtube_upload.yml", label: "11:07 IST Untold Real Short #1", inputs: { mode: "short" } },
   { hour: 9, minute: 7, day: null, skipDate: "2026-12-28", workflow: "youtube_upload.yml", label: "14:37 IST Untold Real Biopic #1", inputs: { mode: "biopic" } },
@@ -291,16 +299,20 @@ function buildTimingsView(accountKey = "all", nowDate = new Date()) {
   }
 
   if (accountKey === "katha") {
+    const entries = UTC_SCHEDULE_TABLE.filter((s) => s.workflow === "stories_reels.yml");
+    const nextStr = computeNextSlotSummary(entries, nowDate);
     return {
       text:
         "⏰ Katha Noir Timings (IST)\n" +
         "━━━━━━━━━━━━━━━━━━━━\n" +
-        "• Status: ⏸️ Daily schedule PAUSED\n" +
-        "• Previous slot: 9:00 PM IST (Comic Stories)\n\n" +
-        "You can still publish today's Comic Story Reel manually anytime below.",
+        `• Slot 1 (Biography #1): ${formatUtcToIst12h(5, 7)}\n` +
+        `• Slot 2 (Biography #2): ${formatUtcToIst12h(9, 47)}\n` +
+        `• Slot 3 (Biography #3): ${formatUtcToIst12h(16, 7)}\n\n` +
+        "📖 Publishes unuploaded biographies from Drive `Real Stories/` (zero re-uploads).\n" +
+        `⏭️ Next Post: ${nextStr}`,
       reply_markup: {
         inline_keyboard: [
-          [{ text: "👻 Katha Noir Upload Options", callback_data: "acct:upload:katha" }],
+          [{ text: "👻 Publish Next Biography Now", callback_data: "acct:upload:katha" }],
           navRow,
         ],
       },
@@ -310,6 +322,7 @@ function buildTimingsView(accountKey = "all", nowDate = new Date()) {
   // Overview across all channels
   const rsNext = computeNextSlotSummary(UTC_SCHEDULE_TABLE.filter((s) => s.workflow === "auto_reels.yml"), nowDate);
   const eduNext = computeNextSlotSummary(UTC_SCHEDULE_TABLE.filter((s) => s.workflow === "education_reels.yml"), nowDate);
+  const kathaNext = computeNextSlotSummary(UTC_SCHEDULE_TABLE.filter((s) => s.workflow === "stories_reels.yml"), nowDate);
   const ytNext = computeNextSlotSummary(UTC_SCHEDULE_TABLE.filter((s) => s.workflow === "youtube_upload.yml"), nowDate);
   const overallNext = computeNextSlotSummary(UTC_SCHEDULE_TABLE, nowDate);
   return {
@@ -321,10 +334,11 @@ function buildTimingsView(accountKey = "all", nowDate = new Date()) {
       `   Next: ${rsNext.split("\n")[0]}\n\n` +
       `📚 Education Reels (5/day): 9:47 AM · 1:47 PM · 4:17 PM · 7:47 PM · 10:07 PM\n` +
       `   Next: ${eduNext.split("\n")[0]}\n\n` +
+      `👻 Katha Noir (3/day Biographies): 10:37 AM · 3:17 PM · 9:37 PM\n` +
+      `   Next: ${kathaNext.split("\n")[0]}\n\n` +
       `📺 Untold Real YT (4/day): 11:07 AM · 2:37 PM · 6:47 PM · 9:17 PM\n` +
       `   Today 6:47 PM: ${isDocToday ? "🏔️ Documentary" : "⚡ Short #2"}\n` +
-      `   Next: ${ytNext.split("\n")[0]}\n\n` +
-      `👻 Katha Noir: ⏸️ Paused (manual upload available)`,
+      `   Next: ${ytNext.split("\n")[0]}`,
     reply_markup: {
       inline_keyboard: [
         [
@@ -351,7 +365,7 @@ function buildMenuView(viewKey, nowDate = new Date()) {
         inline_keyboard: [
           [{ text: "😏 RealSarcastic (2D Sarcastic & Emotional)", callback_data: "acct:upload:realsarcastic" }],
           [{ text: "📚 Education Reels (Round-Robin)", callback_data: "acct:upload:education" }],
-          [{ text: "👻 Katha Noir (Comic Stories)", callback_data: "acct:upload:katha" }],
+          [{ text: "👻 Katha Noir (3/day Biographies)", callback_data: "acct:upload:katha" }],
           [{ text: "📺 Untold Real (YouTube)", callback_data: "menu:youtube" }],
           [{ text: "⬆️ Upload My Own Video File to IG", callback_data: "trigger:on_demand_upload:hi" }],
           [{ text: "⬅️ Back to Menu", callback_data: "menu:home" }],
@@ -408,12 +422,12 @@ function buildMenuView(viewKey, nowDate = new Date()) {
   if (viewKey === "acct:upload:katha") {
     return {
       text:
-        "👻 Katha Noir — Comic Stories\n\n" +
-        "Auto-schedule is currently paused. You can publish or preview today's story Reel manually:",
+        "👻 Katha Noir — Real Stories Biographies\n\n" +
+        "Picks the next unuploaded biography from Drive `Real Stories/` (10:37 AM · 3:17 PM · 9:37 PM IST), skips already-uploaded & TEST folders, and preserves original audio:",
       reply_markup: {
         inline_keyboard: [
-          [{ text: "👻 Publish Today's Story Reel", callback_data: "run:stories:false" }],
-          [{ text: "🧪 Dry-Run Story (Preview Only)", callback_data: "run:stories:true" }],
+          [{ text: "👻 Publish Next Biography", callback_data: "run:stories:false" }],
+          [{ text: "🧪 Dry-Run (Verify Only)", callback_data: "run:stories:true" }],
           [
             { text: "⬅️ Accounts", callback_data: "menu:upload" },
             { text: "🏠 Main Menu", callback_data: "menu:home" },
@@ -434,7 +448,7 @@ function buildMenuView(viewKey, nowDate = new Date()) {
           [{ text: "😏 RealSarcastic — Direct IG Upload", callback_data: "trigger:on_demand_publish:hi" }],
           [{ text: "😏 RealSarcastic — Telegram Chat Only", callback_data: "trigger:on_demand_dry_run:hi" }],
           [{ text: "📚 Education Reel (Next Category)", callback_data: "run:education:false" }],
-          [{ text: "👻 Katha Noir — Today's Story", callback_data: "run:stories:false" }],
+          [{ text: "👻 Katha Noir — Next Biography", callback_data: "run:stories:false" }],
           [{ text: "⬅️ Back to Menu", callback_data: "menu:home" }],
         ],
       },
@@ -1326,7 +1340,7 @@ export default {
         if (cbData.startsWith("run:stories:")) {
           const [, , dryFlag] = cbData.split(":");
           const isDry = dryFlag === "true";
-          const label = `Katha Noir Story Reel${isDry ? " (Dry-Run)" : ""}`;
+          const label = `Katha Noir Biography${isDry ? " (Dry-Run)" : ""}`;
           await answerCallbackQuery(env, cb.id, `Starting ${label}...`);
           await handleNamedDispatch(
             env,
@@ -1336,8 +1350,8 @@ export default {
             { dry_run: isDry },
             label,
             isDry
-              ? "Preparing today's Comic Story Reel preview (~1–2 min)."
-              : "Fetching today's Comic Story Reel from Drive and publishing to @katha.noir79 (~1–2 min)."
+              ? "Picking next unuploaded biography from Real Stories/ and verifying locally (~1 min)."
+              : "Picking next unuploaded biography from Real Stories/, preserving original audio, and publishing to @katha.noir79 (~1–2 min)."
           );
           return Response.json({ ok: true });
         }

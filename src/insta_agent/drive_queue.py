@@ -2283,3 +2283,250 @@ def download_education_reel(
         _run_dl(None, None)
 
     return vid_path, info_text
+
+
+# --- Katha Noir Real Stories Biography Queue (`AI Reel Agent Content / Real Stories/`) ---
+
+SEEDED_KATHA_NOIR_BIOGRAPHIES: tuple[dict[str, str], ...] = (
+    {"folder_id": "1VMYCagXtvOKHgMxXfgtaOM6wfkTMd9c4", "folder_name": "CarryMinati"},
+    {"folder_id": "1ZJmzD_SakVgpabENgRNKV5Soo70Vqt67", "folder_name": "APJ-Abdul-Kalam"},
+    {"folder_id": "1OXIWd72Iqz-gITuSZLeZPIuDsg2bR2CN", "folder_name": "Rohit-Sharma"},
+    {"folder_id": "1VhGZDAcV04auOH2X3BQhMG63NQQvamTu", "folder_name": "Elon-Musk"},
+    {"folder_id": "1ojOY7RP6Xw2ZwJFCfdYFmerlM3cnvLXr", "folder_name": "Diljit-Dosanjh"},
+    {"folder_id": "1jXjOKVJKgC3US3sVUvTPCzO-O4rdBMzE", "folder_name": "Elvish-Yadav"},
+    {"folder_id": "1BXeGuOV3Ahed3Za-zVjWcWYsvtjVsM05", "folder_name": "MS-Dhoni"},
+    {"folder_id": "1D0K4SqzEa8G-w-cYrn7zhaXViwb9WazY", "folder_name": "Sidhu-MooseWala"},
+    {"folder_id": "1FR22NoGJaHmSwKF88oNGOhwqKmKxASNW", "folder_name": "Sidhu-MooseWala-TEST"},
+    {"folder_id": "100EP8wnP4C7hhiTNwZa5hyvJ2Ilq-wy_", "folder_name": "Samay-Raina"},
+    {"folder_id": "1-OVKay3kfBn2XmvK-NZWT5vaMp1VHmx0", "folder_name": "Alakh-Pandey"},
+    {"folder_id": "1Zm4K9LD9iE0Zn7dubbcosocvnB6DNkn8", "folder_name": "Mortal"},
+    {"folder_id": "1Yz110HFInHUdLi-yfgElunF0jwnZvcJm", "folder_name": "Ratan-Tata"},
+    {"folder_id": "10BPATlk3-i1FJ2P2Ch7xeRQKzlPDxsZc", "folder_name": "Virat-Kohli"},
+    {"folder_id": "1HBKpfJe4EHiI6WlMLKt39biTUov6xtw-", "folder_name": "Gullu"},
+    {"folder_id": "1-wxPO_4eaS5prEBoUEpySX4DC8f2OXiU", "folder_name": "Qazi"},
+    {"folder_id": "1FqZngN54ztxQKp1bXGt3SoKxGQtE6ENo", "folder_name": "Jonathan"},
+    {"folder_id": "1WDkQzzmZpGvyC06Yh9_yagDlCQjDO8Xq", "folder_name": "Scout-Qazi-Gullu"},
+    {"folder_id": "1Tp_JSqcoN1gQhkTtTY3xrrNVfDL3wSyU", "folder_name": "Shaheedi-Diwas"},
+    {"folder_id": "1SOF0GIW_vpmN8f5bwGHHUIArgt5fA_ay", "folder_name": "Jonathan-Scout-Friendship"},
+    {"folder_id": "1zAj0Ak6-bfsN5-g_9xBZsdYS2UfPg0V1", "folder_name": "ScoutOP"},
+)
+
+
+def ensure_seeded_katha_biographies(db: object) -> int:
+    """Idempotently mark already-published Katha Noir biographies + TEST folders in DB."""
+    if not (hasattr(db, "get_edited_drive_folder_ids") and hasattr(db, "record_drive_edit")):
+        return 0
+    existing = set(db.get_edited_drive_folder_ids())  # type: ignore[attr-defined]
+    inserted = 0
+    for rec in SEEDED_KATHA_NOIR_BIOGRAPHIES:
+        fid = rec["folder_id"].strip()
+        if fid in existing:
+            continue
+        db.record_drive_edit(  # type: ignore[attr-defined]
+            folder_id=fid,
+            folder_name=rec["folder_name"],
+            category_name="katha_bio",
+            edit_style="katha_noir_biography",
+            destination="stories",
+            music_title="original_bio_audio",
+            video_path="pre_uploaded_on_ig",
+        )
+        existing.add(fid)
+        inserted += 1
+    return inserted
+
+
+@dataclass(frozen=True)
+class DriveBiographyItem:
+    folder_id: str
+    folder_name: str
+    video_file_id: str
+    video_file_name: str
+    caption_file_id: str = ""
+    caption_file_name: str = ""
+    caption_mime_type: str = ""
+    cover_file_id: str = ""
+    cover_file_name: str = ""
+
+
+def _is_test_bio_folder(name: str) -> bool:
+    low = (name or "").strip().lower()
+    return low.endswith("-test") or low.endswith("_test") or " - test" in low
+
+
+def choose_next_katha_biography(
+    settings: Settings,
+    db: object,
+    *,
+    folder_override: str = "",
+    force: bool = False,
+) -> tuple[bool, DriveBiographyItem | None]:
+    """Select the next unuploaded biography subfolder under `AI Reel Agent Content / Real Stories/`."""
+    ensure_seeded_katha_biographies(db)
+    root_id = settings.drive_root_folder_id.strip() or DRIVE_ROOT_FOLDER_ID
+    if not root_id:
+        return False, None
+    root_children = list_drive_children(settings, root_id)
+    stories_root = next(
+        (
+            c
+            for c in root_children
+            if c.is_folder
+            and any(k in c.name.lower() for k in ("real stories", "real_stories", "real story"))
+        ),
+        None,
+    )
+    if stories_root is None:
+        return False, None
+
+    edited_ids: set[str] = set()
+    if not force:
+        if hasattr(db, "get_edited_drive_folder_ids"):
+            edited_ids = set(db.get_edited_drive_folder_ids())  # type: ignore[attr-defined]
+        for rec in SEEDED_KATHA_NOIR_BIOGRAPHIES:
+            edited_ids.add(rec["folder_id"])
+
+    override_low = (folder_override or "").strip().lower()
+    override_compact = re.sub(r"[\s_\-]+", "", override_low)
+
+    subfolders = sorted(
+        [
+            f
+            for f in list_drive_children(settings, stories_root.id)
+            if f.is_folder
+            and not any(k in f.name.lower() for k in ARCHIVE_FOLDER_KEYWORDS)
+            and (override_low or not _is_test_bio_folder(f.name))
+        ],
+        key=lambda x: _natural_sort_key(x.name),
+    )
+
+    for sf in subfolders:
+        if override_low:
+            sfl = sf.name.strip().lower()
+            sfc = re.sub(r"[\s_\-]+", "", sfl)
+            if (
+                sfl != override_low
+                and override_low not in sfl
+                and (not override_compact or override_compact not in sfc)
+            ):
+                continue
+        if not force and sf.id in edited_ids:
+            continue
+        files = [f for f in list_drive_children(settings, sf.id) if not f.is_folder]
+        # Prefer biography_reel.mp4 or first video file
+        vid = next(
+            (f for f in files if _is_yt_video(f) and "biography" in f.name.lower()),
+            None,
+        ) or next((f for f in files if _is_yt_video(f)), None)
+        if vid is None:
+            continue
+        if not force and vid.id in edited_ids:
+            continue
+
+        cap_file = next(
+            (
+                f
+                for f in files
+                if any(k in f.name.lower() for k in ("caption", "script_and_caption", "reel_info"))
+                and (_is_google_doc_mime(f.mime_type) or f.name.lower().endswith((".txt", ".md")))
+            ),
+            None,
+        )
+        if cap_file is None:
+            cap_file = next(
+                (
+                    f
+                    for f in files
+                    if "youtube_info" in f.name.lower()
+                    and (_is_google_doc_mime(f.mime_type) or f.name.lower().endswith((".txt", ".md")))
+                ),
+                None,
+            )
+
+        cover_file = next(
+            (
+                f
+                for f in files
+                if "cover" in f.name.lower()
+                and (
+                    f.mime_type.lower().startswith("image/")
+                    or Path(f.name).suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"}
+                )
+            ),
+            None,
+        )
+        return (
+            True,
+            DriveBiographyItem(
+                folder_id=sf.id,
+                folder_name=sf.name.strip(),
+                video_file_id=vid.id,
+                video_file_name=vid.name.strip(),
+                caption_file_id=cap_file.id if cap_file else "",
+                caption_file_name=cap_file.name.strip() if cap_file else "",
+                caption_mime_type=cap_file.mime_type if cap_file else "",
+                cover_file_id=cover_file.id if cover_file else "",
+                cover_file_name=cover_file.name.strip() if cover_file else "",
+            ),
+        )
+
+    return True, None
+
+
+def download_katha_biography(
+    settings: Settings,
+    item: DriveBiographyItem,
+    dest_dir: Path,
+) -> tuple[Path, str, Path | None]:
+    """Download a Katha Noir biography MP4, optional caption doc, and optional cover image."""
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    vid_path = dest_dir / (item.video_file_name or "biography_reel.mp4")
+    caption_text = ""
+    cover_path: Path | None = None
+
+    def _run_dl(client: httpx.Client | None, headers: dict[str, str] | None) -> None:
+        nonlocal caption_text, cover_path
+        _download_drive_file_or_doc(
+            settings,
+            file_id=item.video_file_id,
+            mime_type="video/mp4",
+            out_path=vid_path,
+            client=client,
+            headers=headers,
+        )
+        if item.caption_file_id:
+            cap_out = dest_dir / "caption_info.txt"
+            _download_drive_file_or_doc(
+                settings,
+                file_id=item.caption_file_id,
+                mime_type=item.caption_mime_type,
+                out_path=cap_out,
+                client=client,
+                headers=headers,
+                export_txt=True,
+            )
+            if cap_out.exists():
+                caption_text = cap_out.read_text(encoding="utf-8-sig", errors="replace")
+        if item.cover_file_id:
+            ext = Path(item.cover_file_name).suffix.lower() or ".jpg"
+            c_out = dest_dir / f"drive_cover{ext}"
+            _download_drive_file_or_doc(
+                settings,
+                file_id=item.cover_file_id,
+                mime_type="",
+                out_path=c_out,
+                client=client,
+                headers=headers,
+            )
+            if c_out.exists() and c_out.stat().st_size > 1000:
+                cover_path = c_out
+
+    if settings.has_drive_api:
+        token = _get_drive_access_token(settings)
+        headers = {"Authorization": f"Bearer {token}"}
+        with httpx.Client(timeout=180.0, follow_redirects=True) as client:
+            _run_dl(client, headers)
+    else:
+        _run_dl(None, None)
+
+    return vid_path, caption_text, cover_path

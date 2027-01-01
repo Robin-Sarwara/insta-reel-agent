@@ -1,45 +1,40 @@
-name: Katha Noir Auto Stories (Daily 9:00 PM IST)
+name: "Katha Noir Biographies (3x Daily - Real Stories)"
 
-# Publishes today's ready narrated story Reel from `AI Reel Agent Content / Comic Stories / YYYY-MM-DD`
-# straight to `@katha.noir79` every day at 9:00 PM IST (zero Telegram prompts — upload notification only).
+# Publishes 3 Biography Reels per day from `AI Reel Agent Content / Real Stories/`
+# straight to `@katha.noir79`, tracking every published & pre-uploaded person in R2 `agent_stories.db`.
 #
-# Exact IST schedule (zero overlap with `hi` 20:47 IST or `machines` 09:47/21:47 IST):
-#   - 15:30 UTC -> 21:00 IST (9:00 PM IST daily)
+# Exact IST schedule triggered via Cloudflare Worker `insta-reel-cron` (workflow_dispatch):
+#   - 05:07 UTC -> 10:37 AM IST (Katha Noir Biography #1)
+#   - 09:47 UTC -> 03:17 PM IST (Katha Noir Biography #2)
+#   - 16:07 UTC -> 09:37 PM IST (Katha Noir Biography #3)
+# (Native GitHub `schedule:` omitted so ONLY Cloudflare Worker fires — exact minute, zero duplicates!)
 on:
-  # PAUSED by user — uncomment to resume daily 9:00 PM IST schedule
-  # schedule:
-  #   - cron: '30 15 * * *'
   workflow_dispatch:
     inputs:
       dry_run:
-        description: 'Prepare locally only (do not publish to Instagram)'
+        description: 'Download & verify locally only (do not publish to Instagram)'
         required: false
         default: false
         type: boolean
-      date:
-        description: 'Optional YYYY-MM-DD date folder override (defaults to today IST)'
+      folder:
+        description: 'Optional person folder override (e.g. Pankaj-Tripathi)'
         required: false
         default: ''
         type: string
       force:
-        description: 'Re-upload even if Drive file ID was already recorded'
+        description: 'Re-upload even if folder was already recorded as uploaded'
         required: false
         default: false
         type: boolean
-      part_id:
-        description: 'Optional legacy Drive part folder ID override'
-        required: false
-        default: ''
-        type: string
 
 concurrency:
   group: insta-reel-agent-stories
   cancel-in-progress: false
 
 jobs:
-  publish-story-reel:
+  publish-katha-biography:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 25
 
     env:
       PYTHONIOENCODING: utf-8
@@ -79,12 +74,6 @@ jobs:
           python-version: '3.12'
           cache: 'pip'
 
-      - name: Cache HuggingFace MMS-300M alignment model
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/huggingface
-          key: hf-mms-align-v1
-
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
@@ -95,27 +84,23 @@ jobs:
         run: |
           python -m insta_agent sync-state --account stories --direction pull
 
-      - name: Upload today's Comic Stories Reel to Katha Noir
+      - name: Pick next unuploaded biography from Drive Real Stories & publish
         env:
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
-          INPUT_DATE: ${{ inputs.date }}
+          INPUT_FOLDER: ${{ inputs.folder }}
           INPUT_FORCE: ${{ inputs.force }}
-          INPUT_PART_ID: ${{ inputs.part_id }}
         run: |
-          ARGS=()
+          ARGS=(--no-trial)
           if [ "$INPUT_DRY_RUN" = "true" ]; then
             ARGS+=(--dry-run)
           fi
-          if [ -n "$INPUT_DATE" ]; then
-            ARGS+=(--date "$INPUT_DATE")
+          if [ -n "$INPUT_FOLDER" ]; then
+            ARGS+=(--folder "$INPUT_FOLDER")
           fi
           if [ "$INPUT_FORCE" = "true" ]; then
             ARGS+=(--force)
           fi
-          if [ -n "$INPUT_PART_ID" ]; then
-            ARGS+=(--part-id "$INPUT_PART_ID")
-          fi
-          python -m insta_agent auto-story-publish "${ARGS[@]}"
+          python -m insta_agent auto-katha-bio-reel "${ARGS[@]}"
 
       - name: Push updated SQLite DB for Katha Noir to Cloudflare R2
         if: always() && steps.pull_state.outcome == 'success' && inputs.dry_run != true
@@ -126,7 +111,7 @@ jobs:
         if: failure()
         run: |
           if [ -n "$TELEGRAM_BOT_TOKEN" ] && [ -n "$TELEGRAM_CHAT_ID" ]; then
-            MSG="[FAILED] Katha Noir Auto Story run failed: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            MSG="[FAILED] Katha Noir Biography run failed: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
             curl -sS -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
               -d "chat_id=${TELEGRAM_CHAT_ID}" \
               --data-urlencode "text=${MSG}" >/dev/null || true
