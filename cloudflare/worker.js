@@ -88,9 +88,9 @@ const UTC_SCHEDULE_TABLE = [
   { hour: 17, minute: 41, day: 0, workflow: "auto_reels.yml", label: "Sun 23:11 IST RealSarcastic insights", inputs: { action: "insights", account: "hi" } },
   // Education Reels — 5 Reels/day (strict round-robin across all categories; Cars/Bikes stopped)
   { hour: 4, minute: 17, day: null, workflow: "education_reels.yml", label: "09:47 IST Education Reel #1", inputs: {} },
-  { hour: 8, minute: 17, day: null, workflow: "education_reels.yml", label: "13:47 IST Education Reel #2", inputs: {} },
-  { hour: 10, minute: 47, day: null, workflow: "education_reels.yml", label: "16:17 IST Education Reel #3", inputs: {} },
-  { hour: 14, minute: 17, day: null, workflow: "education_reels.yml", label: "19:47 IST Education Reel #4", inputs: {} },
+  { hour: 8, minute: 17, day: null, workflow: "education_reels.yml", label: "13:47 IST Education Reel #2", inputs: {}, dateInputOverrides: { "2027-01-01": { category: "news", folder: "Kinnaur_Scorpio_Black_Ice_Safety" } } },
+  { hour: 10, minute: 47, day: null, workflow: "education_reels.yml", label: "16:17 IST Education Reel #3", inputs: {}, dateInputOverrides: { "2027-01-01": { category: "tech", folder: "OpenAI_EIM1_Daughter_Agent" } } },
+  { hour: 14, minute: 17, day: null, workflow: "education_reels.yml", label: "19:47 IST Education Reel #4", inputs: {}, dateInputOverrides: { "2027-01-01": { category: "news", folder: "Kashmir_Snow_Car_CO_Safety" } } },
   { hour: 16, minute: 37, day: null, workflow: "education_reels.yml", label: "22:07 IST Education Reel #5", inputs: {} },
   // Untold Real (YouTube) — 4 Videos/day (Documentary replaces Short #2 every 2nd day starting 2026-12-29)
   { hour: 5, minute: 37, day: null, workflow: "youtube_upload.yml", label: "11:07 IST Untold Real Short #1", inputs: { mode: "short" } },
@@ -236,6 +236,15 @@ function buildTimingsView(accountKey = "all", nowDate = new Date()) {
   if (accountKey === "education" || accountKey === "apex") {
     const entries = UTC_SCHEDULE_TABLE.filter((s) => s.workflow === "education_reels.yml");
     const nextStr = computeNextSlotSummary(entries, nowDate);
+    const pinnedLines = entries
+      .map((s) => {
+        const ov = s.dateInputOverrides && s.dateInputOverrides[utcToday];
+        if (!ov || !ov.folder) return "";
+        const catTag = ov.category ? ` (${ov.category})` : "";
+        return `📌 Today ${formatUtcToIst12h(s.hour, s.minute)} pinned: ${ov.folder}${catTag}`;
+      })
+      .filter(Boolean);
+    const pinnedNote = pinnedLines.length ? `\n${pinnedLines.join("\n")}\n` : "";
     return {
       text:
         "⏰ Education Reels Timings (IST)\n" +
@@ -244,8 +253,9 @@ function buildTimingsView(accountKey = "all", nowDate = new Date()) {
         `• Slot 2: ${formatUtcToIst12h(8, 17)} (next category)\n` +
         `• Slot 3: ${formatUtcToIst12h(10, 47)} (next category)\n` +
         `• Slot 4: ${formatUtcToIst12h(14, 17)} (next category)\n` +
-        `• Slot 5: ${formatUtcToIst12h(16, 37)} (next category)\n\n` +
-        `🔁 Rotates through ALL categories before repeating.\n` +
+        `• Slot 5: ${formatUtcToIst12h(16, 37)} (next category)\n` +
+        pinnedNote +
+        `\n🔁 Rotates through ALL categories before repeating.\n` +
         `⏭️ Next Post: ${nextStr}`,
       reply_markup: {
         inline_keyboard: [
