@@ -421,14 +421,20 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p_kbio = sub.add_parser(
         "auto-katha-bio-reel",
-        help="Autonomously upload the next unuploaded Katha Noir biography from Drive `Real Stories/` (preserves original audio)",
+        help="Autonomously upload the next unuploaded Katha Noir biography or documentary from Drive `Real Stories/` (preserves original audio)",
     )
-    p_kbio.add_argument("--folder", default="", help="Optional person folder override (e.g. Pankaj-Tripathi)")
+    p_kbio.add_argument(
+        "--type",
+        choices=["biography", "documentary"],
+        default="biography",
+        help="Content subfolder under Real Stories/ to pull from (default: biography)",
+    )
+    p_kbio.add_argument("--folder", default="", help="Optional person/topic folder override (e.g. Pankaj-Tripathi)")
     p_kbio.add_argument("--no-trial", action="store_true", help="Publish straight to Reels feed instead of Trial")
     p_kbio.add_argument("--dry-run", action="store_true", help="Download/verify locally without publishing to Instagram")
     p_kbio.add_argument("--mock", action="store_true")
     p_kbio.add_argument("--no-telegram", action="store_true")
-    p_kbio.add_argument("--force", action="store_true", help="Allow re-posting an already uploaded biography folder")
+    p_kbio.add_argument("--force", action="store_true", help="Allow re-posting an already uploaded biography/documentary folder")
 
     p_skill = sub.add_parser(
         "skill-edit",
@@ -978,6 +984,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         res = run_katha_noir_biography_publish(
             base_settings,
             stories_db,
+            content_type=str(args.type or "biography"),
             folder_override=str(args.folder or "").strip(),
             dry_run=bool(args.dry_run),
             is_trial=False if args.no_trial else base_settings.enable_trial_reels,

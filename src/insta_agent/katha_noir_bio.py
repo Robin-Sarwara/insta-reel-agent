@@ -1,10 +1,13 @@
-"""Autonomous 3x/day Biography Reels publisher for Katha Noir (`@katha.noir79`).
+"""Autonomous 4x/day Real Stories publisher for Katha Noir (`@katha.noir79`).
 
-Reads ready-to-post Biography Reels from `AI Reel Agent Content / Real Stories / <Person>/`:
-- Seeds all 21 already-published/TEST folders so no person's biography is ever re-uploaded.
+Publishes 3 Biographies + 1 Documentary per day from:
+- `AI Reel Agent Content / Real Stories / Biography / <Person>/`
+- `AI Reel Agent Content / Real Stories / Real Documentaries / <Topic>/`
+
+- Seeds all 21 already-published/TEST biography folders so no item is ever re-uploaded.
 - Preserves original narration & BGM audio untouched (`-c copy -movflags +faststart` with H.264/AAC fallback).
 - Uses `parse_2d_reel_info()` for clean captions/hashtags, falling back to Gemini-generated
-  Roman Hindi Katha Noir copy when a folder has only `biography_reel.mp4` (e.g. Pankaj-Tripathi, Milkha-Singh).
+  Roman Hindi Katha Noir copy when a folder has only the video MP4.
 - Tracks every upload in persistent SQLite `drive_edit_history` (synced to Cloudflare R2 `stories` DB)
   AND exports `data/katha_noir_biography_tracker.csv` locally.
 """
@@ -43,24 +46,25 @@ logger = logging.getLogger(__name__)
 
 
 def write_katha_biography_tracker_csv(db: Database, csv_path: Path) -> Path:
-    """Export a readable CSV tracking every uploaded/seeded Katha Noir biography."""
-    rows: list[tuple[str, str, str, str]] = []
+    """Export a readable CSV tracking every uploaded/seeded Katha Noir biography & documentary."""
+    rows: list[tuple[str, str, str, str, str]] = []
     with db._connect() as conn:  # noqa: SLF001 - intentional internal export
         cur = conn.execute(
             """
-            SELECT created_at, folder_name, folder_id
+            SELECT created_at, category_name, folder_name, folder_id
             FROM drive_edit_history
-            WHERE category_name = 'katha_bio'
+            WHERE category_name IN ('katha_bio', 'katha_doc')
             ORDER BY created_at ASC, id ASC
             """
         )
-        for created_at, folder_name, folder_id in cur.fetchall():
-            rows.append((str(created_at or ""), str(folder_name or ""), str(folder_id or ""), "UPLOADED"))
+        for created_at, category_name, folder_name, folder_id in cur.fetchall():
+            ctype = "documentary" if str(category_name or "") == "katha_doc" else "biography"
+            rows.append((str(created_at or ""), ctype, str(folder_name or ""), str(folder_id or ""), "UPLOADED"))
 
     csv_path.parent.mkdir(parents=True, exist_ok=True)
     with csv_path.open("w", encoding="utf-8", newline="") as fh:
         writer = csv.writer(fh)
-        writer.writerow(["uploaded_at", "person_folder", "folder_id", "status"])
+        writer.writerow(["uploaded_at", "content_type", "folder_name", "folder_id", "status"])
         writer.writerows(rows)
     return csv_path
 
@@ -69,29 +73,51 @@ def _generate_biography_caption(
     settings: Settings,
     person_name: str,
     *,
+    content_type: str = "biography",
     mock: bool = False,
 ) -> tuple[str, list[str]]:
     """Generate a concise 2-3 line Roman Hindi Katha Noir caption + 5 hashtags."""
-    display_name = re.sub(r"[-_]+", " ", (person_name or "").strip()).strip() or "Legend"
+    is_doc = str(content_type or "").strip().lower().startswith("doc")
+    display_name = re.sub(r"[-_]+", " ", (person_name or "").strip()).strip() or ("Real Event" if is_doc else "Legend")
     slug_tag = re.sub(r"[^A-Za-z0-9]", "", display_name)
-    fallback_tags = [t for t in (slug_tag, "Biography", "RealStory", "Inspiration", "KathaNoir") if len(t) >= 2][:5]
-    fallback_caption = (
-        f"{display_name} ki asli kahani — sangharsh se safalta tak ka ek aisa safar jo dil chhoo jaata hai.\n\n"
-        f"Aapko {display_name} ki sabse pasandeeda baat kya lagti hai? Comment mein batao! 👇"
-    )
+    if is_doc:
+        fallback_tags = [t for t in (slug_tag, "Documentary", "RealStory", "KathaNoir", "TrueEvents") if len(t) >= 2][:5]
+        fallback_caption = (
+            f"{display_name} — ek aisi asli ghatna jisne itihaas badal diya.\n\n"
+            f"Is kahani ka sabse bada turning point aapko kaunsa laga? Comment mein batao! 👇"
+        )
+    else:
+        fallback_tags = [t for t in (slug_tag, "Biography", "RealStory", "Inspiration", "KathaNoir") if len(t) >= 2][:5]
+        fallback_caption = (
+            f"{display_name} ki asli kahani — sangharsh se safalta tak ka ek aisa safar jo dil chhoo jaata hai.\n\n"
+            f"Aapko {display_name} ki sabse pasandeeda baat kya lagti hai? Comment mein batao! 👇"
+        )
     if mock or not settings.has_gemini:
         return fallback_caption, fallback_tags
 
-    prompt = (
-        f"Write a short, emotional Instagram Reel caption in Roman Hindi (Hinglish) for a biography video about '{display_name}' "
-        f"posted on the channel @katha.noir79 (Katha Noir — Real Stories & Biographies).\n"
-        "Requirements:\n"
-        "- 2 to 3 crisp lines highlighting their struggle and iconic legacy.\n"
-        "- End with a short comment-provoking question.\n"
-        "- No hashtags inside the caption text.\n"
-        "- Return STRICT JSON ONLY: {\"caption\": \"...\", \"hashtags\": [\"tag1\", \"tag2\", \"tag3\", \"tag4\", \"tag5\"]}\n"
-        "- Each hashtag must be alphanumeric without '#', and include the person's name + Biography + RealStory."
-    )
+    if is_doc:
+        prompt = (
+            f"Write a short, gripping Instagram Reel caption in Roman Hindi (Hinglish) for a mini-documentary Reel about '{display_name}' "
+            f"posted on @katha.noir79 (Katha Noir — Real Stories, Biographies & Documentaries).\n"
+            "Requirements:\n"
+            "- 2 to 3 crisp, respectful, factually accurate lines capturing what happened and why it mattered.\n"
+            "- Do NOT invent unverified anecdotes or sensationalize.\n"
+            "- End with a short comment-provoking question.\n"
+            "- No hashtags inside the caption text.\n"
+            "- Return STRICT JSON ONLY: {\"caption\": \"...\", \"hashtags\": [\"tag1\", \"tag2\", \"tag3\", \"tag4\", \"tag5\"]}\n"
+            "- Each hashtag must be alphanumeric without '#', and include the topic + Documentary + RealStory + KathaNoir."
+        )
+    else:
+        prompt = (
+            f"Write a short, emotional Instagram Reel caption in Roman Hindi (Hinglish) for a biography video about '{display_name}' "
+            f"posted on the channel @katha.noir79 (Katha Noir — Real Stories & Biographies).\n"
+            "Requirements:\n"
+            "- 2 to 3 crisp lines highlighting their real struggle and iconic legacy. Stick strictly to verified facts; do NOT invent unverified jobs or anecdotes.\n"
+            "- End with a short comment-provoking question.\n"
+            "- No hashtags inside the caption text.\n"
+            "- Return STRICT JSON ONLY: {\"caption\": \"...\", \"hashtags\": [\"tag1\", \"tag2\", \"tag3\", \"tag4\", \"tag5\"]}\n"
+            "- Each hashtag must be alphanumeric without '#', and include the person's name + Biography + RealStory."
+        )
     try:
         client = genai.Client(api_key=settings.gemini_api_key)
         model_name = settings.gemini_utility_model or "gemini-3.5-flash-lite"
@@ -156,6 +182,7 @@ def run_katha_noir_biography_publish(
     settings: Settings,
     db: Database,
     *,
+    content_type: str = "biography",
     folder_override: str = "",
     dry_run: bool = False,
     is_trial: bool = False,
@@ -163,13 +190,22 @@ def run_katha_noir_biography_publish(
     notify_telegram: bool = True,
     force: bool = False,
 ) -> dict[str, Any]:
-    """Pick the next unuploaded Katha Noir biography from Drive `Real Stories/`, preserve audio, and publish."""
+    """Pick the next unuploaded Katha Noir biography or documentary from Drive `Real Stories/` and publish."""
+    eff_type = "documentary" if str(content_type or "").strip().lower().startswith("doc") else "biography"
+    is_doc = eff_type == "documentary"
+    label_title = "Documentary" if is_doc else "Biography"
+    db_category = "katha_doc" if is_doc else "katha_bio"
+    db_style = "katha_noir_documentary" if is_doc else "katha_noir_biography"
+    db_music = "original_doc_audio" if is_doc else "original_bio_audio"
+    dir_prefix = "katha_doc" if is_doc else "katha_bio"
+
     target_cfg = settings.for_edit_destination("stories")
     ensure_seeded_katha_biographies(db)
 
     stories_exists, item = choose_next_katha_biography(
         settings,
         db,
+        content_type=eff_type,  # type: ignore[arg-type]
         folder_override=folder_override,
         force=force,
     )
@@ -177,21 +213,23 @@ def run_katha_noir_biography_publish(
     write_katha_biography_tracker_csv(db, tracker_csv)
 
     if not stories_exists or item is None:
-        reason = "Real Stories folder not found" if not stories_exists else "all biographies uploaded"
-        logger.info("No pending Katha Noir biography in Drive (%s).", reason)
+        subfolder_hint = "Real Stories/Real Documentaries/" if is_doc else "Real Stories/Biography/"
+        reason = f"{subfolder_hint} folder not found" if not stories_exists else f"all {eff_type} reels uploaded"
+        logger.info("No pending Katha Noir %s in Drive (%s).", eff_type, reason)
         if notify_telegram and target_cfg.has_telegram and not dry_run and not mock:
             send_telegram_message(
                 target_cfg,
-                f"ℹ️ [Katha Noir] No pending biographies in Drive ({reason}). Add new folders under `Real Stories/`!",
+                f"ℹ️ [Katha Noir] No pending {eff_type} reels in Drive ({reason}). Add new folders under `{subfolder_hint}`!",
             )
         return {
             "status": "ALL_UPLOADED" if stories_exists else "NO_STORIES_FOLDER",
+            "content_type": eff_type,
             "tracker_csv": str(tracker_csv),
         }
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-    stem = re.sub(r"[^a-zA-Z0-9_-]", "_", item.folder_name) or "biography"
-    job_dir = settings.output_dir / f"katha_bio_{stem}_{stamp}"
+    stem = re.sub(r"[^a-zA-Z0-9_-]", "_", item.folder_name) or eff_type
+    job_dir = settings.output_dir / f"{dir_prefix}_{stem}_{stamp}"
     work_dir = job_dir / "_work"
     dl_dir = work_dir / "dl"
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -215,7 +253,12 @@ def run_katha_noir_biography_publish(
             parsed_title = parsed.quote or parsed_title
 
     if not caption_body:
-        caption_body, raw_hashtags = _generate_biography_caption(target_cfg, item.folder_name, mock=mock)
+        caption_body, raw_hashtags = _generate_biography_caption(
+            target_cfg,
+            item.folder_name,
+            content_type=eff_type,
+            mock=mock,
+        )
 
     hashtags = sanitize_hashtags(raw_hashtags, "motivational", language="hi")[:5]
     tag_str = " ".join(f"#{t.lstrip('#')}" for t in hashtags)
@@ -246,7 +289,7 @@ def run_katha_noir_biography_publish(
             check=False,
         )
         if proc.returncode != 0 or not final_mp4.exists():
-            raise RuntimeError(f"FFmpeg Katha Noir biography remux failed: {(proc.stderr or '')[-400:]}")
+            raise RuntimeError(f"FFmpeg Katha Noir {eff_type} remux failed: {(proc.stderr or '')[-400:]}")
 
     cover_png = job_dir / "cover.png"
     _prepare_cover_png(ffmpeg_exe, drive_cover, final_mp4, cover_png)
@@ -257,16 +300,16 @@ def run_katha_noir_biography_publish(
         pillar="motivational",
         hook=parsed_title[:100],
         payoff="",
-        visual_prompt=f"Drive Real Stories/{item.folder_name}",
-        audio_mood="original_bio_audio",
+        visual_prompt=f"Drive Real Stories/{item.bucket_folder_name or label_title}/{item.folder_name}",
+        audio_mood=db_music,
         mood="motivational",
         caption=caption_body,
         hashtags=hashtags,
     )
     audio_meta = AudioTrack(
-        audio_id=f"kathabio:{item.folder_id}",
+        audio_id=f"{db_category}:{item.folder_id}",
         source="synthetic",
-        title=f"{parsed_title} Biography Audio"[:80],
+        title=f"{parsed_title} {label_title} Audio"[:80],
         duration_ms=int(round(dur_sec * 1000)),
     )
     reel_id = db.create_reel(
@@ -281,9 +324,11 @@ def run_katha_noir_biography_publish(
     if dry_run:
         return {
             "status": "DRY_RUN",
+            "content_type": eff_type,
             "reel_id": reel_id,
             "folder_id": item.folder_id,
             "folder_name": item.folder_name,
+            "bucket_folder_name": item.bucket_folder_name,
             "video_file_name": item.video_file_name,
             "used_drive_cover": drive_cover is not None,
             "used_drive_caption": bool(caption_text.strip()),
@@ -311,10 +356,10 @@ def run_katha_noir_biography_publish(
     db.record_drive_edit(
         folder_id=item.folder_id,
         folder_name=item.folder_name,
-        category_name="katha_bio",
-        edit_style="katha_noir_biography",
+        category_name=db_category,
+        edit_style=db_style,
         destination="stories",
-        music_title="original_bio_audio",
+        music_title=db_music,
         video_path=str(final_mp4),
     )
     write_katha_biography_tracker_csv(db, tracker_csv)
@@ -322,17 +367,19 @@ def run_katha_noir_biography_publish(
     if notify_telegram and target_cfg.has_telegram and not mock:
         send_telegram_message(
             target_cfg,
-            f"✅ [PUBLISHED Katha Noir Biography #{reel_id}]\n"
-            f"Person: {item.folder_name}\n"
+            f"✅ [PUBLISHED Katha Noir {label_title} #{reel_id}]\n"
+            f"Folder: Real Stories/{item.bucket_folder_name or label_title}/{item.folder_name}\n"
             f"Link: {permalink or f'Media ID {media_id}'}\n\n"
             f"{full_caption}",
         )
 
     return {
         "status": "PUBLISHED",
+        "content_type": eff_type,
         "reel_id": reel_id,
         "folder_id": item.folder_id,
         "folder_name": item.folder_name,
+        "bucket_folder_name": item.bucket_folder_name,
         "video_file_name": item.video_file_name,
         "title": parsed_title,
         "ig_media_id": media_id,

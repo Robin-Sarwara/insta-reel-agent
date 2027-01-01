@@ -1236,6 +1236,7 @@ def list_daily_youtube_jobs(
     root_items = list_drive_children(settings, settings.drive_root_folder_id)
     preferred_names = [
         (settings.youtube_drive_folder_name or "Real Stories").strip().lower(),
+        "real stories shorts",
         "real stories",
         "youtube",
     ]
@@ -1247,6 +1248,14 @@ def list_daily_youtube_jobs(
         )
         if yt_folder is not None:
             break
+    if yt_folder is None:
+        for pname in preferred_names:
+            yt_folder = next(
+                (it for it in root_items if it.is_folder and pname in it.name.strip().lower()),
+                None,
+            )
+            if yt_folder is not None:
+                break
     if yt_folder is None:
         return None, []
 
@@ -1344,7 +1353,7 @@ def list_daily_youtube_jobs(
         ]
         return date_folder, indexed
 
-    # Case 2: Story-folder queue layout (e.g., `Real Stories/2026-12-26_Jonathan-Scout-Friendship/`)
+    # Case 2: Story-folder queue layout (e.g., `Real Stories/Biography/<Person>/` or flat `Real Stories/<Topic>/`)
     filter_date = (date_str or "").strip()
     story_folders = sorted(child_folders, key=lambda x: _natural_sort_key(x.name))
     if filter_date:
@@ -1353,20 +1362,21 @@ def list_daily_youtube_jobs(
             return None, []
 
     jobs_story: list[DailyYouTubeJob] = []
-    for sf in story_folders:
-        sf_items = list_drive_children(settings, sf.id)
-        sf_vids = [c for c in sf_items if _is_yt_video(c)]
+
+    def _append_story_job(sf_item: DriveItem, sf_children: list[DriveItem], label_prefix: str = "") -> bool:
+        sf_vids = [c for c in sf_children if _is_yt_video(c)]
         if not sf_vids:
-            continue
+            return False
         vid = _pick_latest_version_video(sf_vids)
-        sf_metas = [c for c in sf_items if _is_yt_meta(c)]
-        sf_thumbs = [c for c in sf_items if _is_yt_thumb(c)]
+        sf_metas = [c for c in sf_children if _is_yt_meta(c)]
+        sf_thumbs = [c for c in sf_children if _is_yt_thumb(c)]
         m = _pick_yt_metadata_file(sf_metas)
         t = _pick_yt_thumbnail_file(sf_thumbs)
+        folder_label = f"{label_prefix}/{sf_item.name}" if label_prefix else sf_item.name
         jobs_story.append(
             DailyYouTubeJob(
-                date_folder_id=sf.id,
-                date_folder_name=sf.name,
+                date_folder_id=sf_item.id,
+                date_folder_name=folder_label,
                 video_file_id=vid.id,
                 video_file_name=vid.name,
                 metadata_file_id=m.id if m else "",
@@ -1374,9 +1384,29 @@ def list_daily_youtube_jobs(
                 metadata_mime_type=m.mime_type if m else "",
                 thumbnail_file_id=t.id if t else "",
                 thumbnail_file_name=t.name if t else "",
-                story_folder_id=sf.id,
+                story_folder_id=sf_item.id,
             )
         )
+        return True
+
+    for sf in story_folders:
+        sf_items = list_drive_children(settings, sf.id)
+        if _append_story_job(sf, sf_items):
+            continue
+        # Descend one level into category subfolders (`Biography/`, `Real Documentaries/`, etc.)
+        nested_dirs = sorted(
+            [
+                c
+                for c in sf_items
+                if c.is_folder
+                and not any(k in c.name.lower() for k in ARCHIVE_FOLDER_KEYWORDS)
+                and not _is_test_bio_folder(c.name)
+            ],
+            key=lambda x: _natural_sort_key(x.name),
+        )
+        for nd in nested_dirs:
+            nd_items = list_drive_children(settings, nd.id)
+            _append_story_job(nd, nd_items, label_prefix=sf.name)
 
     # Prioritize stories that explicitly include `youtube_info.md` in chronological order
     jobs_story.sort(
@@ -2347,6 +2377,12 @@ class DriveBiographyItem:
     caption_mime_type: str = ""
     cover_file_id: str = ""
     cover_file_name: str = ""
+    content_type: str = "biography"
+    bucket_folder_name: str = ""
+
+
+_KATHA_DOC_BUCKET_KEYWORDS: tuple[str, ...] = ("documentary", "documentaries", "documentry", "documntry", "docu")
+_KATHA_BIO_BUCKET_KEYWORDS: tuple[str, ...] = ("biography", "biographies", "biopic", "biopics", "bio")
 
 
 def _is_test_bio_folder(name: str) -> bool:
@@ -2358,10 +2394,14 @@ def choose_next_katha_biography(
     settings: Settings,
     db: object,
     *,
+    content_type: Literal["biography", "documentary"] = "biography",
     folder_override: str = "",
     force: bool = False,
 ) -> tuple[bool, DriveBiographyItem | None]:
-    """Select the next unuploaded biography subfolder under `AI Reel Agent Content / Real Stories/`."""
+    """Select the next unuploaded Katha Noir Biography or Documentary under `Real Stories/`."""
+    eff_type: Literal["biography", "documentary"] = (
+        "documentary" if str(content_type or "").strip().lower().startswith("doc") else "biography"
+    )
     ensure_seeded_katha_biographies(db)
     root_id = settings.drive_root_folder_id.strip() or DRIVE_ROOT_FOLDER_ID
     if not root_id:
@@ -2379,6 +2419,33 @@ def choose_next_katha_biography(
     if stories_root is None:
         return False, None
 
+    rs_children = list_drive_children(settings, stories_root.id)
+    doc_bucket = next(
+        (c for c in rs_children if c.is_folder and any(k in c.name.lower() for k in _KATHA_DOC_BUCKET_KEYWORDS)),
+        None,
+    )
+    bio_bucket = next(
+        (c for c in rs_children if c.is_folder and any(k in c.name.lower() for k in _KATHA_BIO_BUCKET_KEYWORDS)),
+        None,
+    )
+
+    bucket_folder_name = ""
+    if eff_type == "documentary":
+        if doc_bucket is None:
+            return False, None
+        bucket_folder_name = doc_bucket.name.strip()
+        raw_subfolders = list_drive_children(settings, doc_bucket.id)
+    else:
+        if bio_bucket is not None:
+            bucket_folder_name = bio_bucket.name.strip()
+            raw_subfolders = list_drive_children(settings, bio_bucket.id)
+        else:
+            # Backwards compatibility with flat `Real Stories/<Person>/` layout
+            bucket_folder_name = stories_root.name.strip()
+            raw_subfolders = [
+                c for c in rs_children if doc_bucket is None or c.id != doc_bucket.id
+            ]
+
     edited_ids: set[str] = set()
     if not force:
         if hasattr(db, "get_edited_drive_folder_ids"):
@@ -2392,13 +2459,15 @@ def choose_next_katha_biography(
     subfolders = sorted(
         [
             f
-            for f in list_drive_children(settings, stories_root.id)
+            for f in raw_subfolders
             if f.is_folder
             and not any(k in f.name.lower() for k in ARCHIVE_FOLDER_KEYWORDS)
             and (override_low or not _is_test_bio_folder(f.name))
         ],
         key=lambda x: _natural_sort_key(x.name),
     )
+
+    preferred_vid_token = "documentary" if eff_type == "documentary" else "biography"
 
     for sf in subfolders:
         if override_low:
@@ -2413,9 +2482,8 @@ def choose_next_katha_biography(
         if not force and sf.id in edited_ids:
             continue
         files = [f for f in list_drive_children(settings, sf.id) if not f.is_folder]
-        # Prefer biography_reel.mp4 or first video file
         vid = next(
-            (f for f in files if _is_yt_video(f) and "biography" in f.name.lower()),
+            (f for f in files if _is_yt_video(f) and preferred_vid_token in f.name.lower()),
             None,
         ) or next((f for f in files if _is_yt_video(f)), None)
         if vid is None:
@@ -2467,6 +2535,8 @@ def choose_next_katha_biography(
                 caption_mime_type=cap_file.mime_type if cap_file else "",
                 cover_file_id=cover_file.id if cover_file else "",
                 cover_file_name=cover_file.name.strip() if cover_file else "",
+                content_type=eff_type,
+                bucket_folder_name=bucket_folder_name,
             ),
         )
 
